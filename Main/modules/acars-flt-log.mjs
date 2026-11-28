@@ -1,8 +1,12 @@
 // AOC FLT LOG only. The open flight is updated by the caller; this module never writes.
 
+function flightDigits(value){
+  return String(value||'').toUpperCase().replace(/[A-Z]$/,'').replace(/\D/g,'').replace(/^0+/,'');
+}
+
 export function acarsFlightMatches(openFlightNo, acarsId){
-  const open=String(openFlightNo||'').replace(/\D/g,'').replace(/^0+/,'');
-  const acars=String(acarsId||'').replace(/\D/g,'');
+  const open=flightDigits(openFlightNo);
+  const acars=flightDigits(acarsId);
   if(open.length<3||acars.length<open.length)return false;
   return acars.endsWith(open);
 }
@@ -39,7 +43,7 @@ export function parseAcarsFltLog(text){
   const compact=String(text||'').replace(/\u00a0/g,' ').replace(/[|]/g,' ').toUpperCase();
   if(/INIT\s*DATA/.test(compact))return {ok:false,reason:'init-data'};
   if(!/FLT\s*LOG/.test(compact))return {ok:false,reason:'not-flt-log'};
-  const id=compact.match(/(\d{4,7})\s*\/\s*(\d{1,2})(?!\d)/);
+  const id=compact.match(/(\d{4,7})\s*[A-Z]?\s*\/\s*(\d{1,2})(?!\d)/);
   const routes=[...compact.matchAll(/\b([A-Z]{4})\s*\/\s*([A-Z]{4})\b/g)].filter(item=>!['DEPT','DEST','DATE','FROM'].includes(item[1]));
   const route=routes.at(-1);
   if(!id||!route)return {ok:false,reason:'unreadable'};
@@ -76,7 +80,7 @@ export function proposeAcarsImport({text,flight,lookup}){
   const parsed=parseAcarsFltLog(text);
   if(!parsed.ok)return parsed;
   if(!flight?.id)return {ok:false,reason:'no-open-flight'};
-  if(!acarsFlightMatches(flight.flightNo,parsed.flightId))return {ok:false,reason:'flight-mismatch',flightId:parsed.flightId,openFlightNo:flight.flightNo||''};
+  const flightMismatch=!acarsFlightMatches(flight.flightNo,parsed.flightId);
   const airportWarnings=[];
   if(!stationsMatch(flight.dep,parsed.dep,lookup))airportWarnings.push('from');
   if(!stationsMatch(flight.arr,parsed.arr,lookup))airportWarnings.push('to');
@@ -110,6 +114,8 @@ export function proposeAcarsImport({text,flight,lookup}){
     changes,
     protectedFields,
     airportWarnings,
-    dayMismatch
+    dayMismatch,
+    flightMismatch,
+    openFlightNo:flight.flightNo||''
   };
 }

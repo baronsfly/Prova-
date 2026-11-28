@@ -24,6 +24,9 @@ test('FLT LOG matches the open MAC number by its trailing digits',()=>{
   assert.equal(acarsFlightMatches('458','300458'),true);
   assert.equal(acarsFlightMatches('0458','300458'),true);
   assert.equal(acarsFlightMatches('457','300458'),false);
+  assert.equal(acarsFlightMatches('MAC458A','300458'),true);
+  assert.equal(acarsFlightMatches('MAC458','300458A'),true);
+  assert.equal(parseAcarsFltLog(log.replace('300458/25','300458A/25')).flightId,'300458');
   assert.equal(stationsMatch('BGY','LIME',lookup),true);
   assert.equal(stationsMatch('CMN','GMMN',lookup),true);
 });
@@ -45,11 +48,14 @@ test('closed FLT LOG copies times and OFF minus IN burn, ignoring the MCDU clock
   assert.equal(proposal.changes.some(item=>item.value==='09:12'),false);
 });
 
-test('INIT DATA and a mismatched flight never become an import',()=>{
+test('INIT DATA is rejected and a different flight number can still be imported',()=>{
   assert.equal(parseAcarsFltLog('INIT DATA\nFLT ID 300458').reason,'init-data');
   assert.equal(parseAcarsFltLog('WEATHER').reason,'not-flt-log');
-  const mismatch=proposeAcarsImport({text:log,lookup,flight:{id:'core-1',flightNo:'MAC457',date:'2026-11-25',dep:'BGY',arr:'CMN'}});
-  assert.equal(mismatch.reason,'flight-mismatch');
+  const mismatch=proposeAcarsImport({text:log,lookup,flight:{id:'core-1',flightNo:'MAC457',date:'2026-11-25',dep:'BGY',arr:'CMN',fields:{},manual:{}}});
+  assert.equal(mismatch.ok,true);
+  assert.equal(mismatch.flightMismatch,true);
+  assert.equal(mismatch.flightId,'300458');
+  assert.equal(mismatch.changes.find(item=>item.key==='out').value,'10:12');
 });
 
 test('a different station asks for confirmation and an open log does not invent burn',()=>{

@@ -5278,11 +5278,11 @@ async function importAcarsIntoOpenFlight(){
   for(const key of ['out','off','on','in','fuelAboard','fuelBurned'])if(formManualFields[key]||entryManualField(existing,key))manual[key]=true;
   const proposal=proposeAcarsImport({text,lookup:airportLookup,flight:{id:existing.id,flightNo:existing.flightNo||composeFlightNo($('flightNo').value),date:existing.date||$('date').value,dep:existing.dep||$('dep').value,arr:existing.arr||$('arr').value,fields:{out:$('out').value,off:$('off').value,on:$('on').value,in:$('in').value,fuelAboard:$('fuelAboard').value,fuelBurned:$('fuelBurned').value},manual}});
   if(!proposal.ok){
-    if(proposal.reason==='flight-mismatch')alert(`This FLT LOG is ${proposal.flightId}. The open flight is ${proposal.openFlightNo||'empty'}. Nothing was imported.`);
-    else if(proposal.reason==='init-data')alert('This is INIT DATA, not an AOC FLT LOG. Nothing was imported.');
+    if(proposal.reason==='init-data')alert('This is INIT DATA, not an AOC FLT LOG. Nothing was imported.');
     else alert('This photo is not an AOC FLT LOG. Nothing was imported.');
     return;
   }
+  if(proposal.flightMismatch&&!confirm(`The flight number does not match. The log shows ${proposal.flightId} and this flight is ${proposal.openFlightNo||'empty'}. Do you want to continue?`))return;
   if(!proposal.changes.length){alert('The open flight already has these ACARS values.');return}
   pendingAcars=proposal;
   const notes=[];
