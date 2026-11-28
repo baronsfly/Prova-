@@ -26,11 +26,16 @@ export function stationsMatch(left,right,lookup){
 }
 
 function clock(value){
-  const m=String(value||'').match(/^(\d{1,2})[:.](\d{2})$/);
+  const raw=String(value||'');
+  const m=raw.match(/^(\d{1,2})[:.](\d{2})$/)||raw.match(/^(\d{2})(\d{2})$/);
   if(!m)return '';
   const h=Number(m[1]),min=Number(m[2]);
   if(h>23||min>59)return '';
   return `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
+}
+
+function hasFltLogLayout(compact){
+  return /FLT\s*LOG/.test(compact)||(/\bOUT\b/.test(compact)&&/\bOFF\b/.test(compact)&&/\bON\b/.test(compact)&&/\bIN\b/.test(compact));
 }
 
 function tonnes(value){
@@ -41,8 +46,9 @@ function tonnes(value){
 
 export function parseAcarsFltLog(text){
   const compact=String(text||'').replace(/\u00a0/g,' ').replace(/[|]/g,' ').toUpperCase();
-  if(/INIT\s*DATA/.test(compact))return {ok:false,reason:'init-data'};
-  if(!/FLT\s*LOG/.test(compact))return {ok:false,reason:'not-flt-log'};
+  const title=compact.replace(/F?LT\s*ID\s*\/?\s*DATE/g,' ').replace(/\bID\s*\/\s*DATE\b/g,' ');
+  if(/\bINIT\s*DATA\b/.test(title)&&!hasFltLogLayout(compact))return {ok:false,reason:'init-data'};
+  if(!hasFltLogLayout(compact))return {ok:false,reason:'not-flt-log'};
   const id=compact.match(/(\d{4,7})\s*[A-Z]?\s*\/\s*(\d{1,2})(?!\d)/);
   const routes=[...compact.matchAll(/\b([A-Z]{4})\s*\/\s*([A-Z]{4})\b/g)].filter(item=>!['DEPT','DEST','DATE','FROM'].includes(item[1]));
   const route=routes.at(-1);
@@ -58,7 +64,7 @@ export function parseAcarsFltLog(text){
   const after=compact.slice(found[0].index+found[0][0].length);
   const fuelAt=after.search(/\b\d{1,3}\.\d\b/);
   const timeRegion=fuelAt>=0?after.slice(0,fuelAt):after;
-  const times=[...timeRegion.matchAll(/\b(\d{1,2}[:.]\d{2})\b/g)].map(item=>clock(item[1])).filter(Boolean).slice(0,4);
+  const times=[...timeRegion.matchAll(/\b(\d{1,2}[:.]\d{2}|\d{4})\b/g)].map(item=>clock(item[1])).filter(Boolean).slice(0,4);
   const fuels=[...after.matchAll(/\b(\d{1,3}\.\d)\b/g)].map(item=>tonnes(item[1])).filter(n=>n!=null).slice(0,4);
   const phases={};
   order.forEach((name,index)=>{

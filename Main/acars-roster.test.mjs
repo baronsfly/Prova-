@@ -48,6 +48,23 @@ test('closed FLT LOG copies times and OFF minus IN burn, ignoring the MCDU clock
   assert.equal(proposal.changes.some(item=>item.value==='09:12'),false);
 });
 
+test('the FLT LOG page is accepted when the camera reads FLT ID/DATE as INIT DATA',()=>{
+  const screen=`INIT DATA
+300458/25 LIME/GMMN
+OUT OFF ON IN
+1012 1025 1240 1248
+FOB(T)
+010.1 009.9 003.1 002.9
+09:12`;
+  const parsed=parseAcarsFltLog(screen);
+  assert.equal(parsed.ok,true);
+  assert.equal(parsed.flightId,'300458');
+  assert.equal(parsed.phases.OUT.time,'10:12');
+  assert.equal(parsed.phases.IN.time,'12:48');
+  assert.equal(parsed.burnTonnes,7);
+  assert.equal(parsed.phases.OUT.time==='09:12',false);
+});
+
 test('INIT DATA is rejected and a different flight number can still be imported',()=>{
   assert.equal(parseAcarsFltLog('INIT DATA\nFLT ID 300458').reason,'init-data');
   assert.equal(parseAcarsFltLog('WEATHER').reason,'not-flt-log');
