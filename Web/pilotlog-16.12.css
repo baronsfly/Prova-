@@ -1001,8 +1001,12 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #flightForm .entry-extra-grid>div {border-bottom:1px solid var(--entry-line)}
 #flightForm #calcPreview,#flightForm #nightStatus {display:none}
 #flightForm .actions {border-top:1px solid var(--entry-line);padding-top:10px;gap:7px}
-.roster-alarm-card{margin-bottom:12px}
+.entry-capture-row{display:flex;justify-content:center;align-items:center;gap:8px;margin:4px 0 12px}
+.entry-capture-row:not(:has(button:not(.hidden))){display:none}
 .roster-alarm-grid{display:grid;gap:8px}
+#rosterView{position:relative}
+.roster-alarm-popover{position:absolute;z-index:30;right:8px;top:58px;width:min(22rem,calc(100% - 16px));margin:0}
+.roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;padding:6px}
 #acarsPreviewDialog{max-width:28rem;border:0;border-radius:16px;padding:18px}
 #acarsPreviewText{white-space:pre-wrap}
 #flightForm .actions button {font-size:12px;min-height:34px;padding:7px 9px}
@@ -1177,9 +1181,14 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
   width: 100%;
 }
 .roster-month-row input[type="month"]::-webkit-date-and-time-value { text-align: center; }
-.roster-month-row [data-roster-today] {
+.roster-month-row .roster-month-tools {
   grid-column: 3;
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.roster-month-row [data-roster-today] {
   padding-inline: 5px;
 }
 

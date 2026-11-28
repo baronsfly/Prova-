@@ -4194,7 +4194,7 @@ function toggleAddFlight(button,owner,date){
   $('date').value=date||today();
   $('entryTitle').textContent='Add Flight / Activity';
   $('flightForm').classList.add('hidden');
-  $('completeEntryScreenshotWrap').classList.add('hidden');
+  $('completeEntryScreenshot')?.classList.add('hidden');
   $('activityTypePicker').classList.remove('hidden');
 }
 function detailButton(action,id,label,style='secondary'){
@@ -4633,7 +4633,7 @@ async function renderRoster(){
   const selectedDate=rosterSelectedDate,selectedGroups=selectedDate?(groupsByDate.get(selectedDate)||[]):[];
   box.innerHTML=`
     <div class="roster-calendar-shell">
-      <div class="roster-month-row"><label class="sr-only" for="rosterMonthSelect">Roster month</label><input id="rosterMonthSelect" type="month" value="${month}"><button type="button" class="secondary" data-roster-today>Today</button></div>
+      <div class="roster-month-row"><label class="sr-only" for="rosterMonthSelect">Roster month</label><input id="rosterMonthSelect" type="month" value="${month}"><div class="roster-month-tools"><button type="button" class="secondary" data-roster-today>Today</button><button type="button" class="secondary roster-alarm-btn hidden" data-roster-alarm aria-label="Alarms" title="Alarms" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 7.5v5l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div></div>
       <div class="roster-weekdays">${['MON','TUE','WED','THU','FRI','SAT','SUN'].map(x=>`<span>${x}</span>`).join('')}</div>
       <div class="roster-calendar-viewport" data-roster-calendar-swipe><div class="roster-calendar-track">${calendarPanels}</div></div>
       <div class="roster-month-totals"><div><span>SCHEDULED BLOCK HOURS</span><b>${fmt(monthSchedule)}</b></div><div><span>ACTUAL BLOCK HOURS</span><b>${fmt(monthActual)}</b></div><div><span>TOT DUTY</span><b>${fmt(monthDuty)}</b></div><div><span>TOT CREDIT</span><b>${fmt(monthCredit)}</b></div></div>
@@ -5301,9 +5301,19 @@ function confirmAcarsImport(){
   formUserEdited=true;calcEntry();
   if(persistEntry(false))alert('ACARS values saved on this flight.');
 }
+let rosterAlarmMenuOpen=false;
+function setRosterAlarmMenu(open){
+  rosterAlarmMenuOpen=!!open&&window.Capacitor?.getPlatform?.()==='ios';
+  const card=$('rosterAlarmCard');
+  const btn=document.querySelector('[data-roster-alarm]');
+  if(card)card.hidden=!rosterAlarmMenuOpen;
+  if(btn)btn.setAttribute('aria-expanded',String(rosterAlarmMenuOpen));
+}
 function refreshRosterAlarmCard(){
+  const ios=window.Capacitor?.getPlatform?.()==='ios';
+  document.querySelector('[data-roster-alarm]')?.classList.toggle('hidden',!ios);
   const card=$('rosterAlarmCard');if(!card)return;
-  card.hidden=window.Capacitor?.getPlatform?.()!=='ios';
+  card.hidden=!ios||!rosterAlarmMenuOpen;
   const month=rosterCalendarMonth||monthNow();
   let stored=null;try{stored=JSON.parse(localStorage.getItem(ROSTER_ALARM_KEY)||'null')}catch{stored=null}
   const signature=rosterAlarmSignature(displayActivityRows(),month);
@@ -5843,7 +5853,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('deleteAll').addEventListener('click',async()=>{if(confirm('Delete ALL saved log entries? This cannot be undone.')){const targets=coreActivityRows().filter(isCompletedLogbookEntry),ids=new Set(targets.map(x=>x.id));targets.forEach(x=>markCloudDeleted('activities',x,{includeSource:false,manual:true}));removeCoreActivities(x=>ids.has(x.id),{manual:true});await persistCoreActivities();clearAllEntryDrafts();await render();scheduleAutoSync('delete-all-entries')}});
   $('clearRoster').addEventListener('click',async()=>{if(confirm('Clear the complete imported roster? Flights, OFF, DHD/DHP, standby and training roster activities will be removed. Locked Logbook entries are preserved.')){const r=await clearImportedRosterData();await render();renderDuty();renderTrips();scheduleAutoSync('clear-roster');alert(`Roster cleared: ${r.roster} sectors • ${r.entries} activities • ${r.duties} duties removed.`)}});
   $('exportRoster').addEventListener('click',()=>{const d=rosterFlightRows();if(!d.length)return alert('No roster to export');const cols=['date','flightNo','dep','arr','std','sta','status'];download('pilotlog_roster.csv',[cols.join(','),...d.map(r=>cols.map(c=>csv(r[c])).join(','))].join('\n'),'text/csv')});
-  document.addEventListener('click',async e=>{let b=e.target.closest('[data-roster-today]');if(b){rosterSelectedDate=today();rosterCalendarMonth=rosterSelectedDate.slice(0,7);await renderRoster();scrollRosterAgendaIntoView();return}
+  document.addEventListener('click',async e=>{let b=e.target.closest('[data-roster-alarm]');if(b){setRosterAlarmMenu(!rosterAlarmMenuOpen);return}
+    if(rosterAlarmMenuOpen&&!e.target.closest('#rosterAlarmCard'))setRosterAlarmMenu(false);
+    b=e.target.closest('[data-roster-today]');if(b){rosterSelectedDate=today();rosterCalendarMonth=rosterSelectedDate.slice(0,7);await renderRoster();scrollRosterAgendaIntoView();return}
     b=e.target.closest('[data-add-roster-entry]');if(b){toggleAddFlight(b,'rosterView',b.dataset.addRosterEntry);return}
     b=e.target.closest('[data-roster-date]');if(b){if(Date.now()<suppressRosterCalendarClickUntil)return;const date=b.dataset.rosterDate;rosterSelectedDate=rosterSelectedDate===date?'':date;if(rosterSelectedDate)rosterCalendarMonth=date.slice(0,7);await renderRoster();if(rosterSelectedDate)scrollRosterAgendaIntoView();return}
     b=e.target.closest('[data-delete-flight]');if(b){if(!confirm('Confirm to delete this log entry?'))return;const victim=coreActivityRows().find(f=>f.id===b.dataset.deleteFlight);markCloudDeleted('activities',victim||b.dataset.deleteFlight,{manual:true});removeCoreActivities(f=>f.id===b.dataset.deleteFlight,{manual:true});reconcileAllDuties();await render();renderEntriesSafe();closeDetail();scheduleAutoSync('delete-flight');return}
@@ -6153,7 +6165,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('rosterScreenshotCancel').onclick=()=>{if(!rosterShotBusy){rosterShotDiscard();$('rosterScreenshotDialog').close()}};
  $('rosterScreenshotDialog').addEventListener('cancel',e=>{if(rosterShotBusy)e.preventDefault();else rosterShotDiscard()});
  // Show the same acquisition command when editing an activity reached from Roster.
- const original=setEntryReturnContext;setEntryReturnContext=function(view,id=''){original(view,id);$('completeEntryScreenshotWrap').classList.toggle('hidden',view!=='rosterView')};
+ const original=setEntryReturnContext;setEntryReturnContext=function(view,id=''){original(view,id);$('completeEntryScreenshot')?.classList.toggle('hidden',view!=='rosterView')};
 });
 
 })();
