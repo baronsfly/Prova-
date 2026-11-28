@@ -98,7 +98,7 @@
 
       <div class="entry-crew-rows"><div data-entry-field="picName"><label>PIC</label><input id="picName" placeholder="CAPTAIN NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="sicName"><label>SIC</label><input id="sicName" placeholder="FIRST OFFICER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div>
           
-          <div data-entry-field="instructorName"><label>Instructor</label><input id="instructorName" placeholder="INSTRUCTOR NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="soName"><label>SO Name</label><input id="soName" placeholder="SECOND OFFICER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="purserName"><label>Purser</label><input id="purserName" placeholder="PURSER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant1Name"><label>Cabin Crew 1</label><input id="attendant1Name" placeholder="ATTENDANT 1" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant2Name"><label>Cabin Crew 2</label><input id="attendant2Name" placeholder="ATTENDANT 2" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant3Name"><label>Cabin Crew 3</label><input id="attendant3Name" placeholder="ATTENDANT 3" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div></div><div class="entry-fuel-rows"><div data-entry-field="pax"><label>PAX</label><input id="pax" type="number" min="0" step="1"></div><div data-entry-field="fuelAboard"><label>Fuel Aboard</label><input id="fuelAboard" type="number" min="0" step="0.1"></div><div data-entry-field="fuelBurned"><label>Fuel Burned</label><input id="fuelBurned" type="number" min="0" step="0.1"></div><div data-entry-field="fuelMinimum"><label>Minimum Fuel</label><input id="fuelMinimum" type="number" min="0" step="0.1"></div></div><div class="full" id="remarksWrap"><label>Remarks</label><textarea id="remarks"></textarea></div>
+          <div data-entry-field="instructorName"><label>Instructor</label><input id="instructorName" placeholder="INSTRUCTOR NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="soName"><label>SO Name</label><input id="soName" placeholder="SECOND OFFICER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="purserName"><label>Purser</label><input id="purserName" placeholder="PURSER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant1Name"><label>Cabin Crew 1</label><input id="attendant1Name" placeholder="ATTENDANT 1" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant2Name"><label>Cabin Crew 2</label><input id="attendant2Name" placeholder="ATTENDANT 2" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant3Name"><label>Cabin Crew 3</label><input id="attendant3Name" placeholder="ATTENDANT 3" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div></div><div class="entry-fuel-rows"><div data-pay-field="distance" id="payDistanceRow" class="hidden"><label>Distance</label><output id="payDistanceDisplay">—</output><button class="secondary" type="button" id="payDistanceOverride">Override</button><input id="distanceNm" type="hidden"></div><div data-entry-field="pax"><label>PAX</label><input id="pax" type="number" min="0" step="1"></div><div data-entry-field="fuelAboard"><label>Fuel Aboard</label><input id="fuelAboard" type="number" min="0" step="0.1"></div><div data-entry-field="fuelBurned"><label>Fuel Burned</label><input id="fuelBurned" type="number" min="0" step="0.1"></div><div data-entry-field="fuelMinimum"><label>Minimum Fuel</label><input id="fuelMinimum" type="number" min="0" step="0.1"></div></div><div class="full" id="remarksWrap"><label>Remarks</label><textarea id="remarks"></textarea></div>
       <div data-entry-field="trainerType" class="hidden"><label>Ground role</label><select id="trainerTypeInput"><option value="">—</option><option value="GI">Instructor (GI)</option><option value="SOD">SOD / Office</option><option value="TNE">Trainee (TNE)</option></select></div><details class="entry-additional"><summary>Additional details</summary><div class="entry-extra-grid"><div><label>Source</label><input id="entrySourceDisplay" readonly value="Manual"></div><div data-entry-field="courseType" class="hidden"><label>Course type</label><input id="courseType" placeholder="GRT MOD 3 / CRM / SEP..." data-upper></div><div data-entry-field="schedBlock"><label>Schedule Block</label><input id="schedBlockDisplay" readonly></div><div data-entry-field="block"><label>Block</label><input id="blockDisplay" type="time" step="60"></div></div></details><div class="totals" id="calcPreview">Schedule Block 0:00 • Actual Block 0:00 • Flight 0:00 • Credit 0:00</div>
       <div class="hint" id="nightStatus">Night time uses airport coordinates, solar ephemerides and the OUT–IN interval.</div>
       <div class="entry-capture-row"><button class="secondary hidden" type="button" id="acarsImportBtn">ACARS FLT LOG</button><button class="secondary hidden" type="button" id="completeEntryScreenshot">📷 entry</button></div>
@@ -150,20 +150,20 @@
 </section>
 
 <section id="tripsView" class="hidden">
-  <button class="secondary" type="button" id="addTripButton" aria-expanded="false" aria-controls="tripFormWrap">＋ Add Trip</button>
+  <button class="secondary" type="button" id="addTripButton" aria-expanded="false" aria-controls="tripFormWrap">＋ Add Layover</button>
   <div id="tripFormWrap" class="card spaced hidden"><form id="tripForm"><input type="hidden" id="tripEditId"><div class="form-grid">
     <div><label>Layover station(s)</label><input id="tripStations" placeholder="TNG, SAW..." data-upper></div>
-    <div><label>Trip Start</label><input id="tripStart" type="datetime-local" required></div>
-    <div><label>Trip End</label><input id="tripEnd" type="datetime-local" required></div>
-    <div><label>Paid Layover Hours</label><input id="tripLayover" placeholder="0:00"></div>
-    <div><label id="tripAllowanceLabel">Total Layover Allowance (DHM)</label><input id="tripAllowance" inputmode="decimal"></div>
+    <div><label>Layover start</label><input id="tripStart" type="datetime-local" required></div>
+    <div><label>Layover end</label><input id="tripEnd" type="datetime-local" required></div>
+    <div class="hidden"><label>Paid Layover Hours</label><input id="tripLayover" placeholder="0:00"></div>
+    <div class="hidden"><label id="tripAllowanceLabel">Total Layover Allowance</label><input id="tripAllowance" inputmode="decimal"></div>
     <div><label>Positioning cash received</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
     <div><label>Cash currency</label><select id="tripCashCurrency"></select></div>
     <div><label id="tripCashConvertedLabel">Cash value in DHM</label><input id="tripCashConverted" inputmode="decimal" placeholder="—"></div>
     <div class="full"><label>Remarks</label><textarea id="tripRemarks"></textarea></div>
-  </div><div class="formula">Paid Layover = Trip Time − flight/ground chargeable duty − DHP Credit Hours. DHD is excluded from duty subtraction. If Cash Received is greater than zero, Layover Pay is zero. Future trips use a remembered exchange rate when available. Missing rates do not prevent saving and update automatically online while the app is open. Provisional rates are updated to the Trip Start date when available.</div>
-  <div class="actions"><button class="secondary" type="button" id="calcTrip">Calculate</button><button class="primary" type="submit">Save Trip</button><button class="secondary" type="button" id="clearTrip">Clear</button></div></form></div>
-  <div class="section-title">Saved trips</div><div class="card" id="tripList"></div>
+  </div><p class="hint">A layover records the station, start, end and time away. Pay is calculated in Payroll only when that section is enabled.</p>
+  <div class="actions"><button class="secondary" type="button" id="calcTrip">Calculate</button><button class="primary" type="submit">Save layover</button><button class="secondary" type="button" id="clearTrip">Clear</button></div></form></div>
+  <div class="section-title">Saved layovers</div><div class="card" id="tripList"></div>
 </section>
 
 <section id="payrollView" class="hidden">
@@ -194,7 +194,7 @@
     <div class="actions"><button id="payslipCompare" type="button" class="secondary">Compare next month's payslip</button></div>
     <div id="payslipComparison" role="status" aria-live="polite"></div>
 </details>
-    <div class="actions payroll-check"><button class="primary" type="button" id="validatePayroll">Checked</button><button class="secondary hidden" type="button" id="unlockPayroll">Unlock payslip</button><span id="payrollValidationStatus" role="status"></span></div>
+    <div class="actions payroll-check"><button class="primary" type="button" id="validatePayroll">Freeze</button><button class="secondary" type="button" id="payrollCheckPdf">Payroll check PDF</button><button class="secondary hidden" type="button" id="unlockPayroll">Unlock payslip</button><span id="payrollValidationStatus" role="status"></span></div>
   </div>
 </section>
 
@@ -471,47 +471,16 @@
 
 </details>
   <details class="settings-group" name="pilotlog-settings" data-settings-group="payroll">
-    <summary>Payroll Settings</summary>
+    <summary>Payroll</summary>
   <div class="card"><form id="paySettingsForm">
-    <div class="form-grid"><div><label>Home Base</label><input id="setHomeBase" maxlength="4" placeholder="CMN" data-upper></div>
-    <div><label>Contract</label><select id="setPayrollRegime"><option value="IBC">IBC</option><option value="MAC">MAC</option></select></div>
-    <div id="macDependentsSetting" class="hidden"><label>MAC family deductions</label><input id="setMacDependents" type="number" min="0" max="6" step="1" value="0"><div class="hint">Number of payroll family deductions used by the MAC tax calculation.</div></div>
-    <div class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Currency 2 — converted payroll total"></select></div>
-    <div><label>Employment start</label><input id="setJoinDate" type="date"></div>
-      </div><div class="section-title inner">Fix salary · <output id="fixedSalarySum"></output></div>
-    <div class="form-grid">
-      <div><label>Basic</label><input id="setBase" type="number" step="0.01"></div>
-      <div><label>Allowance</label><input id="setAllowance" type="number" step="0.01"></div>
-      <div><label>Transport</label><input id="setTransport" type="number" step="0.01"></div>
-      <div><label>POS Allowance</label><input id="setPos" type="number" step="0.01"></div>
-      <div><label>Telephone</label><input id="setTelephone" type="number" step="0.01"></div>
-      <div><label>Uniform</label><input id="setUniform" type="number" step="0.01"></div>
-      <div><label>Meal</label><input id="setMeal" type="number" step="0.01"></div>
-      <div class="full pay-inline"><div><label>2y (%)</label><input id="setSeniority2" type="number" step="0.01"></div>
-      <div class=""><label for="setSeniority5">5y (%)</label><input id="setSeniority5" type="number" step="0.01"></div><div><label>12y (%)</label><input id="setSeniority12" type="number" step="0.01"></div>
-    <div class=""><label for="setSeniority25">25y (%)</label><input id="setSeniority25" type="number" step="0.01"></div></div><div class="full pay-inline"><div><label>Deduction</label><input id="setDeduction" type="number" step="0.01"></div>
-      <div class=""><label for="setDeductionMemo">Deduction · reference only</label><input id="setDeductionMemo" type="number" step="0.01"></div></div></div>
-    <div class="section-title inner">Variable salary</div>
-    <div class="form-grid">
-      <div class="full pay-inline"><div><label>Tier 1 up to (h)</label><input id="setT1Max" type="number" step="0.5"></div>
-      <div><label>Tier 1 rate DHM/h</label><input id="setT1Rate" type="number" step="0.01"></div>
-      </div><div class="full pay-inline"><div><label>Tier 2 up to (h)</label><input id="setT2Max" type="number" step="0.5"></div>
-      <div><label>Tier 2 rate DHM/h</label><input id="setT2Rate" type="number" step="0.01"></div>
-      </div><div class="full pay-inline"><div><label>Tier 3 up to (h)</label><input id="setT3Max" type="number" step="0.5"></div>
-      <div><label>Tier 3 rate DHM/h</label><input id="setT3Rate" type="number" step="0.01"></div>
-      </div><div class="full pay-inline"><div><label for="tier4Above">Tier 4 above (h)</label><output id="tier4Above"></output></div><div><label for="setT4Rate">Tier 4 rate DHM/h</label><input id="setT4Rate" type="number" step="0.01"></div>
-    </div><div><label>Layover DHM/h</label><input id="setLayoverRate" type="number" step="0.01"></div>
-      <div class="full pay-inline"><div><label for="setNightStart">Night window (Morocco local)</label><div class="night-window"><input id="setNightStart" type="time" required value="18:00"> <span>–</span> <input aria-label="Night window end" id="setNightEnd" type="time" required value="05:00"></div></div>
+    <div class="form-grid"><div><label>Home base</label><input id="setHomeBase" maxlength="4" placeholder="CMN" data-upper></div>
+    <div class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div>
+      <div class="full pay-inline"><div><label for="setNightStart">Night window</label><div class="night-window"><input id="setNightStart" type="time" required value="18:00"> <span>–</span> <input aria-label="Night window end" id="setNightEnd" type="time" required value="05:00"></div></div>
     <div><label>Night credit premium (%)</label><input id="setNightPremiumPct" type="number" min="0" max="1000" step="0.01" required value="50"></div>
-    </div><div><label>Day OFF premium DHM</label><input id="setDayOffRate" type="number" step="0.01"></div>
-    </div>
-    <div class="section-title inner">Training salary</div>
-    <div class="form-grid">
-      <div><label>Training per sector DHM</label><input id="setTrainingRate" type="number" step="0.01"></div>
-      <div><label>Simulator allowance DHM</label><input id="setSimAllowance" type="number" step="0.01"></div>
-      <div class=""><label for="setGroundCredit">Ground course / SOD credit (h)</label><input id="setGroundCredit" type="number" step="0.01" min="0" max="23.98" required></div><div class=""><label for="setSimCredit">Simulator trainer credit (h)</label><input id="setSimCredit" type="number" step="0.01" min="0" max="23.98" required></div></div>
-    <div class="actions"><button class="primary" type="submit">Save Payroll Settings</button><button class="secondary" type="button" id="resetPaySettings">Restore defaults</button></div>
-    <div class="hint">Payroll contract rates remain stored in MAD/DHM. The optional second currency converts the payroll total.</div>
+    </div></div>
+    <div id="payrollConfigurator"></div>
+    <div class="actions"><button class="primary" type="submit">Save payroll</button><button class="secondary" type="button" id="payrollConfigExport">Export .nexapay</button><label class="filebtn secondary" for="payrollConfigImport">Import .nexapay</label><input id="payrollConfigImport" class="hidden" type="file" accept=".nexapay,application/json,.json"></div>
+    <div class="hint">Published route distances are saved in this configuration and sync with this account. Importing a configuration never changes a frozen month.</div>
   </form></div>
   </details>
   <details class="settings-group" name="pilotlog-settings" data-settings-group="backup">
@@ -555,7 +524,7 @@
   <button data-view="flightsView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h5.5a3.5 3.5 0 0 1 3.5 3.5v12H8a3 3 0 0 0-3 3z"/><path d="M19 4.5h-5.5A3.5 3.5 0 0 0 10 8v12h6a3 3 0 0 1 3 3z"/></svg><span>Logbook</span></button>
   <button data-view="payrollView"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="13" rx="2"/><path d="M3.5 10h17M15 14h2.5"/></svg><span>Payroll</span></button>
   <button data-view="expiryView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.2c0 4.5-2.9 7.7-7 9.3-4.1-1.6-7-4.8-7-9.3V6z"/><path d="m9.3 12.2 1.8 1.8 3.8-4"/></svg><span>Expiry</span></button>
-  <button data-view="tripsView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15.6 20 8.5M8.5 13.6 6 8l2-1 4 4M15 10.9l2.5 5.5-2 1-4-4"/><path d="M3 20.5h18"/></svg><span>Trips</span></button>
+  <button data-view="tripsView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15.6 20 8.5M8.5 13.6 6 8l2-1 4 4M15 10.9l2.5 5.5-2 1-4-4"/><path d="M3 20.5h18"/></svg><span>Layovers</span></button>
   <button data-view="dashboardView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5V12h3v7.5M10.9 19.5V7h3v12.5M17 19.5V4h3v15.6M3 20.5h18"/></svg><span>Totals</span></button>
   <button data-view="settingsView"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2.8 2.8-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21h-4v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-2.8-2.8.1-.1A1.6 1.6 0 0 0 4.6 15a1.6 1.6 0 0 0-1.5-1H3v-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 2.8-2.8.1.1a1.6 1.6 0 0 0 1.8.3 1.6 1.6 0 0 0 1-1.5V3h4v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 2.8 2.8-.1.1a1.6 1.6 0 0 0-.3 1.8 1.6 1.6 0 0 0 1.5 1h.2v4h-.2a1.6 1.6 0 0 0-1.3 1z"/></svg><span>Settings</span></button>
 </nav>
@@ -589,6 +558,17 @@
       <button class="primary" type="submit">Save password</button>
     </div>
   </form>
+</dialog>
+<dialog id="distanceOverrideDialog" aria-labelledby="distanceOverrideTitle">
+  <h3 id="distanceOverrideTitle">Save this distance</h3>
+  <p id="distanceOverrideText"></p>
+  <label>Nautical miles<input id="distanceOverrideNm" type="number" min="0" step="0.1"></label>
+  <div class="actions">
+    <button class="secondary" type="button" id="distanceOverrideFlight">This flight</button>
+    <button class="secondary" type="button" id="distanceOverrideRoute">Future same route</button>
+    <button class="secondary" type="button" id="distanceOverrideBoth">Both directions</button>
+    <button class="secondary" type="button" id="distanceOverrideCancel">Cancel</button>
+  </div>
 </dialog>
 <dialog id="acarsPreviewDialog" aria-labelledby="acarsPreviewTitle">
   <h3 id="acarsPreviewTitle">ACARS FLT LOG</h3>

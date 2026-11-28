@@ -26,7 +26,7 @@ export function createTripProjection({dayEntries,activityRule,tripSequenceStart,
   function calculateTripMetrics(startValue,endValue,cashAmount=0,sourceEntries=null){
     const s=startValue instanceof Date?startValue:new Date(startValue),e=endValue instanceof Date?endValue:new Date(endValue);
     if(!Number.isFinite(s.getTime())||!Number.isFinite(e.getTime())||e<=s)return null;
-    const trip=Math.round((e-s)/60000),duty=tripChargeableDutyFromEntries(s,e,sourceEntries||operationalEntriesForTrips()),layover=Math.max(0,trip-duty),allowance=Number(cashAmount||0)>0?0:(layover/60)*Number(layoverRate()||0);
+    const trip=Math.round((e-s)/60000),duty=tripChargeableDutyFromEntries(s,e,sourceEntries||operationalEntriesForTrips()),layover=Math.max(0,trip-duty),allowance=0;
     return{start:s,end:e,trip,duty,layover,allowance};
   }
   function calculateSavedTripProjection(savedTrip,sourceEntries=null){

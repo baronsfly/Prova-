@@ -6,6 +6,7 @@ import {parseIcs,zuluTimes,classifyCalendarSummary} from './modules/calendar-imp
 import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson} from './modules/activity-reads.mjs';
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
 import {projectPayroll,macPayrollProjection,tierPay,seniorityPct,fixedSalaryAmount} from './modules/payroll-projection.mjs';
+import {defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,payrollCheckPdf,offsetMonth} from './modules/universal-payroll.mjs';
 import {createTripProjection} from './modules/trip-projection.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
 import {createRosterPlanning} from './modules/roster-planning.mjs';
@@ -947,6 +948,8 @@ function setEntryTypeUI(){
   if(activityById($('editId').value)?.locked)setEntryLockedUI(true);
   const openFlight=flight&&!!$('editId')?.value&&window.Capacitor?.getPlatform?.()==='ios';
   $('acarsImportBtn')?.classList.toggle('hidden',!openFlight);
+  applyPayrollEntryFields();
+  refreshPayDistance();
 }
 function calcEntry(){
   const dutyType=canonicalDutyType($('dutyTypeFlight').value||'Flight');
@@ -2499,16 +2502,13 @@ function monthNow(){return new Date().toISOString().slice(0,7)}
 function inMonth(date,month){return String(date||'').slice(0,7)===month}
 function money(v){return new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)||0)}
 function instructionSectorForPayroll(f){return isFlight(f)&&f.instruction===true&&(!f._payrollRosterSynthetic||f._trainingAuthoritative===true)}
-function showFixedSalary(st){
-  const month=$('payrollMonth')?.value||monthNow();
-  const amount=fixedSalaryAmount(st,Number(st.base||0)*seniorityPct(st,month)/100);
-  $('fixedSalarySum').textContent=amount.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})+' DHM';
-}
+function showFixedSalary(){}
 function monthExtras(month){const all=loadObject(PAY_MONTH_KEY,{});return {dayOffCount:0,arrears:0,dayOffRemarks:{},...(all[month]||{})}}
 function saveMonthExtras(month,x){if(contentHash(x)===contentHash(monthExtras(month)))return;const all=loadObject(PAY_MONTH_KEY,{});all[month]=x;all._updatedAt=new Date().toISOString();saveObject(PAY_MONTH_KEY,all)}
 function payrollSnapshotProjection(p){
-  const keys=['fixed','creditMins','nonFlightCreditCount','nonFlightCreditMins','flightPay','training','trainingPay','layMins','layoverPay','sims','simPay','dayOffCount','dayOffPay','arrears','total','netPayroll','contractTarget','grossPayroll','taxableGross','cimrBase'];
+  const keys=['fixed','creditMins','nonFlightCreditCount','nonFlightCreditMins','flightPay','training','trainingPay','layMins','layoverPay','sims','simPay','dayOffCount','dayOffPay','arrears','total','netPayroll','contractTarget','grossPayroll','taxableGross','cimrBase','gross','net','tax','currency','netIsEstimate'];
   const result=Object.fromEntries(keys.map(key=>[key,p[key]]));
+  if(p.lines)result.lines=p.lines.map(line=>({...line}));
   result.st={...p.st};
   result.extras={dayOffRemarks:{...(p.extras.dayOffRemarks||{})}};
   result.dayOffEvents=p.dayOffEvents.map(ev=>({date:ev.date,entries:ev.entries.map(f=>({dutyType:f.dutyType,dep:f.dep,arr:f.arr,flightNo:f.flightNo}))}));
@@ -2545,15 +2545,29 @@ function dayOffEventLabel(ev){
 }
 
 const payrollRules={creditMinsForEntry,instructionSectorForPayroll,isSim,userIsSimTrainer,isFlight};
+function universalConfig(){return normalizeConfig(paySettings().universal||defaultUniversalConfig())}
+function saveUniversalConfig(config){saveObject(PAY_SETTINGS_KEY,{...paySettings(),universal:normalizeConfig(config),_updatedAt:new Date().toISOString()})}
+function monthFacts(month){
+  const cfg=universalConfig(),fs=operationalEntriesForMonth(month),trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month);
+  const credit=fs.reduce((n,f)=>n+creditMinsForEntry(f,fs),0);
+  const dutyMinutes=fs.reduce((n,f)=>n+(Number(f.totalDuty)||0),0);
+  const tripMinutes=trips.reduce((n,t)=>n+(Number(t.trip)||0),0);
+  const layoverMinutes=trips.reduce((n,t)=>n+(Number(t.layover)||0),0);
+  let distanceNm=0;
+  for(const flight of fs.filter(isFlight)){
+    const found=resolveDistance({dep:flight.dep,arr:flight.arr,manualNm:flight.distanceNm,table:cfg.routeTable,airports:code=>airportIndex[upper(code)],unit:'NM'});
+    if(found.nm)distanceNm+=found.nm;
+  }
+  const guaranteed=cfg.sections.guaranteed?guaranteedCreditMinutes({earnedMinutes:credit,dutyMinutes,tripMinutes,days:new Set(fs.map(f=>f.date).filter(Boolean)).size,guaranteed:cfg.guaranteed}):{minutes:credit};
+  return {creditHours:guaranteed.minutes/60,earnedCreditHours:credit/60,blockHours:fs.reduce((n,f)=>n+(Number(f.block)||0),0)/60,dutyHours:dutyMinutes/60,flightCount:fs.filter(isFlight).length,trainingSectors:fs.filter(instructionSectorForPayroll).length,simCount:fs.filter(f=>isSim(f)&&userIsSimTrainer(f)).length,layoverHours:layoverMinutes/60,layoverNights:trips.reduce((n,t)=>n+Math.floor(Number(t.layover||0)/1440),0),dayOffCalls:dayOffEventsForMonth(month,fs).length,distance:cfg.distanceUnit==='KM'?distanceNm*1.852:distanceNm,distanceNm,pax:fs.reduce((n,f)=>n+(Number(f.pax)||0),0),fuelBurnedKg:fs.reduce((n,f)=>n+(Number(f.fuelBurned)||0),0),nightHours:fs.reduce((n,f)=>n+(Number(f.night)||0),0)/60,guaranteed};
+}
 function calculatePayrollProjection(month){
-  const st=paySettings(),
-    rosterPrimary=rosterMonthAvailable(month),
-    fs=operationalEntriesForMonth(month),
-    trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month),
-    tripResults=calculateSavedTripProjections(trips,operationalEntriesForTrips()),
-    extras=monthExtras(month),
-    dayOffEvents=dayOffEventsForMonth(month,fs);
-  return projectPayroll({st,rosterPrimary,fs,tripResults,extras,dayOffEvents,month},payrollRules);
+  const factsByMonth={};
+  for(const offset of [0,1,2]){const key=offsetMonth(month,offset);factsByMonth[key]=monthFacts(key)}
+  const extras=monthExtras(month);
+  const result=projectUniversalPayroll({config:universalConfig(),factsByMonth,viewMonth:month,overrides:extras.lineOverrides||{}});
+  const facts=factsByMonth[month];
+  return {...result,st:paySettings(),extras,facts,creditMins:facts.earnedCreditHours*60,arrears:Number(extras.arrears||0),total:result.gross+Number(extras.arrears||0),dayOffEvents:dayOffEventsForMonth(month)};
 }
 
 function calculateMacPayrollProjection(p){return macPayrollProjection(p,macDependents())}
@@ -2644,8 +2658,55 @@ async function recoverPendingFx(){
   await Promise.allSettled(jobs);
 }
 const PAY_MAP={setSeniority5:'seniority5',setSeniority25:'seniority25',setGroundCredit:'groundCredit',setSimCredit:'simCredit',setDeductionMemo:'deductionMemo',setJoinDate:'joinDate',setBase:'base',setAllowance:'allowance',setTransport:'transport',setPos:'pos',setTelephone:'telephone',setUniform:'uniform',setMeal:'meal',setDeduction:'deduction',setSeniority2:'seniority2',setSeniority12:'seniority12',setT1Max:'t1Max',setT1Rate:'t1Rate',setT2Max:'t2Max',setT2Rate:'t2Rate',setT3Max:'t3Max',setT3Rate:'t3Rate',setT4Rate:'t4Rate',setTrainingRate:'trainingRate',setLayoverRate:'layoverRate',setSimAllowance:'simAllowance',setDayOffRate:'dayOffRate'};
-function fillPaySettings(){const st=paySettings();Object.entries(PAY_MAP).forEach(([id,k])=>{if($(id))$(id).value=st[k]??''});$('tier4Above').textContent=$('setT3Max').value;showFixedSalary(st)}
-function readPaySettings(){const st={};Object.entries(PAY_MAP).forEach(([id,k])=>st[k]=k==='joinDate'?$(id).value:$(id).value===''&&PAY_DEFAULTS[k]===null?null:Number($(id).value||0));return st}
+let payrollDraft=null,payrollStep=0;
+function fillPaySettings(){payrollDraft=universalConfig();renderPayrollConfigurator();applyPayrollEntryFields()}
+function readPaySettings(){return {}}
+function payrollSteps(cfg){
+  const steps=[{id:'sections',title:'Sections'}];
+  if(cfg.sections.fixed)steps.push({id:'fixed',title:'Fixed'});
+  if(cfg.sections.variable||cfg.sections.distance||cfg.sections.layovers||cfg.sections.training)steps.push({id:'variable',title:'Variable'});
+  if(cfg.sections.guaranteed)steps.push({id:'guaranteed',title:'Guaranteed credit'});
+  if(cfg.sections.tax)steps.push({id:'tax',title:'Tax'});
+  return steps;
+}
+function renderPayrollConfigurator(){
+  const box=$('payrollConfigurator');if(!box)return;
+  const cfg=payrollDraft||universalConfig();
+  const steps=payrollSteps(cfg);
+  payrollStep=Math.max(0,Math.min(payrollStep,steps.length-1));
+  const step=steps[payrollStep];
+  const checks=['fixed','variable','distance','layovers','training','guaranteed','tax'].map(key=>`<label class="check-option"><input type="checkbox" data-pay-section="${key}"${cfg.sections[key]?' checked':''}> ${key[0].toUpperCase()+key.slice(1)}</label>`).join('');
+  const lineRows=(lines,kind)=>lines.map((line,index)=>`<div class="pay-inline"><input data-pay-line="${kind}" data-pay-index="${index}" data-pay-key="name" value="${esc(line.name||'')}" placeholder="Name"><input data-pay-line="${kind}" data-pay-index="${index}" data-pay-key="amount" type="number" step="0.01" value="${line.amount??line.rate??''}" placeholder="Amount or rate"><button type="button" class="secondary" data-pay-remove="${kind}" data-pay-index="${index}">Remove</button></div>`).join('');
+  let body=checks;
+  if(step.id==='fixed')body=`<p class="hint">Each line is an amount, or a percent of the other fixed amounts. Tax is a percentage of that line.</p>`+lineRows(cfg.fixedLines,'fixed')+`<button type="button" class="secondary" data-pay-add="fixed">Add fixed line</button>`;
+  if(step.id==='variable')body=`<p class="hint">Choose the formula first. Time can use scales in the rate. Lines that share a group and use MAX or MIN do not add together.</p>`+cfg.variableLines.map((line,index)=>{const options=['creditHours','blockHours','dutyHours','flightCount','trainingSectors','simCount','layoverHours','layoverNights','dayOffCalls','distance','pax','fuelBurnedKg','nightHours'];return `<div class="pay-inline"><input data-pay-line="variable" data-pay-index="${index}" data-pay-key="name" value="${esc(line.name||'')}" placeholder="Name"><select data-pay-line="variable" data-pay-index="${index}" data-pay-key="method"><option value="time"${line.method==='time'?' selected':''}>Time</option><option value="distance"${line.method==='distance'?' selected':''}>Distance</option><option value="quantity"${line.method==='quantity'?' selected':''}>Quantity</option><option value="percentage"${line.method==='percentage'?' selected':''}>Percentage</option></select><select data-pay-line="variable" data-pay-index="${index}" data-pay-key="quantity">${options.map(key=>`<option value="${key}"${line.quantity===key?' selected':''}>${key}</option>`).join('')}</select><input data-pay-line="variable" data-pay-index="${index}" data-pay-key="rate" type="number" step="0.01" value="${line.rate??''}" placeholder="Rate"><input data-pay-line="variable" data-pay-index="${index}" data-pay-key="scaleTo" type="number" step="0.01" value="${line.scaleTo??''}" placeholder="Up to"><input data-pay-line="variable" data-pay-index="${index}" data-pay-key="scaleThen" type="number" step="0.01" value="${line.scaleThen??''}" placeholder="Then"><input data-pay-line="variable" data-pay-index="${index}" data-pay-key="group" value="${esc(line.group||'')}" placeholder="Group"><select data-pay-line="variable" data-pay-index="${index}" data-pay-key="combine"><option value="sum">SUM</option><option value="max"${line.combine==='max'?' selected':''}>MAX</option><option value="min"${line.combine==='min'?' selected':''}>MIN</option></select><button type="button" class="secondary" data-pay-remove="variable" data-pay-index="${index}">Remove</button></div>`}).join('')+`<button type="button" class="secondary" data-pay-add="variable">Add variable line</button>`;
+  if(step.id==='guaranteed')body=`<p class="hint">Duty Rig, Trip Rig and Daily Minimum are separate. The month uses the most favourable one inside the perimeter. It does not add them.</p>
+    <label class="check-option"><input type="checkbox" data-pay-g="dutyRig"${cfg.guaranteed.dutyRig?' checked':''}> Duty Rig</label><label>Duty ratio<input data-pay-g="dutyRatio" type="number" step="0.01" value="${cfg.guaranteed.dutyRatio}"></label>
+    <label class="check-option"><input type="checkbox" data-pay-g="tripRig"${cfg.guaranteed.tripRig?' checked':''}> Trip Rig</label><label>Trip ratio<input data-pay-g="tripRatio" type="number" step="0.01" value="${cfg.guaranteed.tripRatio}"></label>
+    <label class="check-option"><input type="checkbox" data-pay-g="dailyMinimum"${cfg.guaranteed.dailyMinimum?' checked':''}> Daily Minimum</label><label>Minutes<input data-pay-g="dailyMinutes" type="number" step="1" value="${cfg.guaranteed.dailyMinutes}"></label>
+    <label>Result<select data-pay-g="mode"><option value="minimum"${cfg.guaranteed.mode!=='additional'?' selected':''}>Minimum guaranteed</option><option value="additional"${cfg.guaranteed.mode==='additional'?' selected':''}>Additional credit</option></select></label>
+    <label>Perimeter<select data-pay-g="perimeter"><option value="month">Month</option><option value="duty"${cfg.guaranteed.perimeter==='duty'?' selected':''}>Duty</option><option value="trip"${cfg.guaranteed.perimeter==='trip'?' selected':''}>Trip</option></select></label>`;
+  if(step.id==='tax')body=`<p class="hint">A percentage on a line is an estimate when the real tax is progressive. Custom deductions are subtracted.</p>`+lineRows(cfg.deductions,'deductions')+`<button type="button" class="secondary" data-pay-add="deductions">Add deduction</button>`;
+  box.innerHTML=`<div class="section-title inner">Step ${payrollStep+1} of ${steps.length} · ${esc(step.title)}</div><div class="form-grid">${body}</div><div class="actions"><button type="button" class="secondary" data-pay-nav="-1">Back</button><button type="button" class="secondary" data-pay-nav="1">Next</button></div>`;
+}
+function capturePayrollDraft(){
+  const cfg=payrollDraft||universalConfig();
+  document.querySelectorAll('[data-pay-section]').forEach(el=>{cfg.sections[el.dataset.paySection]=el.checked});
+  document.querySelectorAll('[data-pay-g]').forEach(el=>{const key=el.dataset.payG;cfg.guaranteed[key]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value});
+  document.querySelectorAll('[data-pay-line]').forEach(el=>{const list=cfg[el.dataset.payLine==='deductions'?'deductions':el.dataset.payLine==='variable'?'variableLines':'fixedLines'];const line=list[Number(el.dataset.payIndex)];if(!line)return;line[el.dataset.payKey]=el.type==='number'?(el.value===''?'':Number(el.value)):el.value});
+  cfg.variableLines.forEach(line=>{if(line.method==='time'&&line.scaleTo!==''&&line.scaleTo!=null){line.scales=[{upTo:Number(line.scaleTo),rate:Number(line.rate||0)}];line.openRate=line.scaleThen===''||line.scaleThen==null?Number(line.rate||0):Number(line.scaleThen)}else{line.scales=[];line.openRate=line.rate}});
+  payrollDraft=cfg;
+}
+function applyPayrollEntryFields(){
+  const enabled=new Set(entryFieldsForConfig(universalConfig()));
+  document.querySelectorAll('[data-pay-field]').forEach(el=>el.classList.toggle('hidden',!enabled.has(el.dataset.payField)));
+}
+function refreshPayDistance(){
+  const out=$('payDistanceDisplay');if(!out||$('payDistanceRow')?.classList.contains('hidden'))return;
+  const cfg=universalConfig();
+  const found=resolveDistance({dep:$('dep')?.value,arr:$('arr')?.value,manualNm:$('distanceNm')?.value,table:cfg.routeTable,airports:code=>airportIndex[upper(code)],unit:cfg.distanceUnit});
+  out.textContent=found.value==null?'—':`${found.value.toFixed(1)} ${cfg.distanceUnit} · ${found.source}`;
+}
 function renderTripCashPayment(month){
   const container=$('payTripCash');if(!container)return;
   const frozen=monthExtras(month).validated;
@@ -2659,46 +2720,32 @@ function renderTripCashPayment(month){
 }
 let payrollRenderToken=0;
 async function renderPayroll(){
-  const token=++payrollRenderToken,month=$('payrollMonth').value||monthNow(),ex=monthExtras(month),frozen=ex.validated||null,displayCur='MAD',cur=payrollConversionCurrency();$('payrollMonth').value=month;displayMonthPicker($('payrollMonth'));updateCurrencyUI();
+  const token=++payrollRenderToken,month=$('payrollMonth').value||monthNow(),ex=monthExtras(month),frozen=ex.validated||null,displayCur=universalConfig().currency||appCurrency(),cur=payrollConversionCurrency();$('payrollMonth').value=month;displayMonthPicker($('payrollMonth'));updateCurrencyUI();
   $('validatePayroll').classList.toggle('hidden',!!frozen);$('unlockPayroll').classList.toggle('hidden',!frozen);
-  $('payrollValidationStatus').textContent=frozen?`Checked ${displayDate(String(frozen.validatedAt).slice(0,10))}`:'';
+  $('payrollValidationStatus').textContent=frozen?`Frozen ${displayDate(String(frozen.validatedAt).slice(0,10))}`:'';
   renderTripCashPayment(month);
-  const regime=frozen?.regime||payrollRegime(),baseProjection=frozen?null:PilotLogEngine.payroll(month),p=frozen?.projection||(regime==='MAC'?calculateMacPayrollProjection(baseProjection):baseProjection);
-  if($('payrollRegimeBadge'))$('payrollRegimeBadge').textContent=regime;
-  $('payMacSummaryWrap')?.classList.toggle('hidden',regime!=='MAC');
-  const sourceTotal=regime==='MAC'?p.netPayroll:p.total;
-  $('payTotalSource').textContent=moneyCurrency(sourceTotal,'MAD');$('payTotalMain').textContent='';
-  const unit='DHM',displayValue=v=>Number(v)||0;
-  // NF credit is included in flightPay. Show the marginal value at the month's own tier rates.
-  const nfHours=p.nonFlightCreditMins;
-  const nfQuantity=nfHours==null||p.nonFlightCreditCount==null?'—':p.nonFlightCreditCount+' '+(p.nonFlightCreditCount===1?'duty':'duties')+' · '+fmt(nfHours);
-  const nfValue=nfHours==null||!p.st||p.flightPay==null||p.creditMins==null?'—':money(p.flightPay-tierPay((p.creditMins-nfHours)/60,p.st))+' DHM';
-  if(regime==='MAC'){
-    const t=p.tax;
-    $('payMacSummary').innerHTML=[
-      ['Contract / protected net target',p.contractTarget],['Estimated gross payroll',p.grossPayroll],['Taxable gross',p.taxableGross],['CIMR base',p.cimrBase],['CNSS',-t.cnss],['AMO',-t.amo],['CIMR',-t.cimr],['Ass. Maladie',-t.health],['Professional expense deduction',-t.professionalExpense],['Net imposable',t.netTaxable],['IR',-t.ir],['MAC net payroll',p.netPayroll]
-    ].map(([n,v])=>`<div class="mac-summary-row"><span>${esc(n)}</span><b>${money(displayValue(v))} ${unit}</b></div>`).join('');
-    $('payBreakdown').innerHTML=[
-      ['Fix Salary','',p.fixed],['Credit H',fmt(p.creditMins),p.flightPay],['NF CH',nfQuantity,nfValue,'credit-info'],['Training sectors',String(p.training),p.trainingPay],['Layover (non-taxable)',fmt(p.layMins),p.layoverPay],['Simulator allowance',String(p.sims),p.simPay],['Call from Day OFF',String(p.dayOffCount),p.dayOffPay],['Adjustments','',p.arrears,'arrears']
-    ].map(([n,q,v,kind],i)=>`<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${kind==='arrears'&&!frozen?`<label class="pay-adjustment"><span aria-hidden="true">✎</span><input id="payArrears" aria-label="Adjustments in DHM" type="number" step="0.01" value="${Number(v)||0}"> DHM</label>`:kind==='credit-info'?'<small class="pay-reference">('+esc(v)+')</small>':money(displayValue(v))+' '+unit}</b></div>`).join('');
+  const legacy=frozen?.projection&&!frozen.projection.lines;
+  const p=legacy?frozen.projection:(frozen?.projection?.lines?frozen.projection:PilotLogEngine.payroll(month));
+  $('payMacSummaryWrap')?.classList.add('hidden');
+  const payable=(p.lines?Number(p.net)||0:Number(p.total)||0)+Number(p.arrears||0);
+  $('payTotalSource').textContent=moneyCurrency(payable,p.currency||displayCur);$('payTotalMain').textContent='';
+  if(p.lines){
+    const rows=p.lines.map(line=>[line.name,line.quantity===''||line.quantity==null?'':String(line.quantity),line.amount,line.id]);
+    rows.push(['Adjustments','',p.arrears||0,'arrears']);
+    $('payBreakdown').innerHTML=rows.map(([n,q,v,id],i)=>`<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${!frozen&&id!=='arrears'?`<label class="pay-adjustment"><input data-line-override="${esc(id)}" aria-label="${esc(n)}" type="number" step="0.01" value="${Number(v)||0}"></label>`:id==='arrears'&&!frozen?`<label class="pay-adjustment"><span aria-hidden="true">✎</span><input id="payArrears" aria-label="Adjustments" type="number" step="0.01" value="${Number(v)||0}"></label>`:moneyCurrency(v,p.currency||displayCur)}</b></div>`).join('')+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Freeze the month when the payslip is the final value.</p>`:'');
   }else{
-    if($('payMacSummary'))$('payMacSummary').innerHTML='';
-    $('payBreakdown').innerHTML=[
-      ['Fix Salary','',p.fixed],['Credit H',fmt(p.creditMins),p.flightPay],['NF CH',nfQuantity,nfValue,'credit-info'],['Training sectors',String(p.training),p.trainingPay],['Layover',fmt(p.layMins),p.layoverPay],['Simulator allowance',String(p.sims),p.simPay],['Call from Day OFF',String(p.dayOffCount),p.dayOffPay],['Adjustments','',p.arrears,'arrears']
-    ].map(([n,q,v,kind],i)=>`<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${kind==='arrears'&&!frozen?`<label class="pay-adjustment"><span aria-hidden="true">✎</span><input id="payArrears" aria-label="Adjustments in DHM" type="number" step="0.01" value="${Number(v)||0}"> DHM</label>`:kind==='credit-info'?'<small class="pay-reference">('+esc(v)+')</small>':money(displayValue(v))+' '+unit}</b></div>`).join('');
+    $('payBreakdown').innerHTML=`<div class="pay-breakdown-row"><span class="pay-breakdown-label">Frozen payroll</span><span></span><b>${money(p.total||p.netPayroll||0)}</b></div>`;
   }
-  const remarks=p.extras.dayOffRemarks||{};$('payDayOffDetails').innerHTML=p.dayOffEvents.length?p.dayOffEvents.map(ev=>{const remark=remarks[ev.date]||'';return `<div class="pay-dayoff-row"><div class="pay-dayoff-main"><b>${esc(displayDate(ev.date))}</b><div class="small">${esc(dayOffEventLabel(ev))}</div><div class="small">${moneyCurrency(displayValue(p.st.dayOffRate||0),displayCur)} premium</div></div><div class="pay-dayoff-remark-wrap"><label>Remark</label><input class="pay-dayoff-remark" data-dayoff-date="${esc(ev.date)}" value="${esc(remark)}" placeholder="e.g. Not paid / email sent"></div></div>`}).join(''):'<div class="empty">No Day OFF calls in this payroll month.</div>';
-  $('payDayOffDetails').querySelectorAll('.pay-dayoff-remark').forEach(input=>input.disabled=!!frozen);
-  $('payDayOffDetails').classList.toggle('hidden',!p.dayOffEvents.length);
+  const events=p.dayOffEvents||[];
+  $('payDayOffDetails').innerHTML=events.length?events.map(ev=>`<div class="pay-dayoff-row"><div class="pay-dayoff-main"><b>${esc(displayDate(ev.date))}</b><div class="small">${esc(dayOffEventLabel(ev))}</div></div></div>`).join(''):'<div class="empty">No Day OFF calls in this payroll month.</div>';
+  $('payDayOffDetails').classList.toggle('hidden',!events.length);
   let fx=null;
   if(cur){
-    try{
-      fx=frozen?.conversionCurrency===cur&&frozen.fx?.rate?frozen.fx:monthRate(month,'MAD',cur,true)||fxStore()['payroll:'+month+':MAD:'+cur];
-    }catch{fx=null}
+    try{fx=frozen?.conversionCurrency===cur&&frozen.fx?.rate?frozen.fx:monthRate(month,p.currency||'MAD',cur,true)}catch{fx=null}
     if(token!==payrollRenderToken)return;
-    $('payTotalMain').textContent=fx?.rate?moneyCurrency(sourceTotal*fx.rate,cur):'';
+    $('payTotalMain').textContent=fx?.rate?moneyCurrency(payable*fx.rate,cur):'';
   }
-  return{projection:p,fx,regime,currency:displayCur,conversionCurrency:cur,tripCashHtml:$('payTripCash').innerHTML};
+  return{projection:p,fx,regime:'universal',currency:p.currency||displayCur,conversionCurrency:cur,tripCashHtml:$('payTripCash').innerHTML};
 }
 
 /* Expiry / validity tracking */
@@ -4892,7 +4939,7 @@ function tripInspectorHtml(t){
      <div class="stat-row"><span>Total trip time</span><b>${fmt(t.trip)}</b></div>
      <div class="stat-row"><span>Duty subtracted</span><b>${fmt(t.duty)}</b></div>
      <div class="stat-row"><span>Layover time</span><b>${fmt(t.layover)}</b></div>
-     <div class="stat-row"><span>Layover pay</span><b>${esc(payment.allowanceText)}</b></div>
+     <div class="stat-row"><span>Nights away</span><b>${Math.floor(Number(t.trip||0)/1440)}</b></div>
      ${payment.cashPart?`<div class="stat-row"><span>Cash received</span><b>${esc(payment.cashPart)}</b></div>`:''}
      <div class="section-title inner">Included entries</div>
      ${rows||'<div class="empty">No entries found for this trip.</div>'}`);
@@ -4932,7 +4979,7 @@ function renderTrips(){
   tripRowsForView=new Map(ts.map(t=>[t.id,t]));
   tripEntryLookup=sourceLookup;
   tripChargeLabels=new Map(sourceEntries.map(f=>[f.id,tripChargeLabel(f)]));
-  $('tripList').innerHTML=ts.length?ts.map(t=>{const m=tripDisplayMoney(t);return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'TRIP')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}${t.cashEligible&&!Number(t.cashAmount)?' • Positioning cash eligible':''}</div></div><div class="meta"><b>${fmt(t.layover)}</b><br><span class="small">${Number(t.cashAmount)>0?esc(Number(t.cashAmount).toLocaleString('en-US',{maximumFractionDigits:2})+' '+upper(t.cashCurrency||'')):esc(m.allowanceText)}</span></div></div>`}).join(''):'<div class="empty">No trips yet.</div>';
+  $('tripList').innerHTML=ts.length?ts.map(t=>{const nights=Math.floor(Number(t.trip||0)/1440),days=Math.max(1,Math.round(Number(t.trip||0)/1440));return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${fmt(t.layover)}</b><br><span class="small">${nights} nights · ${days} days</span></div></div>`}).join(''):'<div class="empty">No layovers yet.</div>';
 }
 function renderReconciliationReview(){
   const box=$('reconciliationReview');if(!box)return;
@@ -5195,7 +5242,7 @@ function loadEntryToForm(f,options={}){
   $('dutyTypeFlight').value=canonicalType;$('date').value=f.date||'';$('type').value=upper(f.type||'');$('variant').value=upper(f.variant||'');if($('trainerTypeInput'))$('trainerTypeInput').value=upper(f.trainerType??f.aerolineTrainerType??'');$('dep').value=upper(isSim(f)?(f.dep||f.location||''):(f.dep||''));$('arr').value=upper(f.arr||'');$('schedOut').value=f.schedOut||'';$('schedIn').value=f.schedIn||'';$('onDuty').value=f.onDuty||'';$('offDuty').value=f.offDuty||'';$('out').value=f.out||'';$('off').value=f.off||'';$('on').value=f.on||'';$('in').value=f.in||'';$('approachType').value=f.approachType||f.approaches?.[0]?.type||'';$('approachCategory').value=f.approachCategory||f.approaches?.[0]?.category||'';$('remarks').value=f.remarks||'';$('courseType').value=f.courseType||'';
   $('flightNo').value=flightNoInput(f.flightNo||'');$('reg').value=isSim(f)?upper(f.reg||''):aircraftIdInput(f.reg||'');$('simLocation').value='';setDurationPicker($('blockDisplay'),entryHasTimeValue(f,'block')?numericTime(f.block):null);
   const loadedCrew=crewCarryData(f);CREW_NAME_FIELDS.forEach(id=>{if($(id))$(id).value=upper(loadedCrew[id]||'')});
-  if($('goArounds'))$('goArounds').value=f.goArounds??'';$('pax').value=f.pax??'';$('fuelAboard').value=f.fuelAboard??'';$('fuelBurned').value=f.fuelBurned??'';$('fuelMinimum').value=f.fuelMinimum??'';
+  if($('goArounds'))$('goArounds').value=f.goArounds??'';$('pax').value=f.pax??'';$('fuelAboard').value=f.fuelAboard??'';$('fuelBurned').value=f.fuelBurned??'';$('fuelMinimum').value=f.fuelMinimum??'';if($('distanceNm'))$('distanceNm').value=f.distanceNm??'';
   $('rolePicCheck').checked=profilePicDefault(f);$('pfCheck').checked=f.pf===true||f.pf==='yes';$('instructionCheck').checked=f.instruction===true;$('examinerCheck').checked=f.examiner===true;$('simInstructorCheck').checked=f.simInstructor===true;$('simExaminerCheck').checked=f.simExaminer===true;$('rhsCheck').checked=f.rhs===true||upper(f.seatPosition||'')==='RIGHT';
   ['dayTakeoffs','nightTakeoffs','dayLandings','nightLandings'].forEach(id=>$(id).value=Number(f[id]||0));
   TIME_GROUP_DEFS.forEach(({key})=>{const el=$(TIME_GROUP_INPUT_IDS[key]);if(el)setDurationPicker(el,entryHasTimeValue(f,key)?numericTime(f[key]):null)});
@@ -5250,7 +5297,7 @@ function collectEntry(lockedOverride=null){
     dayTakeoffs:sim?0:Number($('dayTakeoffs').value||0),nightTakeoffs:sim?0:Number($('nightTakeoffs').value||0),dayLandings:sim?0:Number($('dayLandings').value||0),nightLandings:sim?0:Number($('nightLandings').value||0),
     courseType:upper($('courseType')?.value||''),trainerType:ground?upper($('trainerTypeInput')?$('trainerTypeInput').value:existing?.trainerType||existing?.aerolineTrainerType||''):(existing?.trainerType||''),aerolineTrainerType:existing?.aerolineTrainerType||'',picName:upper($('picName')?.value||''),sicName:upper($('sicName')?.value||''),soName:upper($('soName')?.value||''),instructorName:upper($('instructorName')?.value||''),examinerName:upper($('examinerName')?$('examinerName').value:existing?.examinerName||''),
     purserName:upper($('purserName')?.value||''),attendant1Name:upper($('attendant1Name')?.value||''),attendant2Name:upper($('attendant2Name')?.value||''),attendant3Name:upper($('attendant3Name')?.value||''),cabinCrew:[$('attendant1Name')?.value,$('attendant2Name')?.value,$('attendant3Name')?.value].map(upper),observerCrew:Array.isArray(existing?.observerCrew)?existing.observerCrew:[],studentName:existing?.studentName||'',
-    pax:$('pax')?.value===''?null:Number($('pax').value),fuel:existing?.fuel??null,fuelAboard:$('fuelAboard')?.value===''?null:Number($('fuelAboard').value),fuelBurned:$('fuelBurned')?.value===''?null:Number($('fuelBurned').value),fuelMinimum:$('fuelMinimum')?.value===''?null:Number($('fuelMinimum').value),customNote:existing?.customNote,goArounds:$('goArounds')?($('goArounds').value===''?null:Math.max(0,Math.trunc(Number($('goArounds').value)||0))):existing?.goArounds??null,logtenCustom:existing?.logtenCustom,creditImported:existing?.creditImported===true,
+    pax:$('pax')?.value===''?null:Number($('pax').value),fuel:existing?.fuel??null,fuelAboard:$('fuelAboard')?.value===''?null:Number($('fuelAboard').value),fuelBurned:$('fuelBurned')?.value===''?null:Number($('fuelBurned').value),fuelMinimum:$('fuelMinimum')?.value===''?null:Number($('fuelMinimum').value),distanceNm:$('distanceNm')?.value===''?null:Number($('distanceNm').value),customNote:existing?.customNote,goArounds:$('goArounds')?($('goArounds').value===''?null:Math.max(0,Math.trunc(Number($('goArounds').value)||0))):existing?.goArounds??null,logtenCustom:existing?.logtenCustom,creditImported:existing?.creditImported===true,
     pf:flight&&$('pfCheck')?.checked?'yes':'no',approachCategory:sim?'':$('approachCategory')?.value||'',approachType:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approachType:upper($('approachType').value),approaches:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approaches:($('approachType').value?[{type:upper($('approachType').value),quantity:1}]:[]),delayMinutes,remarks:$('remarks').value.trim(),
     locked:lockedOverride===null?!!existing?.locked:!!lockedOverride,source:existing?.source||$('entrySourceDisplay')?.dataset.source||'manual',manualOverride:true,
     recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.COMPLETED,
@@ -5623,6 +5670,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
   });
   $('entryRosterDeleteBtn')?.addEventListener('click',deleteRosterEntryActivity);
   $('acarsImportBtn')?.addEventListener('click',()=>{importAcarsIntoOpenFlight()});
+  $('payDistanceOverride')?.addEventListener('click',()=>{$('distanceOverrideText').textContent=`${upper($('dep').value||'')} to ${upper($('arr').value||'')}. Choose where this distance is kept.`;const found=resolveDistance({dep:$('dep').value,arr:$('arr').value,manualNm:$('distanceNm').value,table:universalConfig().routeTable,airports:code=>airportIndex[upper(code)],unit:'NM'});$('distanceOverrideNm').value=found.nm==null?'':found.nm.toFixed(1);$('distanceOverrideDialog').showModal()});
+  $('distanceOverrideCancel')?.addEventListener('click',()=>$('distanceOverrideDialog').close());
+  for(const [id,scope] of [['distanceOverrideFlight','flight'],['distanceOverrideRoute','route'],['distanceOverrideBoth','both']])$(id)?.addEventListener('click',()=>{const nm=Number($('distanceOverrideNm').value);if(!Number.isFinite(nm))return;const dep=upper($('dep').value),arr=upper($('arr').value);if(scope==='flight')$('distanceNm').value=String(nm);else{const cfg=universalConfig();cfg.routeTable=rememberRoute(cfg.routeTable,dep,arr,nm,scope==='both'?'both':'route');saveUniversalConfig(cfg);$('distanceNm').value=''}formUserEdited=true;persistEntry(false);$('distanceOverrideDialog').close();refreshPayDistance();scheduleAutoSync('payroll-distance')});
   $('acarsPreviewCancel')?.addEventListener('click',()=>{pendingAcars=null;$('acarsPreviewDialog')?.close()});
   $('acarsPreviewConfirm')?.addEventListener('click',confirmAcarsImport);
   $('rosterAlarmProgram')?.addEventListener('click',()=>{programRosterAlarmsFromRoster()});
@@ -5833,7 +5883,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('autoSyncEnabled').addEventListener('change',()=>{setAutoSyncEnabled($('autoSyncEnabled').value==='yes');armPeriodicSync()});
 
   $('payBreakdown').addEventListener('keydown',e=>{if(e.target.id==='payArrears'&&e.key==='Enter'){e.preventDefault();e.target.blur()}});
-  $('payrollMonth').addEventListener('change',renderPayroll);$('payBreakdown').addEventListener('change',event=>{if(event.target.id!=='payArrears'||!event.target.validity.valid)return;const month=$('payrollMonth').value||monthNow(),ex=monthExtras(month);if(ex.validated)return;const arrears=Number($('payArrears').value||0);if(arrears!==Number(ex.arrears||0))saveMonthExtras(month,{...ex,dayOffCount:0,arrears,regime:payrollRegime()});scheduleAutoSync('payroll-month');renderPayroll()});
+  $('payrollMonth').addEventListener('change',renderPayroll);$('payBreakdown').addEventListener('change',event=>{const month=$('payrollMonth').value||monthNow(),ex=monthExtras(month);if(ex.validated||!event.target.validity.valid)return;if(event.target.dataset.lineOverride){const overrides={...(ex.lineOverrides||{}),[event.target.dataset.lineOverride]:Number(event.target.value||0)};saveMonthExtras(month,{...ex,lineOverrides:overrides});scheduleAutoSync('payroll-month');renderPayroll();return}if(event.target.id!=='payArrears')return;const arrears=Number($('payArrears').value||0);if(arrears!==Number(ex.arrears||0))saveMonthExtras(month,{...ex,dayOffCount:0,arrears,regime:payrollRegime()});scheduleAutoSync('payroll-month');renderPayroll()});
   $('validatePayroll').addEventListener('click',async()=>{
     const month=$('payrollMonth').value||monthNow();if(monthExtras(month).validated)return;
     const result=await renderPayroll();if(!result||$('payrollMonth').value!==month)return alert('Complete the payroll calculation before validation.');
@@ -5847,9 +5897,11 @@ document.addEventListener('DOMContentLoaded',async()=>{
     saveMonthExtras(month,{...ex,validated:null,validationUpdatedAt:new Date().toISOString()});
     await persistCoreActivities();scheduleAutoSync('payroll-unlocked');await renderPayroll();
   });
-  $('paySettingsForm').addEventListener('submit',e=>{e.preventDefault();if($('setNightStart').value===$('setNightEnd').value)return alert('Night start and end must differ.');if(!$('paySettingsForm').checkValidity())return $('paySettingsForm').reportValidity();const nextCurrency=upper($('setCurrency')?.value||'MAD');const currency2=upper($('setCurrency2')?.value||'');const fields={currency2:ISO_CURRENCIES.includes(currency2)?currency2:'',homeBase:upper($('setHomeBase').value)||'CMN',currency:ISO_CURRENCIES.includes(nextCurrency)?nextCurrency:'MAD',payrollRegime:upper($('setPayrollRegime')?.value||'IBC')==='MAC'?'MAC':'IBC',macDependents:Math.max(0,Math.min(6,Math.trunc(Number($('setMacDependents')?.value)||0)))};saveAppSettings({...fields,nightStart:$('setNightStart').value,nightEnd:$('setNightEnd').value,nightPremiumPct:Number($('setNightPremiumPct').value)});const rates=readPaySettings();if(Object.entries(rates).some(([k,v])=>paySettings()[k]!==v))saveObject(PAY_SETTINGS_KEY,{...paySettings(),...rates,_updatedAt:new Date().toISOString()});renderTrips();setEntryTypeUI();renderPayroll();scheduleAutoSync('payroll-settings');alert('Payroll settings saved.')});
-  $('paySettingsForm').addEventListener('input',()=>{$('tier4Above').textContent=$('setT3Max').value;showFixedSalary(readPaySettings())});
-  $('resetPaySettings').addEventListener('click',()=>{if(confirm('Restore default rates?')){if(Object.entries(PAY_DEFAULTS).some(([k,v])=>paySettings()[k]!==v))saveObject(PAY_SETTINGS_KEY,PAY_DEFAULTS);fillPaySettings();renderPayroll()}});
+  $('paySettingsForm').addEventListener('submit',e=>{e.preventDefault();if($('setNightStart').value===$('setNightEnd').value)return alert('Night start and end must differ.');capturePayrollDraft();const currency=upper($('setCurrency')?.value||payrollDraft.currency||'MAD');const currency2=upper($('setCurrency2')?.value||'');payrollDraft.currency=ISO_CURRENCIES.includes(currency)?currency:'MAD';saveAppSettings({currency2:ISO_CURRENCIES.includes(currency2)?currency2:'',homeBase:upper($('setHomeBase').value)||'CMN',currency:payrollDraft.currency,nightStart:$('setNightStart').value,nightEnd:$('setNightEnd').value,nightPremiumPct:Number($('setNightPremiumPct').value)});saveUniversalConfig(payrollDraft);applyPayrollEntryFields();renderPayroll();scheduleAutoSync('payroll-settings');alert('Payroll saved.')});
+  $('payrollConfigurator')?.addEventListener('click',event=>{const nav=event.target.closest('[data-pay-nav]');if(nav){capturePayrollDraft();payrollStep+=Number(nav.dataset.payNav);renderPayrollConfigurator();return}const add=event.target.closest('[data-pay-add]');if(add){capturePayrollDraft();const id=crypto.randomUUID();if(add.dataset.payAdd==='fixed')payrollDraft.fixedLines.push({id,name:'',amount:0,taxPct:0,paymentOffset:0});if(add.dataset.payAdd==='variable')payrollDraft.variableLines.push({id,name:'',method:'time',quantity:'creditHours',rate:0,combine:'sum',group:'',taxPct:0,paymentOffset:0});if(add.dataset.payAdd==='deductions')payrollDraft.deductions.push({id,name:'',amount:0});renderPayrollConfigurator();return}const remove=event.target.closest('[data-pay-remove]');if(!remove)return;capturePayrollDraft();const key=remove.dataset.payRemove==='deductions'?'deductions':remove.dataset.payRemove==='variable'?'variableLines':'fixedLines';payrollDraft[key].splice(Number(remove.dataset.payIndex),1);renderPayrollConfigurator()});
+  $('payrollConfigExport')?.addEventListener('click',()=>{capturePayrollDraft();download(`payroll-${today()}.nexapay`,JSON.stringify(nexapayDocument(payrollDraft),null,2),'application/json')});
+  $('payrollConfigImport')?.addEventListener('change',async event=>{const file=event.target.files?.[0];event.target.value='';if(!file)return;try{const imported=readNexapay(await file.text());if(!confirm('Apply this payroll configuration? Consolidated months will not be changed.'))return;payrollDraft=imported.config;saveUniversalConfig(payrollDraft);renderPayrollConfigurator();applyPayrollEntryFields();renderPayroll();scheduleAutoSync('payroll-settings')}catch(error){alert(error.message||'The payroll file could not be read.')}});
+  $('payrollCheckPdf')?.addEventListener('click',async()=>{const result=await renderPayroll();if(!result?.projection?.lines)return alert('Open a payroll month before creating the check.');const frozen=!!monthExtras($('payrollMonth').value||monthNow()).validated;download(`payroll-check-${$('payrollMonth').value||monthNow()}.pdf`,payrollCheckPdf({...result.projection,frozen}),'application/pdf')});
   $('deleteAll').addEventListener('click',async()=>{if(confirm('Delete ALL saved log entries? This cannot be undone.')){const targets=coreActivityRows().filter(isCompletedLogbookEntry),ids=new Set(targets.map(x=>x.id));targets.forEach(x=>markCloudDeleted('activities',x,{includeSource:false,manual:true}));removeCoreActivities(x=>ids.has(x.id),{manual:true});await persistCoreActivities();clearAllEntryDrafts();await render();scheduleAutoSync('delete-all-entries')}});
   $('clearRoster').addEventListener('click',async()=>{if(confirm('Clear the complete imported roster? Flights, OFF, DHD/DHP, standby and training roster activities will be removed. Locked Logbook entries are preserved.')){const r=await clearImportedRosterData();await render();renderDuty();renderTrips();scheduleAutoSync('clear-roster');alert(`Roster cleared: ${r.roster} sectors • ${r.entries} activities • ${r.duties} duties removed.`)}});
   $('exportRoster').addEventListener('click',()=>{const d=rosterFlightRows();if(!d.length)return alert('No roster to export');const cols=['date','flightNo','dep','arr','std','sta','status'];download('pilotlog_roster.csv',[cols.join(','),...d.map(r=>cols.map(c=>csv(r[c])).join(','))].join('\n'),'text/csv')});
