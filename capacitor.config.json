@@ -1,0 +1,10 @@
+{
+  "appId": "com.andreabarone.pilotlog.dev",
+  "appName": "NexA Dev",
+  "webDir": "Web",
+  "loggingBehavior": "debug",
+  "backgroundColor": "#ffffff",
+  "ios": {"path": "IOS", "contentInset": "never", "preferredContentMode": "mobile"},
+  "android": {"path": "Android", "allowMixedContent": false},
+  "plugins": {"CapacitorHttp": {"enabled": true}}
+}

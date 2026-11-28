@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NexA Dev</string>
+    <string name="title_activity_main">NexA Dev</string>
+    <string name="package_name">com.andreabarone.pilotlog.dev</string>
+    <string name="custom_url_scheme">com.andreabarone.pilotlog.dev</string>
+</resources>
