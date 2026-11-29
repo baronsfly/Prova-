@@ -297,6 +297,17 @@ function functionName(cfg,id){
   return PAY_FUNCTIONS.find(item=>item.id===id)?.label||id;
 }
 
+function timeBasisLabel(id){return TIME_BASES.find(item=>item.id===id)?.label||'Time'}
+function durationQuantity(hours){return {value:Number(hours)||0,format:'duration'}}
+function countQuantity(value){return {value:Number(value)||0,format:'count'}}
+function distanceQuantity(value){return {value:Number(value)||0,format:'distance'}}
+function withQuantityMeta(line,quantity){
+  if(quantity&&typeof quantity==='object'&&Object.prototype.hasOwnProperty.call(quantity,'value')){
+    return {...line,quantity:quantity.value,quantityFormat:quantity.format||'',quantityLabel:quantity.label||''};
+  }
+  return {...line,quantity};
+}
+
 /** Progressive bands: From/To (exclusive upper) with optional Unlimited last row. */
 export function scaleAmountFromTiers(quantity,tiers){
   const bands=(tiers||[]).map((tier,index,all)=>{
@@ -406,6 +417,12 @@ function quantityForBasis(facts,basis,fallbacks={}){
   return Number(map[basis]||0);
 }
 
+function quantityMetaForBasis(basis,qty,unitLabel=''){
+  if(['perHour','actualNightHours','scheduledNightHours','nightCreditHours'].includes(basis))return {value:Number(qty)||0,format:'duration',label:unitLabel};
+  if(['perSector','perSession','perDay','perDuty'].includes(basis))return {value:Number(qty)||0,format:'count',label:unitLabel};
+  return {value:qty,format:'',label:unitLabel};
+}
+
 function pushModeLines(lines,prefix,name,modes,facts,opts={}){
   if(!modes?.enabled&&opts.requireEnabled!==false)return 0;
   let extraCredit=0;
@@ -414,14 +431,14 @@ function pushModeLines(lines,prefix,name,modes,facts,opts={}){
       const qty=opts.amountQuantity!=null?opts.amountQuantity:quantityForBasis(facts,modes.amount.basis,opts.fallbacks);
       const amount=roundMoney(qty*numberOrZero(modes.amount.rate));
       const taxPct=numberOrZero(modes.amount.taxPct);
-      lines.push({id:`${prefix}-amount`,name:`${name} amount`,kind:opts.kind||'variable',quantity:qty,amount,taxPct,tax:roundMoney(amount*taxPct/100)});
+      lines.push(withQuantityMeta({id:`${prefix}-amount`,name,kind:opts.kind||'variable',amount,taxPct,tax:roundMoney(amount*taxPct/100),basis:modes.amount.basis},quantityMetaForBasis(modes.amount.basis,qty)));
     }
   }
   if(modes.creditHours?.enabled){
     const qty=opts.creditQuantity!=null?opts.creditQuantity:quantityForBasis(facts,modes.creditHours.basis,opts.fallbacks);
     const coeff=numberOrZero(modes.creditHours.coefficient||modes.creditHours.rate||1);
     extraCredit+=qty*coeff;
-    lines.push({id:`${prefix}-credit`,name:`${name} credit`,kind:'credit',quantity:`${roundMoney(qty*coeff)} h`,amount:0,taxPct:0,tax:0,creditHours:qty*coeff});
+    lines.push(withQuantityMeta({id:`${prefix}-credit`,name:`${name} credit`,kind:'credit',amount:0,taxPct:0,tax:0,creditHours:qty*coeff,basis:modes.creditHours.basis},durationQuantity(qty*coeff)));
   }
   if(modes.percentage?.enabled){
     // §21: percentage economic base must be explicit and approved. Without base, skip money.
@@ -541,14 +558,9 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
   const components=fixedComponents(cfg);
   let fixedGross=roundMoney(components.reduce((sum,row)=>sum+row.amount,0));
   let fixedTax=roundMoney(components.reduce((sum,row)=>sum+row.amount*row.taxPct/100,0));
-  const manual=overrides||{};
-  if(manual['fixed-salary']!=null&&manual['fixed-salary']!==''){
-    const next=Number(manual['fixed-salary'])||0;
-    fixedTax=roundMoney(fixedGross?fixedTax*next/fixedGross:0);
-    fixedGross=roundMoney(next);
-  }
   const lines=[];
   const notes=[];
+  const creditDetails=[];
   if(components.length)lines.push({id:'fixed-salary',name:'Fixed Salary',kind:'fixed',quantity:'',amount:fixedGross,taxPct:fixedGross?fixedTax/fixedGross*100:0,tax:fixedTax});
 
   const addTier=(id,name,box,quantity,meta={})=>{
@@ -563,7 +575,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
       return;
     }
     const money=tierMoney(Number(quantity)||0,box);
-    lines.push({id,name,kind:'variable',quantity,amount:money.amount,taxPct:money.taxPct,tax:money.tax,basis:meta.basis||box.basis||''});
+    lines.push(withQuantityMeta({id,name,kind:'variable',amount:money.amount,taxPct:money.taxPct,tax:money.tax,basis:meta.basis||box.basis||''},meta.quantityMeta||quantity));
   };
 
   // Time: selected basis only — never convert Air/Sched/Actual into Credit or Morocco rounding.
@@ -574,15 +586,15 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
     if(!picked.missing&&cfg.variable.time.basis==='creditHours'){
       qty=Number(facts.creditHours)||0;
     }
-    addTier('time','Time',cfg.variable.time,qty,{missing:picked.missing,basis:cfg.variable.time.basis,note:`Missing ${cfg.variable.time.basis} data.`});
+    addTier('time',timeBasisLabel(cfg.variable.time.basis),cfg.variable.time,qty,{missing:picked.missing,basis:cfg.variable.time.basis,note:`Missing ${cfg.variable.time.basis} data.`,quantityMeta:durationQuantity(qty)});
   }
 
   if(cfg.variable.distance.enabled){
     const qty=facts.distance;
     const missing=qty==null&&facts.distanceMissing;
-    addTier('distance','Distance',cfg.variable.distance,missing?null:Number(facts.distance??facts.distanceNm)||0,{missing:!!missing,basis:cfg.variable.distance.basis,note:'Published distance missing for one or more sectors.'});
+    addTier('distance','Distance',cfg.variable.distance,missing?null:Number(facts.distance??facts.distanceNm)||0,{missing:!!missing,basis:cfg.variable.distance.basis,note:'Published distance missing for one or more sectors.',quantityMeta:distanceQuantity(Number(facts.distance??facts.distanceNm)||0)});
   }
-  addTier('sector','Sectors',cfg.variable.sector,Number(facts.flightCount)||0);
+  addTier('sector','Sectors',cfg.variable.sector,Number(facts.flightCount)||0,{quantityMeta:countQuantity(Number(facts.flightCount)||0)});
 
   // Legacy single-mode function variable (kept for snapshots / migration).
   for(const item of PAY_FUNCTIONS){
@@ -595,7 +607,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
     const quantity=Number(facts[box.quantity]||0);
     const amount=roundMoney(quantity*numberOrZero(box.rate));
     const taxPct=numberOrZero(box.taxPct);
-    lines.push({id:`variable-${item.id}`,name:functionName(cfg,item.id),kind:'function',quantity,amount,taxPct,tax:roundMoney(amount*taxPct/100)});
+      lines.push(withQuantityMeta({id:`variable-${item.id}`,name:functionName(cfg,item.id),kind:'function',amount,taxPct,tax:roundMoney(amount*taxPct/100)},countQuantity(quantity)));
   }
 
   let bonusCreditHours=0;
@@ -637,7 +649,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
       }else{
         const amount=roundMoney(Number(qty)*numberOrZero(nightModes.amount.rate));
         const taxPct=numberOrZero(nightModes.amount.taxPct);
-        lines.push({id:'night-amount',name:'Night Flight amount',kind:'variable',quantity:qty,amount,taxPct,tax:roundMoney(amount*taxPct/100),basis});
+        lines.push(withQuantityMeta({id:'night-amount',name:'Night Flight',kind:'variable',amount,taxPct,tax:roundMoney(amount*taxPct/100),basis},durationQuantity(qty)));
       }
     }
     if(nightModes.creditHours?.enabled){
@@ -649,7 +661,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
         const coeff=numberOrZero(nightModes.creditHours.coefficient||nightModes.creditHours.rate||1);
         const hours=Number(qty)*coeff;
         bonusCreditHours+=hours;
-        lines.push({id:'night-credit',name:'Night Flight credit',kind:'credit',quantity:`${roundMoney(hours)} h`,amount:0,taxPct:0,tax:0,creditHours:hours,basis});
+        lines.push(withQuantityMeta({id:'night-credit',name:'Night Flight credit',kind:'credit',amount:0,taxPct:0,tax:0,creditHours:hours,basis},durationQuantity(hours)));
       }
     }
     if(nightModes.percentage?.enabled){
@@ -708,7 +720,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
       qty+=n;
     }
     amount=roundMoney(amount);tax=roundMoney(tax);
-    if(qty||amount)lines.push({id:'airport',name:'Special Airport Allowance',kind:'variable',quantity:qty,amount,taxPct:amount?tax/amount*100:0,tax});
+    if(qty||amount)lines.push(withQuantityMeta({id:'airport',name:'Special Airport Allowance',kind:'variable',amount,taxPct:amount?tax/amount*100:0,tax},countQuantity(qty)));
   }
 
   // Layovers: consume independent motor result — do not re-rate hours here.
@@ -721,18 +733,17 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
         id:'layover',
         name:'Layover Allowance',
         kind:'layover',
-        quantity:layover.totalPaidHours,
         amount,
         taxPct:amount?tax/amount*100:0,
         tax,
         layover
-      });
+      ,quantity:layover.totalPaidHours,quantityFormat:'duration'});
     }else{
       // Safe fallback for fixtures without projection object: legacy hours×rate via components.
       const projected=projectLayovers({config:cfg,trips:facts.trips||[]});
       const amount=roundMoney(projected.totalEconomicAllowance);
       const tax=roundMoney(projected.tax);
-      lines.push({id:'layover',name:'Layover Allowance',kind:'layover',quantity:projected.totalPaidHours,amount,taxPct:amount?tax/amount*100:0,tax,layover:projected});
+      lines.push({id:'layover',name:'Layover Allowance',kind:'layover',quantity:projected.totalPaidHours,quantityFormat:'duration',amount,taxPct:amount?tax/amount*100:0,tax,layover:projected});
     }
   }
 
@@ -747,33 +758,33 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
       timeLine.tax=money.tax;
       timeLine.taxPct=money.taxPct;
       timeLine.bonusCreditHours=bonusCreditHours;
+      timeLine.quantityFormat='duration';
     }
   }
 
-  const priced=lines.map(line=>{
-    if(line.id==='fixed-salary'||manual[line.id]==null||manual[line.id]==='')return line;
-    const amount=roundMoney(Number(manual[line.id])||0);
-    return {...line,amount,tax:roundMoney(amount*numberOrZero(line.taxPct)/100),override:true};
-  });
-  const gross=roundMoney(priced.reduce((sum,line)=>sum+(Number(line.amount)||0),0));
-  const tax=roundMoney(priced.reduce((sum,line)=>sum+(Number(line.tax)||0),0));
+  const gross=roundMoney(lines.reduce((sum,line)=>sum+(Number(line.amount)||0),0));
+  const tax=roundMoney(lines.reduce((sum,line)=>sum+(Number(line.tax)||0),0));
   const net=roundMoney(gross-tax);
+  for(const line of lines){
+    if(line.kind==='credit'&&line.creditHours>0)creditDetails.push({id:line.id,name:line.name.replace(/ credit$/i,''),hours:Number(line.creditHours)||0,basis:line.basis||''});
+  }
   return {
     currency:cfg.currency||'MAD',
     viewMonth,
-    lines:priced,
+    lines,
     fixedComponents:components,
     fixedTotal:fixedGross,
     gross,
     tax,
     net,
-    netIsEstimate:priced.some(line=>line.taxPct>0),
+    netIsEstimate:lines.some(line=>line.taxPct>0),
     config:cfg,
     notes,
     bonusCreditHours,
     flightCredits:facts.flightCredits||[],
     simCredits:facts.simCredits||[],
     groundCredits:facts.groundCredits||[],
+    creditDetails,
     guaranteed:facts.guaranteed||null,
     layoverProjection:facts.layoverProjection||null
   };
@@ -879,6 +890,16 @@ function fmtHours(hours){
   const h=Math.floor(Math.abs(mins)/60),m=Math.abs(mins)%60;
   return `${mins<0?'-':''}${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
 }
+function formatPayrollLineQuantity(line){
+  if(line==null||line.quantity===''||line.quantity==null)return '';
+  if(line.quantityFormat==='duration')return fmtHours(line.quantity);
+  if(line.quantityFormat==='distance'){
+    const qty=Number(line.quantity)||0;
+    return qty.toLocaleString('en-US',{minimumFractionDigits:Number.isInteger(qty)?0:1,maximumFractionDigits:1});
+  }
+  if(line.quantityFormat==='count')return (Number(line.quantity)||0).toLocaleString('en-US',{maximumFractionDigits:0});
+  return String(line.quantity);
+}
 
 function buildPdfPages(rows){
   const maxLines=48;
@@ -934,7 +955,7 @@ export function payrollCheckPdf(result){
   }
   rows.push('Payroll lines');
   for(const line of result?.lines||[]){
-    rows.push(`${line.name}: qty ${line.quantity??''} · ${Number(line.amount).toFixed(2)} ${result.currency} · tax ${Number(line.tax||0).toFixed(2)}`);
+    rows.push(`${line.name}: qty ${formatPayrollLineQuantity(line)} · ${Number(line.amount).toFixed(2)} ${result.currency} · tax ${Number(line.tax||0).toFixed(2)}`);
   }
   rows.push('');
   rows.push(`Gross: ${Number(result?.gross||0).toFixed(2)} ${result?.currency||''}`);

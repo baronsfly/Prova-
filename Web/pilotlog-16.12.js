@@ -5,7 +5,6 @@ import {stableHash128,canonicalJsonStringify,sectionDigest,legacySectionDigest,c
 import {parseIcs,zuluTimes,classifyCalendarSummary} from './modules/calendar-import.mjs';
 import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson} from './modules/activity-reads.mjs';
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
-import {projectPayroll,macPayrollProjection,tierPay,seniorityPct,fixedSalaryAmount} from './modules/payroll-projection.mjs';
 import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,offsetMonth,validateUniversalConfig} from './modules/universal-payroll.mjs';
 import {createTripProjection} from './modules/trip-projection.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
@@ -2509,6 +2508,14 @@ function logTenExport(){
 function monthNow(){return new Date().toISOString().slice(0,7)}
 function inMonth(date,month){return String(date||'').slice(0,7)===month}
 function money(v){return new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)||0)}
+function formatPayrollDurationHours(hours){return fmt(Math.round((Number(hours)||0)*60))}
+function formatPayrollQuantity(line){
+  if(line==null||line.quantity===''||line.quantity==null)return '';
+  if(line.quantityFormat==='duration')return formatPayrollDurationHours(line.quantity);
+  if(line.quantityFormat==='distance')return Number(line.quantity).toLocaleString('en-US',{minimumFractionDigits:Number.isInteger(Number(line.quantity))?0:1,maximumFractionDigits:1});
+  if(line.quantityFormat==='count')return Number(line.quantity).toLocaleString('en-US',{maximumFractionDigits:0});
+  return String(line.quantity);
+}
 function instructionSectorForPayroll(f){return isFlight(f)&&f.instruction===true&&(!f._payrollRosterSynthetic||f._trainingAuthoritative===true)}
 function showFixedSalary(){}
 function monthExtras(month){const all=loadObject(PAY_MONTH_KEY,{});return {dayOffCount:0,arrears:0,dayOffRemarks:{},...(all[month]||{})}}
@@ -2556,10 +2563,16 @@ const payrollRules={creditMinsForEntry,instructionSectorForPayroll,isSim,userIsS
 function universalConfig(){return normalizeConfig(paySettings().universal||defaultUniversalConfig())}
 function saveUniversalConfig(config){saveObject(PAY_SETTINGS_KEY,{...paySettings(),universal:normalizeConfig(config),_updatedAt:new Date().toISOString()})}
 function airTimeMins(f){return isFlight(f)&&f?.off&&f?.on?timeSpanMins(f.off,f.on):0}
+function payrollFlightCreditMins(f){
+  if(!isFlight(f))return 0;
+  const source=String(entryFieldSource(f,'credit')||'').toLowerCase();
+  if((entryTimeOverride(f,'credit')||entryFieldIsSource(f,'credit')||source==='manual'||source==='logten'||source==='source'||source==='imported')&&entryHasTimeValue(f,'credit'))return numericTime(f.credit);
+  return scheduleBlockMins(f);
+}
 function guaranteedUnitsForMonth(month,fs,trips,perimeter){
   if(perimeter==='duty'){
     return buildDutySessions(fs).map((duty,index)=>{
-      const earned=(duty.entries||[]).reduce((n,f)=>n+creditMinsForEntry(f,fs),0);
+      const earned=(duty.entries||[]).reduce((n,f)=>n+payrollFlightCreditMins(f),0);
       return {label:duty.id||`duty-${index}`,earned,dutyMinutes:Number(duty.minutes)||0,tripMinutes:0,days:new Set((duty.entries||[]).map(f=>f.date).filter(Boolean)).size||1};
     });
   }
@@ -2571,7 +2584,7 @@ function guaranteedUnitsForMonth(month,fs,trips,perimeter){
         if(!Number.isFinite(start)||!Number.isFinite(end)||!Number.isFinite(t))return String(f.date||'').slice(0,7)===month&&String(trip.start||'').slice(0,7)===month;
         return t>=start&&t<=end;
       });
-      const earned=entries.reduce((n,f)=>n+creditMinsForEntry(f,fs),0);
+      const earned=entries.reduce((n,f)=>n+payrollFlightCreditMins(f),0);
       return {label:trip.id||`trip-${index}`,earned,dutyMinutes:Number(trip.duty)||0,tripMinutes:Number(trip.trip)||0,days:new Set(entries.map(f=>f.date).filter(Boolean)).size||1};
     });
   }
@@ -2580,7 +2593,7 @@ function guaranteedUnitsForMonth(month,fs,trips,perimeter){
 function monthFacts(month){
   const cfg=universalConfig(),fs=operationalEntriesForMonth(month),trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month);
   const flights=fs.filter(isFlight);
-  const credit=fs.reduce((n,f)=>n+creditMinsForEntry(f,fs),0);
+  const remunerableFlightCredit=flights.reduce((n,f)=>n+payrollFlightCreditMins(f),0);
   const dutyMinutes=fs.reduce((n,f)=>n+(Number(f.totalDuty)||entryDutyMins(f)||0),0);
   const tripMinutes=trips.reduce((n,t)=>n+(Number(t.trip)||0),0);
   const layoverMinutes=trips.reduce((n,t)=>n+(Number(t.layover)||0),0);
@@ -2600,13 +2613,13 @@ function monthFacts(month){
   }
   const units=cfg.guaranteed?.enabled?guaranteedUnitsForMonth(month,fs,trips,cfg.guaranteed.perimeter):[];
   const guaranteed=cfg.guaranteed?.enabled?guaranteedCreditMinutes({
-    earnedMinutes:credit,
+    earnedMinutes:remunerableFlightCredit,
     dutyMinutes,
     tripMinutes,
     days:new Set(fs.map(f=>f.date).filter(Boolean)).size,
     guaranteed:cfg.guaranteed,
     units:cfg.guaranteed.perimeter==='month'?undefined:units
-  }):{minutes:credit,chosen:'earned'};
+  }):{minutes:remunerableFlightCredit,chosen:'earned'};
   const holidayDates=new Set((cfg.holidayDuty?.dates||[]).map(d=>String(d).slice(0,10)));
   const holidayEntries=holidayDates.size?fs.filter(f=>holidayDates.has(String(f.date||'').slice(0,10))):[];
   const dayOffEvents=dayOffEventsForMonth(month,fs);
@@ -2623,9 +2636,9 @@ function monthFacts(month){
       airportCounts[icao].sector+=1;
     }
   }
-  const flightCredits=flights.map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:creditMinsForEntry(f,fs)/60,id:f.id}));
-  const simCredits=fs.filter(f=>isSim(f)&&userIsSimTrainer(f)).map(f=>({label:f.reg||f.type||'SIM',creditHours:creditMinsForEntry(f,fs)/60,id:f.id}));
-  const groundCredits=fs.filter(f=>canonicalDutyType(f?.dutyType||'')==='Ground Course').map(f=>({label:f.courseType||'Ground',creditHours:creditMinsForEntry(f,fs)/60,id:f.id}));
+  const flightCredits=flights.map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:payrollFlightCreditMins(f)/60,id:f.id}));
+  const simCredits=fs.filter(f=>isSim(f)&&userIsSimTrainer(f)).map(f=>({label:f.reg||f.type||'SIM',creditHours:0,id:f.id}));
+  const groundCredits=fs.filter(f=>canonicalDutyType(f?.dutyType||'')==='Ground Course').map(f=>({label:f.courseType||'Ground',creditHours:0,id:f.id}));
   const enrichedTrips=trips.map(t=>{
     const start=Date.parse(t.start),end=Date.parse(t.end);
     const linked=fs.filter(f=>{
@@ -2643,7 +2656,7 @@ function monthFacts(month){
   const nightHours=flights.reduce((n,f)=>n+(timeGroupFinalValue(f,'night',fs)||0),0)/60;
   return {
     creditHours:guaranteed.minutes/60,
-    earnedCreditHours:credit/60,
+    earnedCreditHours:remunerableFlightCredit/60,
     airTimeHours:airMins/60,
     scheduledBlockHours:schedMins/60,
     actualBlockHours:blockMins/60,
@@ -2676,7 +2689,7 @@ function monthFacts(month){
     fuelBurnedKg:fs.reduce((n,f)=>n+(Number(f.fuelBurned)||0),0),
     nightHours,
     scheduledNightHours:null, // operational scheduled-night not a Core field yet — signal missing rather than invent
-    nightCreditHours:flights.reduce((n,f)=>n+(dutyGetsMoroccoNightPremium(f,fs)?creditMinsForEntry(f,fs):0),0)/60,
+    nightCreditHours:nightHours,
     guaranteed,
     flightCredits,
     simCredits,
@@ -2689,7 +2702,7 @@ function calculatePayrollProjection(month){
   const factsByMonth={};
   for(const offset of [0,1,2]){const key=offsetMonth(month,offset);factsByMonth[key]=monthFacts(key)}
   const extras=monthExtras(month);
-  const result=projectUniversalPayroll({config:universalConfig(),factsByMonth,viewMonth:month,overrides:extras.lineOverrides||{}});
+  const result=projectUniversalPayroll({config:universalConfig(),factsByMonth,viewMonth:month});
   const facts=factsByMonth[month];
   return {...result,st:paySettings(),extras,facts,creditMins:facts.earnedCreditHours*60,arrears:Number(extras.arrears||0),total:result.gross+Number(extras.arrears||0),dayOffEvents:dayOffEventsForMonth(month)};
 }
@@ -2957,10 +2970,11 @@ async function renderPayroll(){
   const payable=(p.lines?Number(p.net)||0:Number(p.total)||0)+Number(p.arrears||0);
   $('payTotalSource').textContent=moneyCurrency(payable,p.currency||displayCur);$('payTotalMain').textContent='';
   if(p.lines){
-    const rows=p.lines.map(line=>[line.name,line.quantity===''||line.quantity==null?'':String(line.quantity),line.amount,line.id]);
+    const visibleLines=p.lines.filter(line=>!(line.kind==='credit'&&Number(line.amount||0)===0&&Number(line.creditHours||0)>0));
+    const rows=visibleLines.map(line=>[line.name,formatPayrollQuantity(line),line.amount]);
     if(p.tax)rows.push(['Tax','',-Math.abs(Number(p.tax)||0),'tax']);
     rows.push(['Adjustments','',p.arrears||0,'arrears']);
-    $('payBreakdown').innerHTML=rows.map(([n,q,v,id],i)=>`<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${!frozen&&id!=='arrears'&&id!=='tax'?`<label class="pay-adjustment"><input data-line-override="${esc(id)}" aria-label="${esc(n)}" type="number" step="0.01" value="${Number(v)||0}"></label>`:id==='arrears'&&!frozen?`<label class="pay-adjustment"><span aria-hidden="true">✎</span><input id="payArrears" aria-label="Adjustments" type="number" step="0.01" value="${Number(v)||0}"></label>`:moneyCurrency(v,p.currency||displayCur)}</b></div>`).join('')+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Freeze the month when the payslip is the final value.</p>`:'');
+    $('payBreakdown').innerHTML=rows.map(([n,q,v,id],i)=>`<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${moneyCurrency(v,p.currency||displayCur)}</b></div>`).join('')+`<p class="hint">Payroll breakdown is read only. Change NexA Pay settings or source data to update these values.</p>`+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Freeze the month when the payslip is the final value.</p>`:'');
   }else{
     $('payBreakdown').innerHTML=`<div class="pay-breakdown-row"><span class="pay-breakdown-label">Frozen payroll</span><span></span><b>${money(p.total||p.netPayroll||0)}</b></div>`;
   }
@@ -6110,8 +6124,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('restoreWeeklyBackupBtn').addEventListener('click',()=>restoreWeeklyBackup().catch(e=>alert('Restore failed: '+e.message)));
   $('autoSyncEnabled').addEventListener('change',()=>{setAutoSyncEnabled($('autoSyncEnabled').value==='yes');armPeriodicSync()});
 
-  $('payBreakdown').addEventListener('keydown',e=>{if(e.target.id==='payArrears'&&e.key==='Enter'){e.preventDefault();e.target.blur()}});
-  $('payrollMonth').addEventListener('change',renderPayroll);$('payBreakdown').addEventListener('change',event=>{const month=$('payrollMonth').value||monthNow(),ex=monthExtras(month);if(ex.validated||!event.target.validity.valid)return;if(event.target.dataset.lineOverride){const overrides={...(ex.lineOverrides||{}),[event.target.dataset.lineOverride]:Number(event.target.value||0)};saveMonthExtras(month,{...ex,lineOverrides:overrides});scheduleAutoSync('payroll-month');renderPayroll();return}if(event.target.id!=='payArrears')return;const arrears=Number($('payArrears').value||0);if(arrears!==Number(ex.arrears||0))saveMonthExtras(month,{...ex,dayOffCount:0,arrears,regime:payrollRegime()});scheduleAutoSync('payroll-month');renderPayroll()});
+  $('payrollMonth').addEventListener('change',renderPayroll);
   $('validatePayroll').addEventListener('click',async()=>{
     const month=$('payrollMonth').value||monthNow();if(monthExtras(month).validated)return;
     const result=await renderPayroll();if(!result||$('payrollMonth').value!==month)return alert('Complete the payroll calculation before validation.');

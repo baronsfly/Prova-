@@ -50,6 +50,13 @@ test('T01 time basis Air / Scheduled / Actual / Credit stay independent',()=>{
   assert.equal(timeQuantityFromFacts({airTimeHours:null},'airTime').missing,true);
 });
 
+test('time line uses the selected basis label and duration formatting',()=>{
+  const cfg=config({variable:{time:{enabled:true,basis:'scheduledBlock',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:60,taxPct:0,unlimited:true}]}}});
+  const line=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{scheduledBlockHours:2.5}}}).lines.find(l=>l.id==='time');
+  assert.equal(line.name,'Scheduled Block');
+  assert.equal(line.quantityFormat,'duration');
+});
+
 test('T02 progressive tiers with per-tier tax',()=>{
   const cfg=config({variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:3,tiers:[
     {from:0,to:50,rate:0,taxPct:0},
@@ -133,6 +140,7 @@ test('night flight universal amount + credit; scheduled night missing is explici
   const ok=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{nightHours:10,creditHours:0}}});
   assert.equal(ok.lines.find(l=>l.id==='night-amount').amount,1000);
   assert.equal(ok.lines.find(l=>l.id==='night-credit').creditHours,5);
+  assert.deepEqual(ok.creditDetails,[{id:'night-credit',name:'Night Flight',hours:5,basis:'actualNightHours'}]);
   const missing=projectUniversalPayroll({config:config({nightPay:{enabled:true,amount:{enabled:true,basis:'scheduledNightHours',rate:100,taxPct:0}}}),viewMonth:'2026-11',factsByMonth:{'2026-11':{scheduledNightHours:null}}});
   assert.equal(missing.lines.find(l=>l.id==='night-amount').disabledReason,'missing_basis_data');
 });
@@ -199,7 +207,7 @@ test('nexapay privacy strips amounts/tax and merge preserves omitted personal va
 test('payroll check PDF includes flight credit table and is multipage-capable',()=>{
   const pdf=payrollCheckPdf({
     viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,
-    lines:[{name:'Fixed Salary',amount:10}],
+    lines:[{name:'Fixed Salary',amount:10},{name:'Night Flight credit',quantity:1.5,quantityFormat:'duration',amount:0,tax:0}],
     flightCredits:[
       {flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25},
       {flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60}
@@ -208,6 +216,7 @@ test('payroll check PDF includes flight credit table and is multipage-capable',(
   assert.match(pdf,/Payroll check 2026-11/);
   assert.match(pdf,/MAC457/);
   assert.match(pdf,/Flight No\./);
+  assert.match(pdf,/Night Flight credit: qty 01:30/);
   assert.match(pdf,/^%PDF-1\.4/);
 });
 
