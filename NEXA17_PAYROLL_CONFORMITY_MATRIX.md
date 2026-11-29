@@ -1,10 +1,10 @@
 # NexA 17 Payroll Conformity Matrix
 
 **Branch:** `cursor/payroll-corrective-full-fbd7`  
-**HEAD (this pass):** `11e670a` (local only; not pushed)  
-**Prior:** `c92aebd` / `c2e8dae` engine·layover·PDF tip  
-**SW cache:** `pilotlog-17-dev-16-payroll-ux-pdf`  
-**Tests:** `node --test Main/universal-payroll.test.mjs` → **22/22 pass** (Africa/Casablanca)  
+**HEAD (this pass):** *(set after commit)*  
+**Prior:** `a12f3cd` UX/PDF corrections tip  
+**SW cache:** `pilotlog-17-dev-17-payroll-upto-dhd`  
+**Tests:** `node --test Main/universal-payroll.test.mjs` → **24/24 pass** (Africa/Casablanca)  
 **Build:** `node scripts/build.mjs` → Web modules + IOS/Android public mirrored  
 
 | Requirement | Status | Evidence |
@@ -21,3 +21,6 @@
 | PDF Payroll Check readable / matches Payroll | Done | Wider Courier table; alternating row fills; payment-contributing SIM/Ground/Layover detail only. |
 | Configurator CH field clarity (SIM/Ground/Office) | Done | One Credit Hours (HH:MM) field; Coefficient / h and CH coefficient removed for those three. |
 | Payslip aggregates (no SIM/Ground/Office split) | Done | `payrollDisplayLines` rolls those amount lines into Configured activities; credit/airtime/distance totals remain. |
+| .nexapay privacy checkboxes kept | Done | Include Fixed Salary Amounts / Include Tax Rates remain export privacy controls (not tier UI). |
+| Progressive tiers Up to (not From/To) | Done | Configurator Time/Distance/Sector editors use **Up to** + Unlimited on last band; `syncProgressiveTiersFromUpTo` preserves From/To math. |
+| Homogeneous DHD / pay-contributing duties | Done | `payBasisPartForDuty` + `monthFacts` sum credit / sched / block / air / distance / sector for flights and DHD (manual credit etc.) via existing bases; SIM/Ground stay on trainingVariable. |

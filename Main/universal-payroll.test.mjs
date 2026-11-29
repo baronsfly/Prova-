@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   defaultUniversalConfig,fixedComponents,guaranteedCreditMinutes,nexapayDocument,payrollCheckPdf,payrollDisplayLines,
   projectUniversalPayroll,projectLayovers,readNexapay,mergeNexapayImport,rememberRoute,resolveDistance,
-  scaleAmountFromTiers,timeQuantityFromFacts,normalizeConfig
+  scaleAmountFromTiers,timeQuantityFromFacts,normalizeConfig,syncProgressiveTiersFromUpTo,payBasisPartForDuty,sumPayBasisParts
 } from './modules/universal-payroll.mjs';
 
 function config(patch){
@@ -306,4 +306,35 @@ test('payroll check PDF includes flight credit table and is multipage-capable',(
 test('scaleAmountFromTiers progressive bands',()=>{
   const scaled=scaleAmountFromTiers(5,[{from:0,to:2,rate:10},{from:2,to:'',rate:30,unlimited:true}]);
   assert.equal(scaled.amount,110);
+});
+
+test('Up to tiers sync preserves progressive From/To math',()=>{
+  const synced=syncProgressiveTiersFromUpTo([
+    {to:50,rate:0,taxPct:0},
+    {to:75,rate:300,taxPct:20},
+    {to:'',rate:500,taxPct:25,unlimited:true}
+  ]);
+  assert.deepEqual(synced.map(t=>({from:t.from,to:t.to,unlimited:!!t.unlimited})),[
+    {from:0,to:50,unlimited:false},
+    {from:50,to:75,unlimited:false},
+    {from:75,to:'',unlimited:true}
+  ]);
+  const cfg=config({variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:3,tiers:synced}}});
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:85}}});
+  assert.equal(result.lines.find(l=>l.id==='time').amount,12500);
+  assert.equal(result.lines.find(l=>l.id==='time').tax,2750);
+});
+
+test('homogeneous DHD pay quantities join Time/Distance/Sector sums',()=>{
+  const flight=payBasisPartForDuty({role:'flight',creditMins:120,scheduleMins:150,blockMins:140,airMins:130,hasRoute:true});
+  const dhd=payBasisPartForDuty({role:'positioning',creditRule:'editable',creditMins:60,scheduleMins:90,blockMins:0,airMins:0,hasRoute:true});
+  const simExcluded=payBasisPartForDuty({role:'other',creditRule:'editable-sim',creditMins:300,scheduleMins:300,hasRoute:false});
+  const totals=sumPayBasisParts([flight,dhd,simExcluded]);
+  assert.equal(totals.creditMins,180);
+  assert.equal(totals.scheduleMins,240);
+  assert.equal(totals.blockMins,140);
+  assert.equal(totals.airMins,130);
+  assert.equal(totals.sectorCount,2);
+  assert.equal(dhd.includeDistance,true);
+  assert.equal(simExcluded.creditMins,0);
 });

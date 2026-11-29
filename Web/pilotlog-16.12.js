@@ -5,7 +5,7 @@ import {stableHash128,canonicalJsonStringify,sectionDigest,legacySectionDigest,c
 import {parseIcs,zuluTimes,classifyCalendarSummary} from './modules/calendar-import.mjs';
 import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson} from './modules/activity-reads.mjs';
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
-import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,payrollDisplayLines,offsetMonth,validateUniversalConfig} from './modules/universal-payroll.mjs';
+import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,payrollDisplayLines,offsetMonth,validateUniversalConfig,syncProgressiveTiersFromUpTo,payBasisPartForDuty,sumPayBasisParts} from './modules/universal-payroll.mjs';
 import {createTripProjection} from './modules/trip-projection.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
 import {createRosterPlanning} from './modules/roster-planning.mjs';
@@ -2586,10 +2586,36 @@ function payrollFlightCreditMins(f){
   if((entryTimeOverride(f,'credit')||entryFieldIsSource(f,'credit')||source==='manual'||source==='logten'||source==='source'||source==='imported')&&entryHasTimeValue(f,'credit'))return numericTime(f.credit);
   return scheduleBlockMins(f);
 }
+/** Manual/stored credit on homogeneous duties (DHD/DHP/STBY). SIM/Ground use trainingVariable. */
+function payrollDutyCreditMins(f){
+  if(isFlight(f))return payrollFlightCreditMins(f);
+  const rule=activityRule(f).credit;
+  if((rule==='editable'||rule==='stored')&&entryHasTimeValue(f,'credit'))return numericTime(f.credit)||0;
+  return 0;
+}
+function payrollDutyScheduleMins(f){
+  if(isFlight(f)||isPositioning(f))return scheduleBlockMins(f)||0;
+  return 0;
+}
+function payrollDutyBlockMins(f){
+  if(isFlight(f))return entryBlockMins(f)||0;
+  if(isPositioning(f)&&entryHasTimeValue(f,'block'))return numericTime(f.block)||0;
+  return 0;
+}
+function payrollDutyAirMins(f){
+  if(isFlight(f))return airTimeMins(f)||0;
+  if(isPositioning(f)&&f?.off&&f?.on)return timeSpanMins(f.off,f.on)||0;
+  return 0;
+}
+function payrollDutyRole(f){
+  if(isFlight(f))return 'flight';
+  if(isPositioning(f))return 'positioning';
+  return 'other';
+}
 function guaranteedUnitsForMonth(month,fs,trips,perimeter){
   if(perimeter==='duty'){
     return buildDutySessions(fs).map((duty,index)=>{
-      const earned=(duty.entries||[]).reduce((n,f)=>n+payrollFlightCreditMins(f),0);
+      const earned=(duty.entries||[]).reduce((n,f)=>n+payrollDutyCreditMins(f),0);
       return {label:duty.id||`duty-${index}`,earned,dutyMinutes:Number(duty.minutes)||0,tripMinutes:0,days:new Set((duty.entries||[]).map(f=>f.date).filter(Boolean)).size||1};
     });
   }
@@ -2601,7 +2627,7 @@ function guaranteedUnitsForMonth(month,fs,trips,perimeter){
         if(!Number.isFinite(start)||!Number.isFinite(end)||!Number.isFinite(t))return String(f.date||'').slice(0,7)===month&&String(trip.start||'').slice(0,7)===month;
         return t>=start&&t<=end;
       });
-      const earned=entries.reduce((n,f)=>n+payrollFlightCreditMins(f),0);
+      const earned=entries.reduce((n,f)=>n+payrollDutyCreditMins(f),0);
       return {label:trip.id||`trip-${index}`,earned,dutyMinutes:Number(trip.duty)||0,tripMinutes:Number(trip.trip)||0,days:new Set(entries.map(f=>f.date).filter(Boolean)).size||1};
     });
   }
@@ -2610,16 +2636,27 @@ function guaranteedUnitsForMonth(month,fs,trips,perimeter){
 function monthFacts(month){
   const cfg=universalConfig(),fs=operationalEntriesForMonth(month),trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month);
   const flights=fs.filter(isFlight);
-  const remunerableFlightCredit=flights.reduce((n,f)=>n+payrollFlightCreditMins(f),0);
+  const payParts=fs.map(f=>payBasisPartForDuty({
+    role:payrollDutyRole(f),
+    creditRule:activityRule(f).credit,
+    creditMins:payrollDutyCreditMins(f),
+    scheduleMins:payrollDutyScheduleMins(f),
+    blockMins:payrollDutyBlockMins(f),
+    airMins:payrollDutyAirMins(f),
+    hasRoute:!!(f.dep&&f.arr)
+  }));
+  const basisTotals=sumPayBasisParts(payParts);
+  const remunerableFlightCredit=basisTotals.creditMins;
   const dutyMinutes=fs.reduce((n,f)=>n+(Number(f.totalDuty)||entryDutyMins(f)||0),0);
   const tripMinutes=trips.reduce((n,t)=>n+(Number(t.trip)||0),0);
   const layoverMinutes=trips.reduce((n,t)=>n+(Number(t.layover)||0),0);
-  const airMins=flights.reduce((n,f)=>n+airTimeMins(f),0);
-  const schedMins=flights.reduce((n,f)=>n+scheduleBlockMins(f),0);
-  const blockMins=flights.reduce((n,f)=>n+entryBlockMins(f),0);
+  const airMins=basisTotals.airMins;
+  const schedMins=basisTotals.scheduleMins;
+  const blockMins=basisTotals.blockMins;
   const distanceBasis=cfg.variable?.distance?.basis||'greatCircle';
   let distanceNm=0,distanceMissing=false,proposedPublished=[];
-  for(const flight of flights){
+  const distanceEntries=fs.filter((f,i)=>payParts[i]?.includeDistance);
+  for(const flight of distanceEntries){
     const found=resolveDistance({dep:flight.dep,arr:flight.arr,manualNm:flight.distanceNm,table:cfg.routeTable,airports:code=>airportIndex[upper(code)],unit:'NM',basis:cfg.variable.distance.enabled?distanceBasis:'greatCircle'});
     if(found.source==='missing-published'){
       distanceMissing=true;
@@ -2667,7 +2704,16 @@ function monthFacts(month){
     if(entryHasTimeValue(f,'simulatorTime'))return numericTime(f.simulatorTime)||0;
     return scheduleBlockMins(f)||entryDutyMins(f)||0;
   };
-  const flightCredits=flights.map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:payrollFlightCreditMins(f)/60,id:f.id}));
+  const flightCredits=[
+    ...flights.map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:payrollDutyCreditMins(f)/60,id:f.id})),
+    ...fs.filter(f=>!isFlight(f)&&payrollDutyCreditMins(f)>0).map(f=>({
+      flightNo:canonicalDutyType(f.dutyType||'')||'Duty',
+      dep:f.dep||'',
+      arr:f.arr||'',
+      creditHours:payrollDutyCreditMins(f)/60,
+      id:f.id
+    }))
+  ];
   const simCredits=simTrainerEntries.map(f=>({date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',creditHours:simSessionMins(f)/60,id:f.id}));
   const groundCredits=groundEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',courseType:f.courseType||'Ground',label:f.courseType||'Ground',creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
   const enrichedTrips=trips.map(t=>{
@@ -2696,7 +2742,7 @@ function monthFacts(month){
     dutyHours:dutyMinutes/60,
     dutyCount:buildDutySessions(fs).length,
     dutyDays:new Set(fs.map(f=>f.date).filter(Boolean)).size,
-    flightCount:flights.length,
+    flightCount:basisTotals.sectorCount,
     trainingSectors:flightTrainingEntries.length,
     trainingHours:flightTrainingEntries.reduce((n,f)=>n+entryBlockMins(f),0)/60,
     trainingDays:new Set(flightTrainingEntries.map(f=>f.date)).size,
@@ -2887,8 +2933,13 @@ function renderPayrollConfigurator(){
     if(!row.enabled)return '';
     const count=Math.max(1,Number(row.tierCount)||(row.tiers||[]).length||1);
     const tiers=(row.tiers||[]).slice(0,count);
-    while(tiers.length<count)tiers.push({from:tiers.length?tiers.at(-1).to||'':'',to:'',rate:'',taxPct:'',unlimited:tiers.length===count-1});
-    return `<label>Calculation Period<select data-pay-path="variable.${key}.period"><option value="monthly"${row.period!=='annual'?' selected':''}>Monthly</option><option value="annual"${row.period==='annual'?' selected':''}>Annual (settlement §21 open — calc disabled)</option></select></label><label>Number of Tiers<select data-pay-path="variable.${key}.tierCount" data-pay-reveal>${[1,2,3,4,5,6,7,8].map(n=>`<option value="${n}"${count===n?' selected':''}>${n}</option>`).join('')}</select></label>${tiers.map((tier,index)=>`<div class="pay-fixed-row"><label>From (${unit})<input data-pay-path="variable.${key}.tiers.${index}.from" type="number" step="0.01" value="${tier.from??''}"></label><label>To (${unit})${index===tiers.length-1?' / Unlimited':''}<input data-pay-path="variable.${key}.tiers.${index}.to" type="number" step="0.01" value="${tier.unlimited||tier.to===''||tier.to==null?'':tier.to}" placeholder="${index===tiers.length-1?'Unlimited':''}"></label><label>Rate / ${unit}<input data-pay-path="variable.${key}.tiers.${index}.rate" type="number" step="0.01" value="${tier.rate??''}"></label>${num(`variable.${key}.tiers.${index}.taxPct`,'Tax %',tier.taxPct)}${index===tiers.length-1?`<label class="check-option"><input type="checkbox" data-pay-path="variable.${key}.tiers.${index}.unlimited" data-pay-reveal${tier.unlimited||tier.to===''||tier.to==null?' checked':''}> Unlimited</label>`:''}</div>`).join('')}${num(`variable.${key}.taxPct`,'Default Tax %',row.taxPct)}`;
+    while(tiers.length<count)tiers.push({from:tiers.length?tiers.at(-1).to||0:0,to:'',rate:'',taxPct:'',unlimited:tiers.length===count-1});
+    return `<label>Calculation Period<select data-pay-path="variable.${key}.period"><option value="monthly"${row.period!=='annual'?' selected':''}>Monthly</option><option value="annual"${row.period==='annual'?' selected':''}>Annual (settlement §21 open — calc disabled)</option></select></label><label>Number of Tiers<select data-pay-path="variable.${key}.tierCount" data-pay-reveal>${[1,2,3,4,5,6,7,8].map(n=>`<option value="${n}"${count===n?' selected':''}>${n}</option>`).join('')}</select></label>${tiers.map((tier,index)=>{
+      const isLast=index===tiers.length-1;
+      const unlimited=!!tier.unlimited||(isLast&&(tier.to===''||tier.to==null));
+      const upToLabel=unit==='h'?'Up to (h)':unit==='sectors'?`Up to (${unit})`:`Up to (${unit})`;
+      return `<div class="pay-fixed-row"><label>${upToLabel}<input data-pay-path="variable.${key}.tiers.${index}.to" type="number" step="0.01" value="${unlimited?'':(tier.to??'')}" placeholder="${isLast?'Unlimited':''}"${unlimited?' disabled':''}></label><label>Rate / ${unit}<input data-pay-path="variable.${key}.tiers.${index}.rate" type="number" step="0.01" value="${tier.rate??''}"></label>${num(`variable.${key}.tiers.${index}.taxPct`,'Tax %',tier.taxPct)}${isLast?`<label class="check-option"><input type="checkbox" data-pay-path="variable.${key}.tiers.${index}.unlimited" data-pay-reveal${unlimited?' checked':''}> Unlimited</label>`:''}</div>`;
+    }).join('')}${num(`variable.${key}.taxPct`,'Default Tax %',row.taxPct)}`;
   };
   let body='';
   if(step.id==='profile'){
@@ -2903,7 +2954,7 @@ function renderPayrollConfigurator(){
   if(step.id==='activity'){
     const timeBasis=`${cfg.variable.time.enabled?`<label>Time Basis<select data-pay-path="variable.time.basis">${TIME_BASES.map(item=>`<option value="${item.id}"${cfg.variable.time.basis===item.id?' selected':''}>${item.label}</option>`).join('')}</select></label>`:''}`;
     const distanceBasis=`${cfg.variable.distance.enabled?`<label>Distance Basis<select data-pay-path="variable.distance.basis">${DISTANCE_BASES.map(item=>`<option value="${item.id}"${cfg.variable.distance.basis===item.id?' selected':''}>${item.label}</option>`).join('')}</select></label><label>Distance unit<select data-pay-path="distanceUnit"><option value="NM"${cfg.distanceUnit!=='KM'?' selected':''}>NM</option><option value="KM"${cfg.distanceUnit==='KM'?' selected':''}>KM</option></select></label><p class="hint">Manual route override always wins. Published missing → Great Circle is proposed for confirmation, not treated as contractual.</p>`:''}`;
-    body=`<p class="hint">Time Based / Distance Based / Sector Based Pay are independent. Tiers are progressive From→To; last row may be Unlimited. Annual period is visible but not settled until §21.</p><div class="pay-fixed-row">${check('variable.time.enabled','Time Based Pay',cfg.variable.time.enabled)}</div>${timeBasis}${tierEditor('time',cfg.variable.time,'h')}<div class="pay-fixed-row">${check('variable.distance.enabled','Distance Based Pay',cfg.variable.distance.enabled)}</div>${distanceBasis}${tierEditor('distance',cfg.variable.distance,cfg.distanceUnit==='KM'?'km':'NM')}<div class="pay-fixed-row">${check('variable.sector.enabled','Sector Based Pay',cfg.variable.sector.enabled)}</div>${tierEditor('sector',cfg.variable.sector,'sectors')}<div class="pay-fixed-row">${check('guaranteed.enabled','Guaranteed credit',cfg.guaranteed.enabled)}</div>${cfg.guaranteed.enabled?`<p class="hint">Duty Rig, Trip Rig and Daily Minimum stay separate. Live duty/trip units come from Core sessions and Layovers.</p><div class="pay-fixed-row">${check('guaranteed.dutyRig','Duty Rig',cfg.guaranteed.dutyRig)}${num('guaranteed.dutyRatio','Duty ratio',cfg.guaranteed.dutyRatio)}</div><div class="pay-fixed-row">${check('guaranteed.tripRig','Trip Rig',cfg.guaranteed.tripRig)}${num('guaranteed.tripRatio','Trip ratio',cfg.guaranteed.tripRatio)}</div><div class="pay-fixed-row">${check('guaranteed.dailyMinimum','Daily Minimum',cfg.guaranteed.dailyMinimum)}${num('guaranteed.dailyMinutes','Minutes',cfg.guaranteed.dailyMinutes)}</div><label>Result<select data-pay-path="guaranteed.mode"><option value="minimum"${cfg.guaranteed.mode!=='additional'?' selected':''}>Minimum guaranteed</option><option value="additional"${cfg.guaranteed.mode==='additional'?' selected':''}>Additional credit</option></select></label><label>Perimeter<select data-pay-path="guaranteed.perimeter"><option value="month"${cfg.guaranteed.perimeter!=='duty'&&cfg.guaranteed.perimeter!=='trip'?' selected':''}>Month</option><option value="duty"${cfg.guaranteed.perimeter==='duty'?' selected':''}>Duty</option><option value="trip"${cfg.guaranteed.perimeter==='trip'?' selected':''}>Trip</option></select></label>`:''}`;
+    body=`<p class="hint">Time Based / Distance Based / Sector Based Pay are independent. Progressive tiers use Up to; last band may be Unlimited. Annual period is visible but not settled until §21.</p><div class="pay-fixed-row">${check('variable.time.enabled','Time Based Pay',cfg.variable.time.enabled)}</div>${timeBasis}${tierEditor('time',cfg.variable.time,'h')}<div class="pay-fixed-row">${check('variable.distance.enabled','Distance Based Pay',cfg.variable.distance.enabled)}</div>${distanceBasis}${tierEditor('distance',cfg.variable.distance,cfg.distanceUnit==='KM'?'km':'NM')}<div class="pay-fixed-row">${check('variable.sector.enabled','Sector Based Pay',cfg.variable.sector.enabled)}</div>${tierEditor('sector',cfg.variable.sector,'sectors')}<div class="pay-fixed-row">${check('guaranteed.enabled','Guaranteed credit',cfg.guaranteed.enabled)}</div>${cfg.guaranteed.enabled?`<p class="hint">Duty Rig, Trip Rig and Daily Minimum stay separate. Live duty/trip units come from Core sessions and Layovers.</p><div class="pay-fixed-row">${check('guaranteed.dutyRig','Duty Rig',cfg.guaranteed.dutyRig)}${num('guaranteed.dutyRatio','Duty ratio',cfg.guaranteed.dutyRatio)}</div><div class="pay-fixed-row">${check('guaranteed.tripRig','Trip Rig',cfg.guaranteed.tripRig)}${num('guaranteed.tripRatio','Trip ratio',cfg.guaranteed.tripRatio)}</div><div class="pay-fixed-row">${check('guaranteed.dailyMinimum','Daily Minimum',cfg.guaranteed.dailyMinimum)}${num('guaranteed.dailyMinutes','Minutes',cfg.guaranteed.dailyMinutes)}</div><label>Result<select data-pay-path="guaranteed.mode"><option value="minimum"${cfg.guaranteed.mode!=='additional'?' selected':''}>Minimum guaranteed</option><option value="additional"${cfg.guaranteed.mode==='additional'?' selected':''}>Additional credit</option></select></label><label>Perimeter<select data-pay-path="guaranteed.perimeter"><option value="month"${cfg.guaranteed.perimeter!=='duty'&&cfg.guaranteed.perimeter!=='trip'?' selected':''}>Month</option><option value="duty"${cfg.guaranteed.perimeter==='duty'?' selected':''}>Duty</option><option value="trip"${cfg.guaranteed.perimeter==='trip'?' selected':''}>Trip</option></select></label>`:''}`;
   }
   if(step.id==='functions'){
     const remBases=[['perHour','Per Hour'],['perSector','Per Sector'],['perSession','Per Session'],['perDay','Per Day'],['perDuty','Per Duty']];
@@ -3007,7 +3058,8 @@ function capturePayrollDraft(){
     const count=Math.max(1,Number(box.tierCount)||(box.tiers||[]).length||1);
     box.tierCount=count;
     box.tiers=(box.tiers||[]).slice(0,count);
-    while(box.tiers.length<count)box.tiers.push({from:'',to:'',rate:'',taxPct:'',unlimited:box.tiers.length===count-1});
+    while(box.tiers.length<count)box.tiers.push({from:0,to:'',rate:'',taxPct:'',unlimited:box.tiers.length===count-1});
+    box.tiers=syncProgressiveTiersFromUpTo(box.tiers);
   }
   payrollDraft=normalizeConfig(cfg);
 }
