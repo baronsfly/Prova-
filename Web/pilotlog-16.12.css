@@ -1142,7 +1142,7 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .payslip-comparison-row b{font-size:12px;border-radius:8px;padding:6px 8px}
 .payslip-due{background:#ffe5e5;color:#ad1616}.payslip-ok{background:#dcf8e6;color:#17693d}.payslip-unknown{background:#f0f3f7;color:#46576d}
 
-.pay-inline{display:flex;gap:.45rem}.pay-inline>div{flex:1;min-width:0}.pay-inline input{min-width:0;width:100%;box-sizing:border-box}#cloudSignInBtn.signed-in{background:#e4eee8;color:#305841}
+.pay-inline{display:flex;gap:.45rem}.pay-inline>div{flex:1;min-width:0}.pay-inline input{min-width:0;width:100%;box-sizing:border-box}.payroll-step{display:flex;flex-direction:column;gap:10px}.payroll-checks,.payroll-months{display:flex;flex-wrap:wrap;gap:8px}.pay-line-card{display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:8px;padding:10px;border:1px solid var(--line,#dbe3ec);border-radius:12px;background:#fff}.pay-line-card label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#4b5563}.pay-line-card input,.pay-line-card select{width:100%;min-width:0}.pay-line-remove{align-self:end}#cloudSignInBtn.signed-in{background:#e4eee8;color:#305841}
 #integrityDialog{max-width:min(32rem,90vw);max-height:80vh;overflow:auto;border:1px solid #ccd8df;border-radius:.8rem;padding:1rem}#integrityIssueList button{display:block;margin:.4rem 0}#integrityClose{margin-top:.8rem}
 #syncState[data-state="ok"],#cloudStatus[data-state="ok"]{color:#306545}#syncState[data-state="pending"],#cloudStatus[data-state="pending"]{color:#965409}#syncState[data-state="error"],#cloudStatus[data-state="error"]{color:#aa3333}#syncLog,#integrityIssueList pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 

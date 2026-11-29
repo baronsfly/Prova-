@@ -40,6 +40,17 @@ test('published distance beats the great circle, and a manual value beats both',
   assert.equal(offsetMonth('2026-03',1),'2026-02');
 });
 
+test('extra salary repeats each fixed line once in the chosen month',()=>{
+  const config={...defaultUniversalConfig(),extraSalaryMonths:[11],fixedLines:[{id:'base',name:'Basic',amount:1000,taxPct:10,paymentOffset:0}]};
+  const november=projectUniversalPayroll({config,viewMonth:'2026-11',factsByMonth:{}});
+  assert.equal(november.lines.filter(line=>line.kind==='fixed').length,2);
+  assert.equal(november.gross,2000);
+  assert.equal(november.tax,200);
+  assert.equal(november.net,1800);
+  const october=projectUniversalPayroll({config,viewMonth:'2026-10',factsByMonth:{}});
+  assert.equal(october.lines.filter(line=>line.kind==='fixed').length,1);
+});
+
 test('a nexapay file round-trips and a frozen check is a PDF',()=>{
   const doc=nexapayDocument({...defaultUniversalConfig(),fixedLines:[{id:'a',name:'Basic',amount:10}]});
   assert.equal(readNexapay(JSON.stringify(doc)).config.fixedLines[0].amount,10);

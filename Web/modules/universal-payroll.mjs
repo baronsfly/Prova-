@@ -175,7 +175,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides
   }
   const monthNumber=Number(String(viewMonth||'').slice(5,7));
   if(cfg.extraSalaryMonths.includes(monthNumber)){
-    for(const line of fixed)fixed.push({...line,id:line.id+':extra',name:`${line.name} · extra salary`,kind:'fixed'});
+    for(const line of [...fixed])fixed.push({...line,id:`${line.id}:extra`,name:`${line.name} · extra salary`,kind:'fixed'});
   }
   const variable=[];
   for(const line of cfg.variableLines){
