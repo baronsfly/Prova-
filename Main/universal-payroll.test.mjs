@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {defaultUniversalConfig,fixedComponents,guaranteedCreditMinutes,nexapayDocument,payrollCheckPdf,projectUniversalPayroll,readNexapay,rememberRoute,resolveDistance} from './modules/universal-payroll.mjs';
+import {
+  defaultUniversalConfig,fixedComponents,guaranteedCreditMinutes,nexapayDocument,payrollCheckPdf,
+  projectUniversalPayroll,projectLayovers,readNexapay,mergeNexapayImport,rememberRoute,resolveDistance,
+  scaleAmountFromTiers,timeQuantityFromFacts,normalizeConfig
+} from './modules/universal-payroll.mjs';
 
 function config(patch){
   const base=defaultUniversalConfig();
-  return {...base,...patch,profile:{...base.profile,...(patch.profile||{}),functions:{...base.profile.functions,...(patch.profile?.functions||{})}},fixed:{...base.fixed,...(patch.fixed||{})},variable:{...base.variable,...(patch.variable||{})},functionVariable:{...base.functionVariable,...(patch.functionVariable||{})},layover:{...base.layover,...(patch.layover||{})},guaranteed:{...base.guaranteed,...(patch.guaranteed||{})}};
+  return normalizeConfig({...base,...patch,profile:{...base.profile,...(patch.profile||{}),functions:{...base.profile.functions,...(patch.profile?.functions||{})}},fixed:{...base.fixed,...(patch.fixed||{})},variable:{...base.variable,...(patch.variable||{})},functionVariable:{...base.functionVariable,...(patch.functionVariable||{})},layover:{...base.layover,...(patch.layover||{})},guaranteed:{...base.guaranteed,...(patch.guaranteed||{})},nightPay:{...base.nightPay,...(patch.nightPay||{})},trainingVariable:{...base.trainingVariable,...(patch.trainingVariable||{})},callFromDayOff:{...base.callFromDayOff,...(patch.callFromDayOff||{})},holidayDuty:{...base.holidayDuty,...(patch.holidayDuty||{})},airportAllowance:{...base.airportAllowance,...(patch.airportAllowance||{})}});
 }
 
 test('fixed part sums basic, additional, selected functions and both seniority forms',()=>{
@@ -36,18 +40,67 @@ test('rank does not change the fixed total',()=>{
   assert.equal(captain.fixedTotal,officer.fixedTotal);
 });
 
-test('time tiers, sectors and layover use activity facts',()=>{
+test('T01 time basis Air / Scheduled / Actual / Credit stay independent',()=>{
+  const facts={'2026-11':{airTimeHours:2,scheduledBlockHours:2.5,actualBlockHours:2+1/3,creditHours:3}};
+  for(const [basis,expected] of [['airTime',120],['scheduledBlock',150],['actualBlock',140],['creditHours',180]]){
+    const cfg=config({variable:{time:{enabled:true,basis,period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:60,taxPct:0,unlimited:true}]}}});
+    const line=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:facts}).lines.find(l=>l.id==='time');
+    assert.equal(Math.round(line.amount),expected,basis);
+  }
+  assert.equal(timeQuantityFromFacts({airTimeHours:null},'airTime').missing,true);
+});
+
+test('T02 progressive tiers with per-tier tax',()=>{
+  const cfg=config({variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:3,tiers:[
+    {from:0,to:50,rate:0,taxPct:0},
+    {from:50,to:75,rate:300,taxPct:20},
+    {from:75,to:'',rate:500,taxPct:25,unlimited:true}
+  ]}}});
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:85}}});
+  const time=result.lines.find(l=>l.id==='time');
+  assert.equal(time.amount,12500);
+  assert.equal(time.tax,2750);
+  assert.equal(result.net,9750);
+});
+
+test('T03 fixed plus zero band then open rate',()=>{
   const cfg=config({
-    variable:{
-      time:{enabled:true,tiers:[{upTo:2,rate:10}],thenRate:30,taxPct:0},
-      sector:{enabled:true,tiers:[],thenRate:100,taxPct:0}
-    },
-    layover:{enabled:true,rate:50,taxPct:0}
+    fixed:{basic:{enabled:true,amount:5000,taxPct:0}},
+    variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:2,tiers:[{from:0,to:60,rate:0,taxPct:0},{from:60,to:'',rate:100,taxPct:0,unlimited:true}]}}
   });
-  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:5,flightCount:3,layoverHours:2}}});
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:75}}});
+  assert.equal(result.gross,6500);
+});
+
+test('annual period does not invent settlement',()=>{
+  const cfg=config({variable:{time:{enabled:true,basis:'creditHours',period:'annual',tierCount:1,tiers:[{from:0,to:'',rate:300,unlimited:true}]}}});
+  const line=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:980}}}).lines.find(l=>l.id==='time');
+  assert.equal(line.amount,0);
+  assert.equal(line.disabledReason,'annual_period_undecided');
+});
+
+test('legacy thenRate tiers still compute after normalize',()=>{
+  const cfg=config({variable:{time:{enabled:true,tiers:[{upTo:2,rate:10}],thenRate:30,taxPct:0}}});
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:5,flightCount:3}}});
   assert.equal(result.lines.find(line=>line.id==='time').amount,110);
-  assert.equal(result.lines.find(line=>line.id==='sector').amount,300);
-  assert.equal(result.lines.find(line=>line.id==='layover').amount,100);
+});
+
+test('sectors and layover motor feed payroll without re-rating',()=>{
+  const cfg=config({
+    variable:{sector:{enabled:true,tierCount:1,tiers:[{from:0,to:'',rate:50,unlimited:true}]}},
+    layover:{enabled:true,components:{layoverHours:{enabled:true,rate:30,taxPct:0},offDaysAway:{enabled:true,rate:500,taxPct:0}}}
+  });
+  const layover=projectLayovers({config:cfg,trips:[{id:'t1',start:'2026-11-01T08:00',end:'2026-11-03T18:00',trip:58*60,duty:8*60,layover:50*60,offDaysAway:1,dailyBreakdown:[
+    {date:'2026-11-01',totalTime:16,deduction:4,paidHours:12},
+    {date:'2026-11-02',totalTime:24,deduction:0,paidHours:24},
+    {date:'2026-11-03',totalTime:18,deduction:4,paidHours:14}
+  ]}]});
+  assert.equal(layover.totalPaidHours,50);
+  assert.equal(layover.totalEconomicAllowance,2000);
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{flightCount:40,layoverProjection:layover}}});
+  assert.equal(result.lines.find(l=>l.id==='sector').amount,2000);
+  assert.equal(result.lines.find(l=>l.id==='layover').amount,2000);
+  assert.equal(result.lines.find(l=>l.id==='layover').quantity,50);
 });
 
 test('additional variable pay appears only for a selected function',()=>{
@@ -57,32 +110,108 @@ test('additional variable pay appears only for a selected function',()=>{
   assert.equal(shown.lines.find(line=>line.id==='variable-training').amount,100);
 });
 
+test('training multi-mode amount and credit; percentage without base stays disabled',()=>{
+  const cfg=config({
+    profile:{functions:{training:true}},
+    trainingVariable:{
+      flightTraining:{enabled:true,amount:{enabled:true,basis:'perSector',rate:500,taxPct:0},creditHours:{enabled:false},percentage:{enabled:true,rate:10,base:''}},
+      simulatorTraining:{enabled:true,amount:{enabled:true,basis:'perSession',rate:1000,taxPct:0},creditHours:{enabled:true,basis:'perSession',coefficient:5,rate:5},percentage:{enabled:false}},
+      groundCourse:{enabled:true,amount:{enabled:true,basis:'perHour',rate:250,taxPct:0},creditHours:{enabled:false},percentage:{enabled:false}}
+    },
+    variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}}
+  });
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:0,trainingSectors:10,simCount:2,groundCourseHours:8}}});
+  assert.equal(result.lines.find(l=>l.id==='training-flightTraining-amount').amount,5000);
+  assert.equal(result.lines.find(l=>l.id==='training-simulatorTraining-amount').amount,2000);
+  assert.equal(result.lines.find(l=>l.id==='training-groundCourse-amount').amount,2000);
+  assert.equal(result.lines.find(l=>l.id==='training-flightTraining-percentage').disabledReason,'percentage_base_undecided');
+  assert.equal(result.lines.find(l=>l.id==='time').quantity,10); // 2 sessions × 5 CH
+});
+
+test('night flight universal amount + credit; scheduled night missing is explicit',()=>{
+  const cfg=config({nightPay:{enabled:true,amount:{enabled:true,basis:'actualNightHours',rate:100,taxPct:0},creditHours:{enabled:true,basis:'actualNightHours',coefficient:0.5},percentage:{enabled:false}}});
+  const ok=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{nightHours:10,creditHours:0}}});
+  assert.equal(ok.lines.find(l=>l.id==='night-amount').amount,1000);
+  assert.equal(ok.lines.find(l=>l.id==='night-credit').creditHours,5);
+  const missing=projectUniversalPayroll({config:config({nightPay:{enabled:true,amount:{enabled:true,basis:'scheduledNightHours',rate:100,taxPct:0}}}),viewMonth:'2026-11',factsByMonth:{'2026-11':{scheduledNightHours:null}}});
+  assert.equal(missing.lines.find(l=>l.id==='night-amount').disabledReason,'missing_basis_data');
+});
+
+test('call from day off and airport allowance',()=>{
+  const cfg=config({
+    callFromDayOff:{enabled:true,amount:{enabled:true,basis:'perDay',rate:500,taxPct:0},creditHours:{enabled:true,basis:'perDay',coefficient:3}},
+    airportAllowance:{enabled:true,rules:[{icao:'ZULS',basis:'landing',amount:120,taxPct:0},{icao:'ZULS',basis:'takeoff',amount:100,taxPct:0}]}
+  });
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{dayOffCalls:1,airportCounts:{ZULS:{takeoff:1,landing:1,sector:1}},creditHours:0}}});
+  assert.equal(result.lines.find(l=>l.id==='call-amount').amount,500);
+  assert.equal(result.lines.find(l=>l.id==='call-credit').creditHours,3);
+  assert.equal(result.lines.find(l=>l.id==='airport').amount,220);
+});
+
+test('holiday without dates stays open (§21)',()=>{
+  const cfg=config({holidayDuty:{enabled:true,amount:{enabled:true,basis:'perDay',rate:150,taxPct:0},dates:[]}});
+  const line=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{}}).lines.find(l=>l.id==='holiday');
+  assert.equal(line.disabledReason,'holiday_calendar_undecided');
+});
+
 test('guaranteed credit keeps the most favourable option inside the perimeter',()=>{
   const minimum=guaranteedCreditMinutes({earnedMinutes:60,dutyMinutes:180,tripMinutes:400,days:1,guaranteed:{dutyRig:true,dutyRatio:0.5,tripRig:true,tripRatio:0.25,dailyMinimum:true,dailyMinutes:50,mode:'minimum',perimeter:'month'}});
   assert.equal(minimum.minutes,100);
   const additional=guaranteedCreditMinutes({earnedMinutes:60,dutyMinutes:180,tripMinutes:40,days:1,guaranteed:{dutyRig:true,dutyRatio:0.5,tripRig:true,tripRatio:0.25,dailyMinimum:false,mode:'additional',perimeter:'month'}});
   assert.equal(additional.minutes,150);
-  const perDuty=guaranteedCreditMinutes({guaranteed:{dutyRig:true,dutyRatio:1,dailyMinimum:true,dailyMinutes:30,mode:'minimum',perimeter:'duty'},units:[
-    {earned:10,dutyMinutes:20,days:1},{earned:40,dutyMinutes:10,days:1}
+  const perDuty=guaranteedCreditMinutes({guaranteed:{dutyRig:true,dutyRatio:0.5,mode:'minimum',perimeter:'duty'},units:[
+    {earned:8*60,dutyMinutes:8*60,days:1},{earned:2*60,dutyMinutes:10*60,days:1}
   ]});
-  assert.equal(perDuty.minutes,30+40);
+  assert.equal(perDuty.minutes,13*60);
+  const planExample=guaranteedCreditMinutes({earnedMinutes:16*60,dutyMinutes:24*60,tripMinutes:70*60,guaranteed:{dutyRig:true,dutyRatio:1/2,tripRig:true,tripRatio:1/3.5,mode:'minimum',perimeter:'month'}});
+  assert.equal(planExample.minutes,20*60);
 });
 
-test('published distance beats the great circle, and a manual value beats both',()=>{
+test('distance basis published vs great circle; manual wins',()=>{
   const airports=code=>({BGY:{lat:45.67,lon:9.70},CMN:{lat:33.37,lon:-7.59}}[code]);
-  const calculated=resolveDistance({dep:'BGY',arr:'CMN',table:{},airports,unit:'NM'});
+  const calculated=resolveDistance({dep:'BGY',arr:'CMN',table:{},airports,unit:'NM',basis:'greatCircle'});
   assert.ok(calculated.nm>800);
   const table=rememberRoute({},'BGY','CMN',900,'both');
-  assert.equal(resolveDistance({dep:'CMN',arr:'BGY',table,airports,unit:'KM'}).source,'published');
-  assert.equal(resolveDistance({dep:'BGY',arr:'CMN',manualNm:10,table,airports}).source,'manual');
+  assert.equal(resolveDistance({dep:'CMN',arr:'BGY',table,airports,unit:'KM',basis:'published'}).source,'published');
+  assert.equal(resolveDistance({dep:'BGY',arr:'CMN',table:{},airports,basis:'published'}).source,'missing-published');
+  assert.ok(resolveDistance({dep:'BGY',arr:'CMN',table:{},airports,basis:'published'}).proposedNm>800);
+  assert.equal(resolveDistance({dep:'BGY',arr:'CMN',manualNm:10,table,airports,basis:'published'}).source,'manual');
+  const AtoB=resolveDistance({dep:'AAA',arr:'BBB',manualNm:650,table:{},airports:()=>null,unit:'NM',basis:'greatCircle'});
+  const published=resolveDistance({dep:'AAA',arr:'BBB',table:{'AAA-BBB':680},airports:()=>null,unit:'NM',basis:'published'});
+  assert.equal(AtoB.nm*2,1300);
+  assert.equal(published.nm*2,1360);
 });
 
-test('a nexapay file round-trips and a frozen check is a PDF',()=>{
-  const doc=nexapayDocument(config({profile:{rank:'CPT'},fixed:{basic:{enabled:true,amount:10,taxPct:0}}}));
-  assert.equal(readNexapay(JSON.stringify(doc)).config.profile.rank,'CPT');
-  assert.equal(readNexapay(JSON.stringify(doc)).config.fixed.basic.amount,10);
+test('nexapay privacy strips amounts/tax and merge preserves omitted personal values',()=>{
+  const full=config({profile:{rank:'CPT'},fixed:{basic:{enabled:true,amount:10,taxPct:12}}});
+  const doc=nexapayDocument(full,{includeFixedAmounts:false,includeTaxRates:false,appNight:{nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50}});
+  assert.equal(doc.version,2);
+  assert.equal(doc.config.fixed.basic.amount,'');
+  assert.equal(doc.config.fixed.basic.taxPct,'');
+  assert.equal(doc.meta.nightWindow.nightStart,'18:00');
+  const imported=readNexapay(JSON.stringify(doc));
+  const merged=mergeNexapayImport(full,imported.config,{includeFixedAmounts:false,includeTaxRates:false});
+  assert.equal(merged.fixed.basic.amount,10);
+  assert.equal(merged.fixed.basic.taxPct,12);
   assert.throws(()=>readNexapay('{"type":"other"}'));
-  const pdf=payrollCheckPdf({viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,lines:[{name:'Fixed Salary',amount:10}]});
+});
+
+test('payroll check PDF includes flight credit table and is multipage-capable',()=>{
+  const pdf=payrollCheckPdf({
+    viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,
+    lines:[{name:'Fixed Salary',amount:10}],
+    flightCredits:[
+      {flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25},
+      {flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60}
+    ]
+  });
   assert.match(pdf,/Payroll check 2026-11/);
+  assert.match(pdf,/MAC457/);
+  assert.match(pdf,/Flight No\./);
   assert.match(pdf,/^%PDF-1\.4/);
+});
+
+test('scaleAmountFromTiers progressive bands',()=>{
+  const scaled=scaleAmountFromTiers(5,[{from:0,to:2,rate:10},{from:2,to:'',rate:30,unlimited:true}]);
+  assert.equal(scaled.amount,110);
 });

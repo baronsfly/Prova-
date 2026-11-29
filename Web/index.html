@@ -488,8 +488,12 @@
       </div>
     </div>
     <div id="payrollConfigurator"></div>
+    <div class="payroll-checks" id="nexapayPrivacy">
+      <label class="check-option"><input type="checkbox" id="nexapayIncludeFixed" checked> Include Fixed Salary amounts</label>
+      <label class="check-option"><input type="checkbox" id="nexapayIncludeTax" checked> Include Tax Rates</label>
+    </div>
     <div class="actions"><button class="primary" type="submit">Save payroll</button><button class="secondary" type="button" id="payrollConfigExport">Export .nexapay</button><label class="filebtn secondary" for="payrollConfigImport">Import .nexapay</label><input id="payrollConfigImport" class="hidden" type="file" accept=".nexapay,application/json,.json"></div>
-    <div class="hint">Published route distances are saved in this configuration and sync with this account. Importing a configuration never changes a frozen month.</div>
+    <div class="hint">Published route distances are saved in this configuration and sync with this account. Importing a configuration never changes a frozen month. .nexapay never exports profile, roster, logbook, payslips or layover records.</div>
   </form></div>
   </details>
   <details class="settings-group" name="pilotlog-settings" data-settings-group="backup">
