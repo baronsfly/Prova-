@@ -334,8 +334,6 @@
       <div class="full"><label>Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Password"><div class="hint">Create account asks you to type the password again. It must be 6 to 10 characters, with one uppercase letter, one lowercase letter, and one number.</div></div>
     <div class="actions"><button class="primary" id="cloudSignInBtn" type="button">Sign in</button><button class="secondary" id="cloudSignUpBtn" type="button">Create account</button><button class="secondary" id="cloudRecoverBtn" type="button">Forgot password</button><button class="secondary" id="cloudSignOutBtn" type="button">Sign out</button></div>
     <div class="sync-status" id="cloudStatus">Cloud status loading…</div>
-    <div><label>Flight Number Prefix</label><input id="setFlightPrefix" maxlength="6" placeholder="MAC" data-upper></div>
-    <div><label>Aircraft ID Prefix</label><input id="setAircraftPrefix" maxlength="10" placeholder="CN-NM" data-upper></div>
     </div><div class="actions"><button class="primary" type="submit">Save Settings</button><button class="secondary" type="button" id="refreshAirportsBtn">Refresh airport database</button></div>
   <div class="hint" id="airportDbStatus">Airport database: checking…</div></form></div>
   <details id="equipmentPanel" class="card"><summary>Aircraft &amp; Simulator directory</summary>
@@ -473,11 +471,22 @@
   <details class="settings-group" name="pilotlog-settings" data-settings-group="payroll">
     <summary>Payroll</summary>
   <div class="card"><form id="paySettingsForm">
-    <div class="form-grid"><div><label>Home base</label><input id="setHomeBase" maxlength="4" placeholder="CMN" data-upper></div>
-    <div id="payCurrencies" class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div><div id="payCurrencyPark" class="hidden"></div>
-      <div class="full pay-inline"><div><label for="setNightStart">Night window</label><div class="night-window"><input id="setNightStart" type="time" required value="18:00"> <span>–</span> <input aria-label="Night window end" id="setNightEnd" type="time" required value="05:00"></div></div>
-    <div><label>Night credit premium (%)</label><input id="setNightPremiumPct" type="number" min="0" max="1000" step="0.01" required value="50"></div>
-    </div></div>
+    <div id="payProfilePark" class="hidden">
+      <div id="payProfileBasics" class="pay-profile-basics">
+        <div><label for="setHomeBase">Home base</label><input id="setHomeBase" maxlength="4" placeholder="CMN" data-upper></div>
+        <div id="payCurrencies" class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div>
+        <div><label for="setFlightPrefix">Flight number prefix</label><input id="setFlightPrefix" maxlength="6" placeholder="MAC" data-upper></div>
+        <div><label for="setAircraftPrefix">Aircraft id prefix</label><input id="setAircraftPrefix" maxlength="10" placeholder="CN-NM" data-upper></div>
+      </div>
+    </div>
+    <div id="payNightPark" class="hidden">
+      <div id="payNightFields" class="pay-night-fields">
+        <div class="pay-inline">
+          <div><label for="setNightStart">Night window</label><div class="night-window"><input id="setNightStart" type="time" required value="18:00"> <span>–</span> <input aria-label="Night window end" id="setNightEnd" type="time" required value="05:00"></div></div>
+          <div><label for="setNightPremiumPct">Night credit premium (%)</label><input id="setNightPremiumPct" type="number" min="0" max="1000" step="0.01" required value="50"></div>
+        </div>
+      </div>
+    </div>
     <div id="payrollConfigurator"></div>
     <div class="actions"><button class="primary" type="submit">Save payroll</button><button class="secondary" type="button" id="payrollConfigExport">Export .nexapay</button><label class="filebtn secondary" for="payrollConfigImport">Import .nexapay</label><input id="payrollConfigImport" class="hidden" type="file" accept=".nexapay,application/json,.json"></div>
     <div class="hint">Published route distances are saved in this configuration and sync with this account. Importing a configuration never changes a frozen month.</div>

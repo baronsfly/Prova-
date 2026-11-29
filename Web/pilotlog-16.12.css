@@ -1208,6 +1208,13 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
   outline-offset: 1px;
 }
 :is(#paySettingsForm, #tripForm, #appSettingsForm) .form-grid > div { min-width: 0; }
+#paySettingsForm .pay-profile-basics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+#paySettingsForm .pay-profile-basics > div { min-width: 0; }
 #paySettingsForm .pay-currencies {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1215,6 +1222,7 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
   column-gap: 6px;
 }
 #paySettingsForm .pay-currencies label { grid-column: 1 / -1; }
+#paySettingsForm .pay-night-fields { margin-bottom: 4px; }
 #appSettingsForm .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #appSettingsForm .form-grid > :is(.full, .actions, .sync-status) { grid-column: 1 / -1; }
 
@@ -1318,6 +1326,7 @@ input[type=month][hidden]{display:none!important}
   #settingsView .settings-group>summary,.settings-submenu>summary,.settings-submenu>button,.settings-submenu>.filebtn{font-size:16px;line-height:1.35;min-height:44px}
   .settings-submenu{margin-inline:.35rem;padding-inline:.25rem}
   .settings-submenu .form-grid,.logbook-export-grid{grid-template-columns:minmax(0,1fr)}
+  #paySettingsForm .pay-profile-basics{grid-template-columns:repeat(2,minmax(0,1fr))}
   #paySettingsForm .pay-inline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   #paySettingsForm .night-window{display:flex;flex-wrap:wrap}
   #paySettingsForm label,#appSettingsForm label{font-size:14px}

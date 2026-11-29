@@ -2672,10 +2672,15 @@ function payrollSteps(){
   ];
 }
 function payFunctionName(cfg,id){return id==='custom'?String(cfg.profile.customFunctionName||'').trim()||'Custom Function':PAY_FUNCTIONS.find(item=>item.id===id)?.label||id}
+function parkPayrollStepFields(){
+  const profile=$('payProfileBasics'),profilePark=$('payProfilePark');
+  if(profile&&profilePark&&profile.parentElement!==profilePark)profilePark.appendChild(profile);
+  const night=$('payNightFields'),nightPark=$('payNightPark');
+  if(night&&nightPark&&night.parentElement!==nightPark)nightPark.appendChild(night);
+}
 function renderPayrollConfigurator(){
   const box=$('payrollConfigurator');if(!box)return;
-  const currencies=$('payCurrencies'),park=$('payCurrencyPark');
-  if(currencies&&park&&currencies.parentElement!==park)park.appendChild(currencies);
+  parkPayrollStepFields();
   const cfg=payrollDraft||universalConfig();
   const steps=payrollSteps();
   payrollStep=Math.max(0,Math.min(payrollStep,steps.length-1));
@@ -2687,7 +2692,7 @@ function renderPayrollConfigurator(){
   let body='';
   if(step.id==='profile'){
     const functions=PAY_FUNCTIONS.map(item=>check(`profile.functions.${item.id}`,item.label,cfg.profile.functions[item.id])).join('');
-    body=`<p class="hint">Choose one rank. Additional functions open their own fixed and variable pay in the next steps.</p><div class="payroll-checks"><label class="check-option"><input type="radio" name="payRank" data-pay-path="profile.rank" value="CPT"${cfg.profile.rank==='CPT'?' checked':''}> CPT</label><label class="check-option"><input type="radio" name="payRank" data-pay-path="profile.rank" value="FO"${cfg.profile.rank==='FO'?' checked':''}> FO</label></div><div class="payroll-checks">${functions}</div>${cfg.profile.functions.custom?`<label>Custom function name<input data-pay-path="profile.customFunctionName" value="${esc(cfg.profile.customFunctionName||'')}"></label>`:''}${check('profile.secondCurrency','Second currency',cfg.profile.secondCurrency)}<div id="payCurrencySlot"></div>`;
+    body=`<p class="hint">Choose one rank. Additional functions open their own fixed and variable pay in the next steps.</p><div class="payroll-checks"><label class="check-option"><input type="radio" name="payRank" data-pay-path="profile.rank" value="CPT"${cfg.profile.rank==='CPT'?' checked':''}> CPT</label><label class="check-option"><input type="radio" name="payRank" data-pay-path="profile.rank" value="FO"${cfg.profile.rank==='FO'?' checked':''}> FO</label></div><div class="payroll-checks">${functions}</div>${cfg.profile.functions.custom?`<label>Custom function name<input data-pay-path="profile.customFunctionName" value="${esc(cfg.profile.customFunctionName||'')}"></label>`:''}${check('profile.secondCurrency','Second currency',cfg.profile.secondCurrency)}<div id="payProfileSlot"></div>`;
   }
   if(step.id==='fixed'){
     const selected=PAY_FUNCTIONS.filter(item=>cfg.profile.functions[item.id]);
@@ -2700,7 +2705,8 @@ function renderPayrollConfigurator(){
   if(step.id==='functions'){
     const selected=PAY_FUNCTIONS.filter(item=>cfg.profile.functions[item.id]);
     const quantities=['creditHours','flightCount','trainingSectors','simCount','layoverHours'];
-    body=selected.length?`<p class="hint">Variable pay is available only for the additional functions selected in Professional Profile.</p>`+selected.map(item=>{const row=cfg.functionVariable[item.id];return `<div class="pay-fixed-row">${check(`functionVariable.${item.id}.enabled`,payFunctionName(cfg,item.id),row.enabled)}${row.enabled?`${num(`functionVariable.${item.id}.rate`,'Rate',row.rate)}<label>Quantity<select data-pay-path="functionVariable.${item.id}.quantity">${quantities.map(key=>`<option value="${key}"${row.quantity===key?' selected':''}>${key}</option>`).join('')}</select></label>${num(`functionVariable.${item.id}.taxPct`,'Tax %',row.taxPct)}`:''}</div>`}).join(''):'<p class="hint">Select an additional function in Professional Profile to add variable pay for it.</p>';
+    const variableBody=selected.length?`<p class="hint">Variable pay is available only for the additional functions selected in Professional Profile.</p>`+selected.map(item=>{const row=cfg.functionVariable[item.id];return `<div class="pay-fixed-row">${check(`functionVariable.${item.id}.enabled`,payFunctionName(cfg,item.id),row.enabled)}${row.enabled?`${num(`functionVariable.${item.id}.rate`,'Rate',row.rate)}<label>Quantity<select data-pay-path="functionVariable.${item.id}.quantity">${quantities.map(key=>`<option value="${key}"${row.quantity===key?' selected':''}>${key}</option>`).join('')}</select></label>${num(`functionVariable.${item.id}.taxPct`,'Tax %',row.taxPct)}`:''}</div>`}).join(''):'<p class="hint">Select an additional function in Professional Profile to add variable pay for it.</p>';
+    body=`<div id="payNightSlot"></div>${variableBody}`;
   }
   if(step.id==='layover')body=`<p class="hint">Turn the allowance on to pay layover hours. The layover entry itself records the station and the time away.</p><div class="pay-fixed-row">${check('layover.enabled','Layover allowance',cfg.layover.enabled)}${cfg.layover.enabled?`${num('layover.rate','Rate per hour',cfg.layover.rate)}${num('layover.taxPct','Tax %',cfg.layover.taxPct)}`:''}</div>`;
   if(step.id==='summary'){
@@ -2710,13 +2716,13 @@ function renderPayrollConfigurator(){
     body=`<p><b>Rank</b> ${esc(cfg.profile.rank||'Not set')}</p><p><b>Additional functions</b> ${esc(functions.join(', ')||'None')}</p><p><b>Currency</b> ${esc(cfg.currency||'MAD')}${cfg.profile.secondCurrency&&cfg.currency2?` · ${esc(cfg.currency2)}`:''}</p><p><b>Total Fixed</b> ${money(preview.fixedTotal)} ${esc(preview.currency)}</p><p><b>Activity pay</b> ${esc(activity.join(', ')||'None')}${cfg.guaranteed.enabled?' · Guaranteed credit':''}</p><p><b>Layover allowance</b> ${cfg.layover.enabled?'On':'Off'}</p>`;
   }
   box.innerHTML=`<div class="section-title inner">Step ${payrollStep+1} of ${steps.length} · ${esc(step.title)}</div><div class="payroll-step">${body}</div><div class="actions"><button type="button" class="secondary" data-pay-nav="-1">Back</button><button type="button" class="secondary" data-pay-nav="1">Next</button></div>`;
-  mountPayrollCurrencies(step.id);
+  mountPayrollStepFields(step.id);
 }
-function mountPayrollCurrencies(stepId){
-  const node=$('payCurrencies');if(!node)return;
-  const slot=stepId==='profile'?$('payCurrencySlot'):$('payCurrencyPark');
-  if(slot&&node.parentElement!==slot)slot.appendChild(node);
-  node.classList.toggle('hidden',stepId!=='profile');
+function mountPayrollStepFields(stepId){
+  const profile=$('payProfileBasics'),profileSlot=stepId==='profile'?$('payProfileSlot'):$('payProfilePark');
+  if(profile&&profileSlot&&profile.parentElement!==profileSlot)profileSlot.appendChild(profile);
+  const night=$('payNightFields'),nightSlot=stepId==='functions'?$('payNightSlot'):$('payNightPark');
+  if(night&&nightSlot&&night.parentElement!==nightSlot)nightSlot.appendChild(night);
   $('setCurrency2')?.classList.toggle('hidden',!(payrollDraft||universalConfig()).profile.secondCurrency);
 }
 function setPayPath(root,path,value){
@@ -5904,7 +5910,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     saveAppSettings({profilePhotoData:'',profilePhotoUpdatedAt:new Date().toISOString()});updateAppHeader();updateProfilePhotoSettings();scheduleAutoSync('profile-photo-remove');
   });
   $('setPayrollRegime')?.addEventListener('change',()=>{$('macDependentsSetting')?.classList.toggle('hidden',upper($('setPayrollRegime').value)!=='MAC')});
-  $('appSettingsForm').addEventListener('submit',async e=>{e.preventDefault();saveAppSettings({flightPrefix:cleanPrefix($('setFlightPrefix').value)||'MAC',aircraftPrefix:cleanPrefix($('setAircraftPrefix').value)||'CN-NM',profileName:$('setProfileName').value.trim(),profileRole:$('setProfileRole').value||'Captain'});renderSettings();renderTrips();renderPayroll();if(!$('editId').value)applyProfileDefaultsToEntry();refreshEntrySuggestions();scheduleAutoSync('settings');alert('Settings saved.')});
+  $('appSettingsForm').addEventListener('submit',async e=>{e.preventDefault();saveAppSettings({profileName:$('setProfileName').value.trim(),profileRole:$('setProfileRole').value||'Captain'});renderSettings();renderTrips();renderPayroll();if(!$('editId').value)applyProfileDefaultsToEntry();refreshEntrySuggestions();scheduleAutoSync('settings');alert('Settings saved.')});
   $('saveTimeGroupSettings')?.addEventListener('click',()=>{saveTimeGroupSettingsFromForm();scheduleAutoSync('time-group-settings');alert('Time Group settings saved. Past activities now use the selected Auto Sync rules.')});
   $('refreshAirportsBtn').addEventListener('click',()=>ensureAirportDb(true));
   $('cloudEmail').addEventListener('change',()=>localStorage.setItem(LAST_EMAIL_KEY,$('cloudEmail').value.trim()));
@@ -5933,7 +5939,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     saveMonthExtras(month,{...ex,validated:null,validationUpdatedAt:new Date().toISOString()});
     await persistCoreActivities();scheduleAutoSync('payroll-unlocked');await renderPayroll();
   });
-  $('paySettingsForm').addEventListener('submit',e=>{e.preventDefault();if($('setNightStart').value===$('setNightEnd').value)return alert('Night start and end must differ.');capturePayrollDraft();const currency=upper($('setCurrency')?.value||payrollDraft.currency||'MAD');const currency2=payrollDraft.profile.secondCurrency?upper($('setCurrency2')?.value||''):'';payrollDraft.currency=ISO_CURRENCIES.includes(currency)?currency:'MAD';payrollDraft.currency2=ISO_CURRENCIES.includes(currency2)?currency2:'';saveAppSettings({currency2:payrollDraft.currency2,homeBase:upper($('setHomeBase').value)||'CMN',currency:payrollDraft.currency,nightStart:$('setNightStart').value,nightEnd:$('setNightEnd').value,nightPremiumPct:Number($('setNightPremiumPct').value)});saveUniversalConfig(payrollDraft);applyPayrollEntryFields();renderPayroll();scheduleAutoSync('payroll-settings');alert('Payroll saved.')});
+  $('paySettingsForm').addEventListener('submit',e=>{e.preventDefault();if($('setNightStart').value===$('setNightEnd').value)return alert('Night start and end must differ.');capturePayrollDraft();const currency=upper($('setCurrency')?.value||payrollDraft.currency||'MAD');const currency2=payrollDraft.profile.secondCurrency?upper($('setCurrency2')?.value||''):'';payrollDraft.currency=ISO_CURRENCIES.includes(currency)?currency:'MAD';payrollDraft.currency2=ISO_CURRENCIES.includes(currency2)?currency2:'';saveAppSettings({currency2:payrollDraft.currency2,homeBase:upper($('setHomeBase').value)||'CMN',flightPrefix:cleanPrefix($('setFlightPrefix').value)||'MAC',aircraftPrefix:cleanPrefix($('setAircraftPrefix').value)||'CN-NM',currency:payrollDraft.currency,nightStart:$('setNightStart').value,nightEnd:$('setNightEnd').value,nightPremiumPct:Number($('setNightPremiumPct').value)});saveUniversalConfig(payrollDraft);applyPayrollEntryFields();updatePrefixUI();renderPayroll();scheduleAutoSync('payroll-settings');alert('Payroll saved.')});
   $('payrollConfigurator')?.addEventListener('click',event=>{const nav=event.target.closest('[data-pay-nav]');if(nav){capturePayrollDraft();payrollStep+=Number(nav.dataset.payNav);renderPayrollConfigurator();return}const add=event.target.closest('[data-pay-add-tier]');if(add){capturePayrollDraft();payrollDraft.variable[add.dataset.payAddTier].tiers.push({upTo:'',rate:''});renderPayrollConfigurator();return}const remove=event.target.closest('[data-pay-remove-tier]');if(!remove)return;capturePayrollDraft();payrollDraft.variable[remove.dataset.payRemoveTier].tiers.splice(Number(remove.dataset.tierIndex),1);renderPayrollConfigurator()});
   $('payrollConfigurator')?.addEventListener('change',event=>{if(!event.target.matches('[data-pay-reveal]'))return;capturePayrollDraft();renderPayrollConfigurator()});
   $('payrollConfigurator')?.addEventListener('input',event=>{if(!$('payFixedTotal')||event.target.matches('[data-pay-reveal]'))return;capturePayrollDraft();const preview=projectUniversalPayroll({config:payrollDraft,viewMonth:monthNow(),factsByMonth:{}});$('payFixedTotal').innerHTML=`<b>Total Fixed ${money(preview.fixedTotal)} ${esc(preview.currency)}</b>`});
