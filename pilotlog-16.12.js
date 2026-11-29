@@ -38,7 +38,7 @@ import {createScreenshotGrid} from './modules/screenshot-grid.mjs';
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='17.0.0-dev.6';
+const APP_VERSION='17.0.0-dev.7';
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -4798,10 +4798,13 @@ function tripDisplayName(t,sourceEntries=null,sourceLookup=null){
 }
 function tripDisplayMoney(t){
   const cur=appCurrency(),cash=Number(t.cashAmount||0),cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${upper(t.cashCurrency||'')}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
+  const payableMins=Number(t.layover)||0;
+  // Money under payable hours = value of those hours (even when cash zeros payslip layover).
+  const payableMoney=(payableMins/60)*Number(paySettings().layoverRate||0);
   const allowance=cash>0?0:Number(t.allowance||0);
   const conversion=t.cashMonth&&cur!=='MAD'?monthRate(t.cashMonth,'MAD',cur,true):null;
   const allowanceText=cash>0?moneyCurrency(0,cur):moneyCurrency(allowance,'MAD')+(conversion?' ≈ '+moneyCurrency(allowance*conversion.rate,cur)+(conversion.provisional?' (provisional)':''):'');
-  return{cashPart,allowanceText};
+  return{cashPart,allowanceText,payableMins,payableMoneyText:moneyCurrency(payableMoney,'MAD')};
 }
 function renderTrips(){
   if(selectedSummary?.dataset.detailKind==='trip')closeDetail();
@@ -4810,7 +4813,11 @@ function renderTrips(){
   tripRowsForView=new Map(ts.map(t=>[t.id,t]));
   tripEntryLookup=sourceLookup;
   tripChargeLabels=new Map(sourceEntries.map(f=>[f.id,tripChargeLabel(f)]));
-  $('tripList').innerHTML=ts.length?ts.map(t=>{const m=tripDisplayMoney(t);return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'TRIP')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}${t.cashEligible&&!Number(t.cashAmount)?' • Positioning cash eligible':''}</div></div><div class="meta"><b>${fmt(t.layover)}</b><br><span class="small">${Number(t.cashAmount)>0?esc(Number(t.cashAmount).toLocaleString('en-US',{maximumFractionDigits:2})+' '+upper(t.cashCurrency||'')):esc(m.allowanceText)}</span></div></div>`}).join(''):'<div class="empty">No trips yet.</div>';
+  // List card: title + dates on the left; payable hours + money on the right. No third summary row.
+  $('tripList').innerHTML=ts.length?ts.map(t=>{
+    const m=tripDisplayMoney(t);
+    return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${fmt(m.payableMins)}</b><br><span class="small">${esc(m.payableMoneyText)}</span></div></div>`;
+  }).join(''):'<div class="empty">No layovers yet.</div>';
 }
 function renderReconciliationReview(){
   const box=$('reconciliationReview');if(!box)return;
