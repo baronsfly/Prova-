@@ -31,7 +31,7 @@
         <p id="appTagline">PilotLog — your personal LogBook</p>
       </div>
     </div>
-    <span class="version-badge">17.0.0-dev.7</span>
+    <span class="version-badge">17.0.0-dev.8</span>
   </div>
 </header>
 <div id="nexaBoot" role="status" aria-live="polite" aria-label="Loading NexA">
@@ -152,12 +152,13 @@
     <div><label>Trip Start</label><input id="tripStart" type="datetime-local" required></div>
     <div><label>Trip End</label><input id="tripEnd" type="datetime-local" required></div>
     <div><label>Paid Layover Hours</label><input id="tripLayover" placeholder="0:00"></div>
-    <div><label id="tripAllowanceLabel">Total Layover Allowance (DHM)</label><input id="tripAllowance" inputmode="decimal"></div>
+    <div><label for="tripHourlyRate">Hourly rate (DHM/h)</label><input id="tripHourlyRate" type="number" min="0" step="0.01" inputmode="decimal" placeholder="25"></div>
+    <div><label id="tripAllowanceLabel" for="tripAllowance">Amount (DHM)</label><input id="tripAllowance" inputmode="decimal" placeholder="0.00"></div>
     <div><label>Positioning cash received</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
     <div><label>Cash currency</label><select id="tripCashCurrency"></select></div>
     <div><label id="tripCashConvertedLabel">Cash value in DHM</label><input id="tripCashConverted" inputmode="decimal" placeholder="—"></div>
     <div class="full"><label>Remarks</label><textarea id="tripRemarks"></textarea></div>
-  </div><div class="formula">Paid Layover = Trip Time − flight/ground chargeable duty − DHP Credit Hours. DHD is excluded from duty subtraction. If Cash Received is greater than zero, Layover Pay is zero. Future trips use a remembered exchange rate when available. Missing rates do not prevent saving and update automatically online while the app is open. Provisional rates are updated to the Trip Start date when available.</div>
+  </div><div class="formula">Amount = Paid Layover Hours × Hourly rate (DHM/h). Defaults to the Layover rate in Payroll settings; override per layover here. Paid Layover = Trip Time − flight/ground chargeable duty − DHP Credit Hours. DHD is excluded from duty subtraction. If Cash Received is greater than zero, Layover Pay is zero. Future trips use a remembered exchange rate when available. Missing rates do not prevent saving and update automatically online while the app is open. Provisional rates are updated to the Trip Start date when available.</div>
   <div class="actions"><button class="secondary" type="button" id="calcTrip">Calculate</button><button class="primary" type="submit">Save Trip</button><button class="secondary" type="button" id="clearTrip">Clear</button></div></form></div>
   <div class="section-title">Saved layovers</div><div class="card" id="tripList"></div>
 </section>

@@ -38,7 +38,7 @@ import {createScreenshotGrid} from './modules/screenshot-grid.mjs';
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='17.0.0-dev.7';
+const APP_VERSION='17.0.0-dev.8';
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -1437,11 +1437,23 @@ function tripChargeLabel(f){
 }
 
 let tripFormOverrides={};
+function tripHourlyRateValue(t=null){
+  if(t){
+    const saved=Number(t.hourlyRate);
+    if(Number.isFinite(saved)&&saved>=0)return saved;
+    return Number(paySettings().layoverRate||0);
+  }
+  const fromForm=$('tripHourlyRate')?Number($('tripHourlyRate').value):NaN;
+  if(Number.isFinite(fromForm)&&fromForm>=0)return fromForm;
+  return Number(paySettings().layoverRate||0);
+}
 function tripCalc(){
-  const cashAmount=Number($('tripCashAmount')?.value||0),result=PilotLogEngine.trip($('tripStart').value,$('tripEnd').value,cashAmount);if(!result){$('tripLayover').value='0:00';$('tripAllowance').value='0.00';return null}
-  if(tripFormOverrides.layover!=null){result.layover=tripFormOverrides.layover;result.allowance=cashAmount>0?0:result.layover/60*Number(paySettings().layoverRate||0)}
+  const cashAmount=Number($('tripCashAmount')?.value||0),rate=tripHourlyRateValue(),result=PilotLogEngine.trip($('tripStart').value,$('tripEnd').value,cashAmount);if(!result){$('tripLayover').value='0:00';$('tripAllowance').value='0.00';return null}
+  if(tripFormOverrides.layover!=null){result.layover=tripFormOverrides.layover;result.allowance=cashAmount>0?0:result.layover/60*rate}
+  else result.allowance=cashAmount>0?0:result.layover/60*rate;
   if(cashAmount<=0&&tripFormOverrides.allowance!=null)result.allowance=tripFormOverrides.allowance;
-  $('tripLayover').value=fmt(result.layover);$('tripAllowance').value=cashAmount>0?moneyCurrency(0,appCurrency()):moneyCurrency(result.allowance,'MAD');return result
+  result.hourlyRate=rate;
+  $('tripLayover').value=fmt(result.layover);$('tripAllowance').value=cashAmount>0?moneyCurrency(0,'MAD'):moneyCurrency(result.allowance,'MAD');return result
 }
 function tripStartDateFromValue(v){return String(v||'').slice(0,10)}
 function tripFxCache(t,target,from,startDate){
@@ -1494,9 +1506,9 @@ async function refreshPendingTripFx(){
     return {changed,failed};
   }finally{tripFxRefreshBusy=false;if(tripFxRescan){tripFxRescan=false;queueMicrotask(refreshPendingTripFx)}}
 }
-function resetTrip(){tripFormOverrides={};$('tripForm').reset();$('tripEditId').value='';$('tripLayover').value='0:00';$('tripAllowance').value=moneyCurrency(0);if($('tripCashConverted'))$('tripCashConverted').value='';if($('tripCashCurrency'))$('tripCashCurrency').value='USD';updateCurrencyUI()}
+function resetTrip(){tripFormOverrides={};$('tripForm').reset();$('tripEditId').value='';$('tripLayover').value='0:00';$('tripAllowance').value=moneyCurrency(0);if($('tripHourlyRate'))$('tripHourlyRate').value=Number(paySettings().layoverRate||0);if($('tripCashConverted'))$('tripCashConverted').value='';if($('tripCashCurrency'))$('tripCashCurrency').value='USD';updateCurrencyUI()}
 function updateCurrencyUI(){
-  const cur=appCurrency();if($('tripAllowanceLabel'))$('tripAllowanceLabel').textContent='Total Layover Allowance (DHM)';if($('tripCashConvertedLabel'))$('tripCashConvertedLabel').textContent=`Cash value in ${currencyOutputCode(cur)}`;
+  const cur=appCurrency();if($('tripAllowanceLabel'))$('tripAllowanceLabel').textContent='Amount (DHM)';if($('tripCashConvertedLabel'))$('tripCashConvertedLabel').textContent=`Cash value in ${currencyOutputCode(cur)}`;
 }
 function localDateTimeValue(d){const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`}
 function entryStart(f){return zuluDate(f.date,f.onDuty||f.schedOut||f.out||'00:00')}
@@ -4799,12 +4811,13 @@ function tripDisplayName(t,sourceEntries=null,sourceLookup=null){
 function tripDisplayMoney(t){
   const cur=appCurrency(),cash=Number(t.cashAmount||0),cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${upper(t.cashCurrency||'')}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
   const payableMins=Number(t.layover)||0;
-  // Money under payable hours = value of those hours (even when cash zeros payslip layover).
-  const payableMoney=(payableMins/60)*Number(paySettings().layoverRate||0);
+  const rate=tripHourlyRateValue(t);
+  // Money under payable hours = value of those hours at this layover's hourly rate.
+  const payableMoney=(payableMins/60)*rate;
   const allowance=cash>0?0:Number(t.allowance||0);
   const conversion=t.cashMonth&&cur!=='MAD'?monthRate(t.cashMonth,'MAD',cur,true):null;
   const allowanceText=cash>0?moneyCurrency(0,cur):moneyCurrency(allowance,'MAD')+(conversion?' ≈ '+moneyCurrency(allowance*conversion.rate,cur)+(conversion.provisional?' (provisional)':''):'');
-  return{cashPart,allowanceText,payableMins,payableMoneyText:moneyCurrency(payableMoney,'MAD')};
+  return{cashPart,allowanceText,payableMins,payableMoneyText:moneyCurrency(payableMoney,'MAD'),hourlyRate:rate};
 }
 function renderTrips(){
   if(selectedSummary?.dataset.detailKind==='trip')closeDetail();
@@ -5474,7 +5487,8 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('clearForm')?.addEventListener('click',()=>{setEntryReturnContext(null);showActivityTypePicker()});
   $('lockEntryBtn').addEventListener('click',toggleEntryLock);
   $('tripCashConverted').addEventListener('change',()=>{const raw=$('tripCashConverted').value.replace(/,/g,'').replace(/[^0-9.]/g,'');tripFormOverrides.cashConverted=raw===''?null:{value:Number(raw),amount:Number($('tripCashAmount').value||0),from:upper($('tripCashCurrency').value),to:load(TRIPS_KEY).find(t=>t.id===$('tripEditId').value&&t.cashCurrency===upper($('tripCashCurrency').value))?.cashFxTo||appCurrency(),date:tripStartDateFromValue($('tripStart').value)};});
-  $('tripLayover').addEventListener('change',()=>{tripFormOverrides.layover=optionalDuration($('tripLayover').value);tripCalc()});
+  $('tripLayover').addEventListener('change',()=>{tripFormOverrides.layover=optionalDuration($('tripLayover').value);tripFormOverrides.allowance=null;tripCalc()});
+  $('tripHourlyRate')?.addEventListener('input',()=>{tripFormOverrides.allowance=null;tripCalc()});
   $('tripAllowance').addEventListener('change',()=>{const raw=$('tripAllowance').value.replace(/,/g,'').replace(/[^0-9.]/g,'');tripFormOverrides.allowance=raw===''?null:Number(raw);tripCalc()});
   ['tripStart','tripEnd'].forEach(id=>$(id).addEventListener('input',tripCalc));$('tripCashAmount')?.addEventListener('input',()=>{tripCalc();if(Number($('tripCashAmount').value||0)<=0)$('tripCashConverted').value=''});['tripCashAmount','tripCashCurrency','tripStart'].forEach(id=>$(id)?.addEventListener('change',()=>tripMoneyConversion()));$('calcTrip').addEventListener('click',()=>tripMoneyConversion());$('clearTrip').addEventListener('click',resetTrip);
   let tripSaveActive=false;
@@ -5500,7 +5514,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
       const trip=stamp({...existing,id,...(existing?{}:{createdDate:today(),cashMonth:monthNow()}),
         base:upper(appSettings().homeBase||'CMN'),stations:upper($('tripStations').value),
         start:$('tripStart').value,end:$('tripEnd').value,trip:calculation.trip,duty:calculation.duty,
-        layover:calculation.layover,allowance:calculation.allowance,allowanceCurrency:'MAD',
+        layover:calculation.layover,hourlyRate:calculation.hourlyRate??tripHourlyRateValue(),allowance:calculation.allowance,allowanceCurrency:'MAD',
         tripOverrides:{...tripFormOverrides},cashEligible:existing?.cashEligible||false,
         cashAmount,cashCurrency,cashConverted:cashAmount>0?fx?.cashConverted??null:0,
         cashFxPending:!!fx?.cashFxPending,cashFxProvisional:!!fx?.cashFxProvisional,
@@ -5663,7 +5677,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     b=e.target.closest('[data-edit-roster-duty]');if(b){openRosterDutyModule(b.dataset.editRosterDuty);return}
     b=e.target.closest('[data-delete-duty]');if(b){if(!confirm('Confirm to delete this duty?'))return;const victim=coreActivityRows().find(d=>d.id===b.dataset.deleteDuty);markCloudDeleted('activities',victim||b.dataset.deleteDuty,{manual:true});removeCoreActivities(d=>d.id===b.dataset.deleteDuty,{manual:true});reconcileAllDuties();renderDuty();await render();scheduleAutoSync('delete-duty');return}
     b=e.target.closest('[data-detail-kind]');if(b){toggleSummary(b);return}
-    b=e.target.closest('[data-edit-trip]');if(b){closeDetail();$('tripFormWrap').classList.remove('hidden');const saved=load(TRIPS_KEY).find(x=>x.id===b.dataset.editTrip),t=tripRowsForView.get(b.dataset.editTrip);if(!t)return;tripFormOverrides={...saved.tripOverrides};$('tripEditId').value=t.id;$('tripStations').value=t.stations||'';$('tripStart').value=t.start||'';$('tripEnd').value=t.end||'';$('tripLayover').value=fmt(t.layover||0);$('tripAllowance').value=tripDisplayMoney(t).allowanceText;$('tripCashAmount').value=Number(t.cashAmount||0)||'';$('tripCashCurrency').value=upper(t.cashCurrency||'USD');$('tripCashConverted').value=upper(t.cashFxTo||'')===appCurrency()&&Number(t.cashFxRate)>0?moneyCurrency(Number(t.cashConverted||0),appCurrency()):'';$('tripRemarks').value=t.remarks||'';tripBaseline=tripContent();$('tripForm').scrollIntoView({behavior:'smooth',block:'start'});return}
+    b=e.target.closest('[data-edit-trip]');if(b){closeDetail();$('tripFormWrap').classList.remove('hidden');const saved=load(TRIPS_KEY).find(x=>x.id===b.dataset.editTrip),t=tripRowsForView.get(b.dataset.editTrip);if(!t)return;tripFormOverrides={...saved.tripOverrides};$('tripEditId').value=t.id;$('tripStations').value=t.stations||'';$('tripStart').value=t.start||'';$('tripEnd').value=t.end||'';$('tripLayover').value=fmt(t.layover||0);if($('tripHourlyRate'))$('tripHourlyRate').value=tripHourlyRateValue(t);$('tripAllowance').value=tripDisplayMoney(t).allowanceText;$('tripCashAmount').value=Number(t.cashAmount||0)||'';$('tripCashCurrency').value=upper(t.cashCurrency||'USD');$('tripCashConverted').value=upper(t.cashFxTo||'')===appCurrency()&&Number(t.cashFxRate)>0?moneyCurrency(Number(t.cashConverted||0),appCurrency()):'';$('tripRemarks').value=t.remarks||'';tripBaseline=tripContent();$('tripForm').scrollIntoView({behavior:'smooth',block:'start'});return}
     b=e.target.closest('[data-delete-trip]');if(b){if(!confirm('Confirm to delete this trip?'))return;const rows=load(TRIPS_KEY),victim=rows.find(t=>t.id===b.dataset.deleteTrip);markCloudDeleted('trips',victim||b.dataset.deleteTrip,{manual:true});save(TRIPS_KEY,rows.filter(t=>t.id!==b.dataset.deleteTrip));renderTrips();scheduleAutoSync('delete-trip');return}    b=e.target.closest('[data-roster-action]');if(b){
       const r=rosterFlightRows().find(x=>x.id===b.dataset.rosterAction);if(!r)return;
       loadEntryToForm(coreActivityRows().find(x=>x.id===r.id)||r,{rosterActivity:true});setEntryReturnContext('rosterView',r.id);
