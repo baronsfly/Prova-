@@ -1,8 +1,8 @@
 # NexA 17 Payroll Conformity Matrix
 
 **Branch:** `cursor/payroll-corrective-full-fbd7`  
-**HEAD (this pass):** pending commit after cleanup retry  
-**Prior:** `3941f88` → cleanup completion pass  
+**HEAD (this pass):** `855385a` (local only; not pushed)  
+**Prior:** `3941f88` → first cleanup completion pass  
 **SW cache:** `pilotlog-17-dev-14-payroll-cleanup`  
 **Tests:** `node --test Main/universal-payroll.test.mjs` → **19/19 pass** (Africa/Casablanca)  
 **Build:** `node scripts/build.mjs` → Web modules + IOS/Android public mirrored  
