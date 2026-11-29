@@ -1,7 +1,7 @@
 # NexA 17 Payroll Conformity Matrix
 
 **Branch:** `cursor/payroll-corrective-full-fbd7`  
-**HEAD (this pass):** local UX/PDF corrections (after `c92aebd`)  
+**HEAD (this pass):** `11e670a` (local only; not pushed)  
 **Prior:** `c92aebd` / `c2e8dae` engine·layover·PDF tip  
 **SW cache:** `pilotlog-17-dev-16-payroll-ux-pdf`  
 **Tests:** `node --test Main/universal-payroll.test.mjs` → **22/22 pass** (Africa/Casablanca)  
