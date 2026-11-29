@@ -308,6 +308,77 @@ function withQuantityMeta(line,quantity){
   return {...line,quantity};
 }
 
+/**
+ * Rebuild progressive from/to after Up-to UI edits (from[i] = previous up-to).
+ * Preserves math equivalence with explicit From/To bands.
+ */
+export function syncProgressiveTiersFromUpTo(tiers){
+  const list=Array.isArray(tiers)?tiers:[];
+  let prevTo=0;
+  return list.map((tier,index)=>{
+    const isLast=index===list.length-1;
+    const unlimited=!!tier.unlimited||(isLast&&(tier.to===''||tier.to==null));
+    const from=index===0?0:prevTo;
+    let to=unlimited?'':(tier.to===''||tier.to==null?'':Number(tier.to));
+    if(unlimited)to='';
+    else if(to!=='')prevTo=Number(to)||0;
+    return {...tier,from,to,unlimited:!!unlimited||to===''||to==null};
+  });
+}
+
+/**
+ * One duty's contribution to Time / Distance / Sector remunerable totals.
+ * Flights always contribute operational quantities.
+ * Homogeneous duties (DHD/DHP editable credit, stored credit) contribute only
+ * quantities they carry — no company-hardcoded path.
+ * SIM/Ground stay on trainingVariable (editable-sim / editable-ground).
+ */
+export function payBasisPartForDuty({
+  role='other',
+  creditRule='',
+  creditMins=0,
+  scheduleMins=0,
+  blockMins=0,
+  airMins=0,
+  hasRoute=false
+}={}){
+  const empty={creditMins:0,scheduleMins:0,blockMins:0,airMins:0,sectorCount:0,includeDistance:false};
+  if(role==='flight'){
+    return {
+      creditMins:Number(creditMins)||0,
+      scheduleMins:Number(scheduleMins)||0,
+      blockMins:Number(blockMins)||0,
+      airMins:Number(airMins)||0,
+      sectorCount:1,
+      includeDistance:!!hasRoute
+    };
+  }
+  const homogeneous=role==='positioning'||creditRule==='editable'||creditRule==='stored';
+  if(!homogeneous)return empty;
+  const credit=Number(creditMins)||0;
+  const schedule=Number(scheduleMins)||0;
+  const block=Number(blockMins)||0;
+  const air=Number(airMins)||0;
+  return {
+    creditMins:credit>0?credit:0,
+    scheduleMins:schedule>0?schedule:0,
+    blockMins:block>0?block:0,
+    airMins:air>0?air:0,
+    sectorCount:hasRoute?1:0,
+    includeDistance:!!hasRoute
+  };
+}
+
+export function sumPayBasisParts(parts){
+  return (parts||[]).reduce((acc,part)=>({
+    creditMins:acc.creditMins+(Number(part.creditMins)||0),
+    scheduleMins:acc.scheduleMins+(Number(part.scheduleMins)||0),
+    blockMins:acc.blockMins+(Number(part.blockMins)||0),
+    airMins:acc.airMins+(Number(part.airMins)||0),
+    sectorCount:acc.sectorCount+(Number(part.sectorCount)||0)
+  }),{creditMins:0,scheduleMins:0,blockMins:0,airMins:0,sectorCount:0});
+}
+
 /** Progressive bands: From/To (exclusive upper) with optional Unlimited last row. */
 export function scaleAmountFromTiers(quantity,tiers){
   const bands=(tiers||[]).map((tier,index,all)=>{
@@ -1157,7 +1228,7 @@ export function validateUniversalConfig(config){
       checkFinite(`${kind} tier ${index+1} to`,tier.to);
       checkFinite(`${kind} tier ${index+1} rate`,tier.rate);
       checkTax(`${kind} tier ${index+1}`,tier.taxPct);
-      if(tier.to!==''&&tier.to!=null&&Number(tier.to)<=Number(tier.from||0))errors.push(`${kind} tier ${index+1}: To must be greater than From`);
+      if(tier.to!==''&&tier.to!=null&&Number(tier.to)<=Number(tier.from||0))errors.push(`${kind} tier ${index+1}: Up to must exceed previous band`);
       if(prev!=null&&tier.from!=null&&Number(tier.from)<Number(prev))errors.push(`${kind} tier ${index+1}: overlaps previous band`);
       prev=tier.unlimited?'':tier.to;
     }
