@@ -37,20 +37,50 @@ export function createActivityEngine({
        upper(a?.arr||'')===upper(b?.arr||'') &&
        String(a?.schedOut||'')===String(b?.schedOut||''));
   }
+  function sectorClockMins(f){
+    const raw=f?.schedOut||f?.out||'';
+    const m=mins(raw);
+    return m==null?0:m;
+  }
+  // Same-date overnight turns (e.g. FEZ 21:00 → BRU 01:30) must not sort the
+  // return before the outbound just because 01:30 < 21:00 on the clock.
+  function sortFlightsForNightPremium(flights){
+    const timed=flights.map(f=>({f,t:sectorClockMins(f),day:String(f.date||'')}));
+    const byDay=new Map();
+    for(const row of timed){
+      if(!byDay.has(row.day))byDay.set(row.day,[]);
+      byDay.get(row.day).push(row);
+    }
+    const dutyRel=new WeakMap();
+    for(const rows of byDay.values()){
+      const hasLate=rows.some(r=>r.t>=18*60),hasEarly=rows.some(r=>r.t<6*60);
+      const wrapped=hasLate&&hasEarly;
+      for(const row of rows)dutyRel.set(row.f,wrapped&&row.t<6*60?row.t+1440:row.t);
+    }
+    return [...flights].sort((a,b)=>{
+      const day=String(a.date||'').localeCompare(String(b.date||''));
+      if(day)return day;
+      const ta=dutyRel.get(a)??sectorClockMins(a),tb=dutyRel.get(b)??sectorClockMins(b);
+      if(ta!==tb)return ta-tb;
+      return String(a.id||'').localeCompare(String(b.id||''));
+    });
+  }
   function dutyGetsMoroccoNightPremium(f,allEntries=null){
     if(!isFlight(f)||!f.date)return false;
     if(isMoroccoCode(f.dep))return moroccoNightTrigger(f);
     const source=Array.isArray(allEntries)?allEntries:dayEntries(f.date);
-    const flights=(source||[]).filter(isFlight).filter(x=>x.date===f.date).map(x=>({...x}));
+    const blockId=String(f.aerolineBlockId||'');
+    const flights=(source||[]).filter(isFlight).filter(x=>{
+      if(x.date===f.date)return true;
+      // Return sectors dated next Zulu day still inherit Morocco night from the
+      // outbound in the same AeroLINE duty block.
+      return !!(blockId&&String(x.aerolineBlockId||'')===blockId);
+    }).map(x=>({...x}));
     if(!flights.some(x=>sameFlightIdentity(x,f)))flights.push({...f});
-    flights.sort((a,b)=>{
-      const da=zuluDate(a.date,a.schedOut||a.out||'00:00')?.getTime()||0;
-      const db=zuluDate(b.date,b.schedOut||b.out||'00:00')?.getTime()||0;
-      return da-db;
-    });
-    const idx=flights.findIndex(x=>sameFlightIdentity(x,f));
+    const ordered=sortFlightsForNightPremium(flights);
+    const idx=ordered.findIndex(x=>sameFlightIdentity(x,f));
     if(idx<=0)return false;
-    const previous=flights[idx-1];
+    const previous=ordered[idx-1];
     return isMoroccoCode(previous.dep)&&moroccoNightTrigger(previous);
   }
   function flightCreditMins(f,allEntries=null){
@@ -132,7 +162,7 @@ export function createActivityEngine({
     if(rule.credit==='flight-schedule')return flightCreditMins({...f,dutyType:'Flight'},allEntries);
     if(rule.credit==='editable-sim'){
       if(f?.creditImported===true&&entryHasTimeValue(f,'credit'))return numericTime(f.credit);
-      if(userIsSimTrainer(f))return 300;
+      if(userIsSimTrainer(f))return Math.round(Number(paySettings().simCredit||0)*60);
       return 0;
     }
     if(rule.credit==='editable-ground'){

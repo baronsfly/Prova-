@@ -1,4 +1,4 @@
-export function createRosterPlanning({displayActivityRows,inMonth,activityIncludedInResults,isFlight,entryChrono,tripSequenceStart}){
+export function createRosterPlanning({displayActivityRows,inMonth,activityIncludedInResults,isFlight,entryChrono,tripSequenceStart,canonicalDutyType,creditMinsForEntry}){
   function planningEntry(r){
     if(activityIncludedInResults(r))return {...r,_payrollRosterSynthetic:false,_trainingAuthoritative:true};
     const flight=isFlight(r);
@@ -7,6 +7,15 @@ export function createRosterPlanning({displayActivityRows,inMonth,activityInclud
   function rosterMonthAvailable(month){
     if(!month)return false;
     return displayActivityRows().some(r=>inMonth(r.date,month)&&!r.rosterHidden);
+  }
+  // Same month population as Roster TOT CREDIT: in-month activities except Day OFF.
+  // Payroll Credit H must use this set so it cannot drift from the roster total.
+  function monthCreditEntries(month,rows=displayActivityRows()){
+    return (rows||[]).filter(f=>inMonth(f.date,month)&&canonicalDutyType(f.dutyType||'')!=='Day OFF');
+  }
+  function monthCreditMins(month,rows=displayActivityRows()){
+    const creditRows=monthCreditEntries(month,rows);
+    return creditRows.reduce((n,f)=>n+(Number(creditMinsForEntry(f,creditRows))||0),0);
   }
   function operationalEntriesForMonth(month){
     return displayActivityRows()
@@ -28,5 +37,5 @@ export function createRosterPlanning({displayActivityRows,inMonth,activityInclud
     }
     return out.sort((a,b)=>(tripSequenceStart(a)?.getTime()||0)-(tripSequenceStart(b)?.getTime()||0));
   }
-  return {rosterMonthAvailable,operationalEntriesForMonth,operationalEntriesForTrips};
+  return {rosterMonthAvailable,monthCreditEntries,monthCreditMins,operationalEntriesForMonth,operationalEntriesForTrips};
 }
