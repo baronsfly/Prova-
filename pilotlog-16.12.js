@@ -38,7 +38,7 @@ import {createScreenshotGrid} from './modules/screenshot-grid.mjs';
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='17.0.0-dev.5';
+const APP_VERSION='17.0.0-dev.6';
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -2642,12 +2642,34 @@ async function recoverPendingFx(){
 const PAY_MAP={setSeniority5:'seniority5',setSeniority25:'seniority25',setGroundCredit:'groundCredit',setSimCredit:'simCredit',setDeductionMemo:'deductionMemo',setJoinDate:'joinDate',setBase:'base',setAllowance:'allowance',setTransport:'transport',setPos:'pos',setTelephone:'telephone',setUniform:'uniform',setMeal:'meal',setDeduction:'deduction',setSeniority2:'seniority2',setSeniority12:'seniority12',setT1Max:'t1Max',setT1Rate:'t1Rate',setT2Max:'t2Max',setT2Rate:'t2Rate',setT3Max:'t3Max',setT3Rate:'t3Rate',setT4Rate:'t4Rate',setTrainingRate:'trainingRate',setLayoverRate:'layoverRate',setSimAllowance:'simAllowance',setDayOffRate:'dayOffRate'};
 function fillPaySettings(){const st=paySettings();Object.entries(PAY_MAP).forEach(([id,k])=>{if($(id))$(id).value=st[k]??''});$('tier4Above').textContent=$('setT3Max').value;showFixedSalary(st)}
 function readPaySettings(){const st={};Object.entries(PAY_MAP).forEach(([id,k])=>st[k]=k==='joinDate'?$(id).value:$(id).value===''&&PAY_DEFAULTS[k]===null?null:Number($(id).value||0));return st}
+function sanitizeTripCashHtml(html){
+  // Cash received is the only payroll memo for positioning cash. Strip any legacy
+  // "outside payslip" layover mirror that repeated the same trips.
+  const wrap=document.createElement('div');wrap.innerHTML=String(html||'');
+  let drop=false;
+  [...wrap.childNodes].forEach(node=>{
+    if(node.nodeType===1&&node.tagName==='H3'){
+      const title=String(node.textContent||'').trim().toLowerCase();
+      drop=/outside payslip|layover/.test(title)&&!/cash received|trip cash/.test(title);
+      if(/trip cash/.test(title))node.textContent='Cash received (separate from Layover Allowance)';
+      if(drop)node.remove();
+      return;
+    }
+    if(drop)node.remove();
+  });
+  return wrap.innerHTML;
+}
 function renderTripCashPayment(month){
   const container=$('payTripCash');if(!container)return;
   const frozen=monthExtras(month).validated;
-  if(frozen){container.innerHTML=frozen.tripCashHtml||'';const heading=container.querySelector('h3');if(heading)heading.textContent='Trip cash';container.classList.toggle('hidden',!container.querySelector('.stat-row'));return}
+  if(frozen){
+    container.innerHTML=sanitizeTripCashHtml(frozen.tripCashHtml||'');
+    const heading=container.querySelector('h3');if(heading)heading.textContent='Cash received (separate from Layover Allowance)';
+    container.classList.toggle('hidden',!container.querySelector('.stat-row'));return;
+  }
+  // One list only: cash trips. Do not also mirror them as payable layover hours.
   const target=appCurrency(),trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month&&Number(t.cashAmount)>0);
-  container.classList.toggle('hidden',!trips.length);container.innerHTML=(!trips.length?'':'<h3>Trip cash</h3>'+trips.map(t=>{
+  container.classList.toggle('hidden',!trips.length);container.innerHTML=(!trips.length?'':'<h3>Cash received (separate from Layover Allowance)</h3>'+trips.map(t=>{
     const fx=tripFxCache(t,target,upper(t.cashCurrency||''),tripStartDateFromValue(t.start));
     const conversion=fx?`${moneyCurrency(Number(t.cashAmount)*fx.rate,target)} · ${fx.provisional?'Provisional FX':'FX'} ${esc(displayDate(fx.date))}`:'FX pending';
     return `<div class="stat-row"><span>${esc(displayDate(tripStartDateFromValue(t.start)))} · ${esc(t.stations||'Trip')}<br><span class="small">${conversion}</span></span><b>${moneyCurrency(t.cashAmount,t.cashCurrency)}</b></div>`;
