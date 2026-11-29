@@ -972,94 +972,138 @@ function pdfMoney(value,currency=''){
   return currency?`${body} ${currency}`:body;
 }
 
-/** Monospace 3-col row matching Payroll: Description | Quantity | Amount */
+/** Wider 3-col payroll row: Description | Quantity | Amount */
 function pdfPayrollRow(description,quantity,amount){
-  return `${pdfPad(description,28)}${pdfPad(quantity,10,'right')}  ${pdfPad(amount,16,'right')}`;
+  return `${pdfPad(description,40)}${pdfPad(quantity,12,'right')}  ${pdfPad(amount,18,'right')}`;
 }
 
-function buildPdfPages(rows,maxLines=42){
+const PAYSLIP_SPLIT_PREFIX=/^(training-simulatorTraining|training-groundCourse|additional-office)-/;
+
+/** Payslip/PDF summary: hide SIM/Ground/Office splits; one aggregate money total when needed. */
+export function payrollDisplayLines(lines=[]){
+  const kept=[],money=[];
+  for(const line of lines||[]){
+    if(line.kind==='credit'&&Number(line.amount||0)===0)continue;
+    if(PAYSLIP_SPLIT_PREFIX.test(String(line.id||''))){
+      if(Number(line.amount||0))money.push(line);
+      continue;
+    }
+    kept.push(line);
+  }
+  if(money.length){
+    const amount=roundMoney(money.reduce((sum,line)=>sum+(Number(line.amount)||0),0));
+    const tax=roundMoney(money.reduce((sum,line)=>sum+(Number(line.tax)||0),0));
+    kept.push({id:'activities-aggregate',name:'Configured activities',kind:'function',quantity:'',amount,taxPct:amount?tax/amount*100:0,tax});
+  }
+  return kept;
+}
+
+function modeContributes(modes){
+  return !!(modes&&(modes.enabled||modes.amount?.enabled||modes.creditHours?.enabled||modes.percentage?.enabled));
+}
+
+function buildPdfPages(rows,maxLines=40){
   const pages=[];
   for(let i=0;i<rows.length;i+=maxLines)pages.push(rows.slice(i,i+maxLines));
-  if(!pages.length)pages.push(['Payroll check']);
+  if(!pages.length)pages.push([{text:'Payroll check',shade:false}]);
   return pages;
 }
 
+function pdfRow(text,shade=false){return {text:String(text??''),shade:!!shade}}
+
 export function payrollCheckPdf(result){
   const currency=result?.currency||'MAD';
+  const cfg=result?.config?normalizeConfig(result.config):null;
   const rows=[];
-  rows.push(`Payroll check  ${result?.viewMonth||''}`);
-  rows.push(result?.frozen?'Status: Frozen month':'Status: Open month');
-  rows.push(`Currency: ${currency}`);
-  rows.push('');
+  const pushBlank=()=>rows.push(pdfRow(''));
+  const pushTitle=text=>rows.push(pdfRow(text,false));
+  const pushData=(text,index)=>rows.push(pdfRow(text,index%2===1));
 
-  rows.push('Flight Credit Hours');
-  rows.push(`${pdfPad('Flight No.',12)}${pdfPad('Dep',6)}${pdfPad('Arr',6)}${pdfPad('Credit',10,'right')}`);
-  rows.push('-'.repeat(34));
+  pushTitle(`Payroll check  ${result?.viewMonth||''}`);
+  pushTitle(result?.frozen?'Status: Frozen month':'Status: Open month');
+  pushTitle(`Currency: ${currency}`);
+  pushBlank();
+
+  const timeUsesCredit=!!(cfg?.variable?.time?.enabled&&cfg.variable.time.basis==='creditHours');
   const flights=result?.flightCredits||[];
-  let flightTotal=0;
-  for(const f of flights){
-    flightTotal+=Number(f.creditHours)||0;
-    rows.push(`${pdfPad(f.flightNo||'',12)}${pdfPad(f.dep||'',6)}${pdfPad(f.arr||'',6)}${pdfPad(fmtHours(f.creditHours),10,'right')}`);
+  if((cfg?timeUsesCredit:flights.length)&&flights.length){
+    pushTitle('Flight Credit Hours');
+    pushTitle(`${pdfPad('Flight No.',14)}${pdfPad('Dep',8)}${pdfPad('Arr',8)}${pdfPad('Credit',12,'right')}`);
+    let flightTotal=0,flightIdx=0;
+    for(const f of flights){
+      flightTotal+=Number(f.creditHours)||0;
+      pushData(`${pdfPad(f.flightNo||'',14)}${pdfPad(f.dep||'',8)}${pdfPad(f.arr||'',8)}${pdfPad(fmtHours(f.creditHours),12,'right')}`,flightIdx++);
+    }
+    pushTitle(`${pdfPad('Total',30)}${pdfPad(fmtHours(flightTotal),12,'right')}`);
+    pushBlank();
   }
-  rows.push(`${pdfPad('Total',24)}${pdfPad(fmtHours(flightTotal),10,'right')}`);
-  rows.push('');
 
-  if(result?.simCredits?.length){
-    rows.push('Simulator sessions');
-    for(const s of result.simCredits)rows.push(`  ${pdfPad(s.label||'SIM',22)}${pdfPad(fmtHours(s.creditHours),10,'right')}`);
-    rows.push('');
+  const simPays=cfg?modeContributes(cfg.trainingVariable?.simulatorTraining):!!result?.simCredits?.length;
+  if(simPays&&result?.simCredits?.length){
+    pushTitle('Simulator');
+    pushTitle(`${pdfPad('Date',12)}${pdfPad('City',16)}${pdfPad('Credit',12,'right')}`);
+    result.simCredits.forEach((s,i)=>{
+      pushData(`${pdfPad(String(s.date||'').slice(0,10),12)}${pdfPad(s.city||s.place||'',16)}${pdfPad(fmtHours(s.creditHours),12,'right')}`,i);
+    });
+    pushBlank();
   }
-  if(result?.groundCredits?.length){
-    rows.push('Ground Course sessions');
-    for(const g of result.groundCredits)rows.push(`  ${pdfPad(g.label||'Ground',22)}${pdfPad(fmtHours(g.creditHours),10,'right')}`);
-    rows.push('');
+
+  const groundPays=cfg?modeContributes(cfg.trainingVariable?.groundCourse):!!result?.groundCredits?.length;
+  if(groundPays&&result?.groundCredits?.length){
+    pushTitle('Ground Course');
+    pushTitle(`${pdfPad('Date',12)}${pdfPad('Place',10)}${pdfPad('Course',22)}${pdfPad('CH',10,'right')}`);
+    result.groundCredits.forEach((g,i)=>{
+      pushData(`${pdfPad(String(g.date||'').slice(0,10),12)}${pdfPad(g.place||g.dep||'',10)}${pdfPad(g.courseType||g.label||'Ground',22)}${pdfPad(fmtHours(g.creditHours),10,'right')}`,i);
+    });
+    pushBlank();
   }
-  if(result?.guaranteed){
-    rows.push(`Guaranteed credit  ${fmtHours((result.guaranteed.minutes||0)/60)}  (${result.guaranteed.chosen||''})`);
-    rows.push('');
+
+  if(result?.guaranteed&&Number(result.guaranteed.minutes||0)>0){
+    pushTitle(`Guaranteed credit  ${fmtHours((result.guaranteed.minutes||0)/60)}  (${result.guaranteed.chosen||''})`);
+    pushBlank();
   }
 
   const creditDetails=result?.creditDetails||[];
-  if(creditDetails.length){
-    rows.push('Extra Credit Hours (counted once in Credit Hours Time pay)');
-    for(const detail of creditDetails){
-      rows.push(`  ${pdfPad(detail.name||detail.id,22)}${pdfPad(fmtHours(detail.hours),10,'right')}${detail.basis?`  ${detail.basis}`:''}`);
-    }
-    if(result?.bonusCreditHours)rows.push(`  ${pdfPad('Total extra',22)}${pdfPad(fmtHours(result.bonusCreditHours),10,'right')}`);
-    rows.push('');
+  if(creditDetails.length&&timeUsesCredit){
+    pushTitle('Extra Credit Hours (counted once in Credit Hours Time pay)');
+    creditDetails.forEach((detail,i)=>{
+      pushData(`${pdfPad(detail.name||detail.id,28)}${pdfPad(fmtHours(detail.hours),12,'right')}${detail.basis?`  ${detail.basis}`:''}`,i);
+    });
+    if(result?.bonusCreditHours)pushTitle(`${pdfPad('Total extra',28)}${pdfPad(fmtHours(result.bonusCreditHours),12,'right')}`);
+    pushBlank();
   }
 
   const layover=result?.layoverProjection||result?.lines?.find(l=>l.id==='layover')?.layover;
-  if(layover?.trips?.length){
-    rows.push('Layovers (detail)');
-    for(const trip of layover.trips){
-      const flag=trip.payslipInclusion==='outside'?' [outside payslip]':'';
-      rows.push(`  ${String(trip.start||'').slice(0,16)} → ${String(trip.end||'').slice(0,16)}  ${trip.stations||''}${flag}`);
-      rows.push(`  Total ${fmtHours(trip.totalHours??trip.paidHours)} · Payable ${fmtHours(trip.paidHours)} · Accrued ${pdfMoney(trip.amount,currency)}`);
+  const layoverEnabled=cfg?!!cfg.layover?.enabled:!!(layover?.enabled||layover?.trips?.length);
+  const layoverPays=layoverEnabled&&(layover?.trips||[]).some(trip=>trip.payslipInclusion!=='outside'&&(trip.components||[]).some(part=>Number(part.amount)>0));
+  if(layoverPays){
+    pushTitle('Layovers');
+    pushTitle(`${pdfPad('Depart',12)}${pdfPad('Place',18)}${pdfPad('Type / qty',24)}${pdfPad('Received',14,'right')}`);
+    let layIdx=0;
+    for(const trip of layover.trips||[]){
+      if(trip.payslipInclusion==='outside')continue;
+      const depart=String(trip.start||'').slice(0,10);
+      const place=trip.stations||'';
       for(const part of trip.components||[]){
-        rows.push(`    ${pdfPad(part.name,20)}${pdfPad(typeof part.quantity==='number'&&part.id?.includes('Hours')?fmtHours(part.quantity):String(part.quantity),8,'right')}  ${pdfMoney(part.amount,currency)}`);
+        if(!(Number(part.amount)>0))continue;
+        const qty=typeof part.quantity==='number'&&/Hours|hours/.test(String(part.id||part.name||''))?fmtHours(part.quantity):String(part.quantity??'');
+        pushData(`${pdfPad(depart,12)}${pdfPad(place,18)}${pdfPad(`${part.name} ${qty}`.trim(),24)}${pdfPad(pdfMoney(part.amount,currency),14,'right')}`,layIdx++);
       }
-      if(Number(trip.cashAmount)>0)rows.push(`    Cash received (separate)  ${pdfMoney(trip.cashAmount,trip.cashCurrency||'')}`);
     }
-    rows.push(`Layover in payslip (monthly sum)  ${fmtHours(layover.totalPaidHours)}  ${pdfMoney(layover.totalEconomicAllowance,currency)}`);
-    if(Number(layover.outsideEconomicAllowance)>0){
-      rows.push(`Layover outside payslip  ${fmtHours(layover.outsidePaidHours||0)}  ${pdfMoney(layover.outsideEconomicAllowance,currency)}`);
-    }
-    rows.push('');
+    pushTitle(`${pdfPad('Layover in payslip (monthly sum)',54)}${pdfPad(pdfMoney(layover.totalEconomicAllowance,currency),14,'right')}`);
+    pushBlank();
   }
 
-  rows.push('Payroll');
-  rows.push(pdfPayrollRow('Description','Quantity','Amount'));
-  rows.push('-'.repeat(58));
-  for(const line of result?.lines||[]){
-    if(line.kind==='credit'&&Number(line.amount||0)===0)continue;
-    rows.push(pdfPayrollRow(line.name,formatPayrollLineQuantity(line),pdfMoney(line.amount,currency)));
-  }
-  rows.push('-'.repeat(58));
-  rows.push(pdfPayrollRow('Gross','',pdfMoney(result?.gross,currency)));
-  rows.push(pdfPayrollRow('Tax','',pdfMoney(result?.tax,currency)));
-  rows.push(pdfPayrollRow(result?.netIsEstimate?'Estimated Net':'Net','',pdfMoney(result?.net,currency)));
-  for(const note of result?.notes||[])rows.push(`Note: ${note}`);
+  pushTitle('Payroll');
+  pushTitle(pdfPayrollRow('Description','Quantity','Amount'));
+  const displayLines=payrollDisplayLines(result?.lines||[]);
+  displayLines.forEach((line,i)=>{
+    pushData(pdfPayrollRow(line.name,formatPayrollLineQuantity(line),pdfMoney(line.amount,currency)),i);
+  });
+  pushTitle(pdfPayrollRow('Gross','',pdfMoney(result?.gross,currency)));
+  pushTitle(pdfPayrollRow('Tax','',pdfMoney(result?.tax,currency)));
+  pushTitle(pdfPayrollRow(result?.netIsEstimate?'Estimated Net':'Net','',pdfMoney(result?.net,currency)));
+  for(const note of result?.notes||[])pushTitle(`Note: ${note}`);
 
   const pages=buildPdfPages(rows);
   const fontId=3+pages.length*2;
@@ -1067,10 +1111,16 @@ export function payrollCheckPdf(result){
   const objects=['1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj'];
   let nextId=3;
   const pageBodies=[];
+  const left=24,width=547,leading=14,top=806,rowH=13;
   for(const pageRows of pages){
-    // Courier = fixed columns; leading 13 keeps rows readable on A4.
-    const commands=['BT','/F1 9 Tf','13 TL','36 806 Td',...pageRows.flatMap((row,i)=>[i?`T* (${pdfEscape(row)}) Tj`:`(${pdfEscape(row)}) Tj`]),'ET'].join('\n');
-    const stream=`${commands}\n`;
+    const parts=[];
+    let y=top;
+    for(const row of pageRows){
+      if(row.shade)parts.push(`0.90 0.93 0.96 rg ${left} ${y-3} ${width} ${rowH} re f`);
+      parts.push('0 0 0 rg','BT','/F1 9 Tf',`${left} ${y} Td`,`(${pdfEscape(row.text)}) Tj`,'ET');
+      y-=leading;
+    }
+    const stream=`${parts.join('\n')}\n`;
     const contentId=nextId++;
     const pageId=nextId++;
     pageIds.push(pageId);

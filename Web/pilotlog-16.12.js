@@ -5,7 +5,7 @@ import {stableHash128,canonicalJsonStringify,sectionDigest,legacySectionDigest,c
 import {parseIcs,zuluTimes,classifyCalendarSummary} from './modules/calendar-import.mjs';
 import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson} from './modules/activity-reads.mjs';
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
-import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,offsetMonth,validateUniversalConfig} from './modules/universal-payroll.mjs';
+import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,payrollDisplayLines,offsetMonth,validateUniversalConfig} from './modules/universal-payroll.mjs';
 import {createTripProjection} from './modules/trip-projection.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
 import {createRosterPlanning} from './modules/roster-planning.mjs';
@@ -2668,8 +2668,8 @@ function monthFacts(month){
     return scheduleBlockMins(f)||entryDutyMins(f)||0;
   };
   const flightCredits=flights.map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:payrollFlightCreditMins(f)/60,id:f.id}));
-  const simCredits=simTrainerEntries.map(f=>({label:f.reg||f.type||'SIM',creditHours:simSessionMins(f)/60,id:f.id}));
-  const groundCredits=groundEntries.map(f=>({label:f.courseType||'Ground',creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
+  const simCredits=simTrainerEntries.map(f=>({date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',creditHours:simSessionMins(f)/60,id:f.id}));
+  const groundCredits=groundEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',courseType:f.courseType||'Ground',label:f.courseType||'Ground',creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
   const enrichedTrips=trips.map(t=>{
     const start=Date.parse(t.start),end=Date.parse(t.end);
     const linked=fs.filter(f=>{
@@ -2869,11 +2869,16 @@ function renderPayrollConfigurator(){
   const check=(path,label,on)=>`<label class="check-option"><input type="checkbox" data-pay-path="${path}" data-pay-reveal${on?' checked':''}> ${label}</label>`;
   const num=(path,label,value)=>`<label>${label}<input data-pay-path="${path}" type="number" step="0.01" value="${value??''}"></label>`;
   const moneyRow=(path,label,row)=>`<div class="pay-fixed-row">${check(`${path}.enabled`,label,row.enabled)}${row.enabled?`${num(`${path}.amount`,'Amount',row.amount)}${num(`${path}.taxPct`,'Tax %',row.taxPct)}`:''}</div>`;
-  const modeEditor=(path,modes,labels={amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},basisOptions=[])=>{
+  const hoursToHhmm=h=>{const mins=Math.round(Number(h||0)*60);return `${String(Math.floor(Math.abs(mins)/60)).padStart(2,'0')}:${String(Math.abs(mins)%60).padStart(2,'0')}`};
+  const modeEditor=(path,modes,labels={amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},basisOptions=[],opts={})=>{
     if(!modes)return '';
     const basisSelect=(sub,value)=>basisOptions.length?`<label>Basis<select data-pay-path="${path}.${sub}.basis">${basisOptions.map(([id,label])=>`<option value="${id}"${value===id?' selected':''}>${label}</option>`).join('')}</select></label>`:'';
     const block=(key,label)=>{
       const row=modes[key]||{};
+      if(key==='creditHours'&&opts.simpleCredit){
+        const hhmm=hoursToHhmm(row.coefficient||row.rate||0);
+        return `<div class="pay-fixed-row">${check(`${path}.${key}.enabled`,label,row.enabled)}${row.enabled?`${basisSelect(key,row.basis)}<label>Credit Hours (HH:MM)<input data-pay-path="${path}.${key}.coefficient" data-pay-hhmm value="${esc(hhmm)}" placeholder="00:00" inputmode="numeric"></label>`:''}</div>`;
+      }
       return `<div class="pay-fixed-row">${check(`${path}.${key}.enabled`,label,row.enabled)}${row.enabled?`${basisSelect(key,row.basis)}${num(`${path}.${key}.rate`,key==='creditHours'?'Coefficient / h':'Rate',row.rate)}${key==='creditHours'?num(`${path}.${key}.coefficient`,'CH coefficient',row.coefficient||row.rate):''}${key!=='creditHours'?num(`${path}.${key}.taxPct`,'Tax %',row.taxPct):''}${key==='percentage'?`<label>Economic base<select data-pay-path="${path}.${key}.base"><option value=""${!row.base?' selected':''}>Undecided (§21)</option><option value="basic"${row.base==='basic'?' selected':''}>Basic Salary</option><option value="fixed"${row.base==='fixed'?' selected':''}>Fixed Salary</option></select></label>`:''}`:''}</div>`;
     };
     return `${(modes.enabled||modes.amount?.enabled||modes.creditHours?.enabled||modes.percentage?.enabled)?`${block('amount',labels.amount)}${block('creditHours',labels.credit)}${block('percentage',labels.percentage)}`:''}`;
@@ -2907,13 +2912,15 @@ function renderPayrollConfigurator(){
     if(cfg.profile.functions.training){
       trainingBody=`<p class="hint">Training Duty — independent activities and Amount / Credit Hours / Percentage modes.</p>`+TRAINING_ACTIVITIES.map(act=>{
         const row=cfg.trainingVariable[act.id];
-        return `<div class="pay-block"><div class="pay-fixed-row">${check(`trainingVariable.${act.id}.enabled`,act.label,row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)}</div>${(row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)?modeEditor(`trainingVariable.${act.id}`,row,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},remBases):''}</div>`;
+        const simpleCredit=act.id==='simulatorTraining'||act.id==='groundCourse';
+        return `<div class="pay-block"><div class="pay-fixed-row">${check(`trainingVariable.${act.id}.enabled`,act.label,row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)}</div>${(row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)?modeEditor(`trainingVariable.${act.id}`,row,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},remBases,{simpleCredit}):''}</div>`;
       }).join('');
     }
     const otherFns=PAY_FUNCTIONS.filter(item=>item.id!=='training'&&cfg.profile.functions[item.id]);
     const additionalBody=otherFns.length?otherFns.map(item=>{
       const row=cfg.additionalVariable[item.id];
-      return `<div class="pay-block"><div class="pay-fixed-row">${check(`additionalVariable.${item.id}.enabled`,payFunctionName(cfg,item.id),row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)}</div>${(row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)?modeEditor(`additionalVariable.${item.id}`,row,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},remBases):''}</div>`;
+      const simpleCredit=item.id==='office';
+      return `<div class="pay-block"><div class="pay-fixed-row">${check(`additionalVariable.${item.id}.enabled`,payFunctionName(cfg,item.id),row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)}</div>${(row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)?modeEditor(`additionalVariable.${item.id}`,row,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},remBases,{simpleCredit}):''}</div>`;
     }).join(''):'';
     const night=cfg.nightPay;
     const nightBody=`<div class="pay-block"><div class="pay-fixed-row">${check('nightPay.enabled','Night Flight',night.enabled||night.amount?.enabled||night.creditHours?.enabled||night.percentage?.enabled)}</div>${(night.enabled||night.amount?.enabled||night.creditHours?.enabled||night.percentage?.enabled)?`<p class="hint">Universal Night Flight pay is independent of the operational night window / Morocco credit premium below.</p>${modeEditor('nightPay',night,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},nightBases)}`:''}</div>`;
@@ -2964,7 +2971,30 @@ function setPayPath(root,path,value){
 }
 function capturePayrollDraft(){
   const cfg=payrollDraft||universalConfig();
-  document.querySelectorAll('[data-pay-path]').forEach(el=>{if(el.type==='radio'&&!el.checked)return;const value=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?'':Number(el.value)):el.value;setPayPath(cfg,el.dataset.payPath,value)});
+  const hhmmToHours=s=>{
+    const raw=String(s||'').trim();
+    const m=raw.match(/^(\d+):([0-5]\d)$/);
+    if(m)return Number(m[1])+Number(m[2])/60;
+    const n=Number(raw);
+    return Number.isFinite(n)?n:0;
+  };
+  document.querySelectorAll('[data-pay-path]').forEach(el=>{
+    if(el.type==='radio'&&!el.checked)return;
+    let value;
+    if(el.type==='checkbox')value=el.checked;
+    else if(el.hasAttribute('data-pay-hhmm'))value=hhmmToHours(el.value);
+    else if(el.type==='number')value=el.value===''?'':Number(el.value);
+    else value=el.value;
+    setPayPath(cfg,el.dataset.payPath,value);
+  });
+  // Keep rate in sync with the single Credit Hours field for SIM / Ground / Office.
+  document.querySelectorAll('[data-pay-hhmm]').forEach(el=>{
+    const path=el.dataset.payPath||'';
+    if(!path.endsWith('.coefficient'))return;
+    const hours=hhmmToHours(el.value);
+    setPayPath(cfg,path,hours);
+    setPayPath(cfg,path.replace(/\.coefficient$/,'.rate'),hours);
+  });
   if($('setCurrency'))cfg.currency=upper($('setCurrency').value)||cfg.currency||'MAD';
   cfg.currency2=cfg.profile.secondCurrency?upper($('setCurrency2')?.value||''):'';
   if(typeof cfg.holidayDuty?.datesText==='string'){
@@ -3022,7 +3052,7 @@ async function renderPayroll(){
   const payable=(p.lines?Number(p.net)||0:Number(p.total)||0)+Number(p.arrears||0);
   $('payTotalSource').textContent=moneyCurrency(payable,p.currency||displayCur);$('payTotalMain').textContent='';
   if(p.lines){
-    const visibleLines=p.lines.filter(line=>!(line.kind==='credit'&&Number(line.amount||0)===0&&Number(line.creditHours||0)>0));
+    const visibleLines=payrollDisplayLines(p.lines);
     const rows=visibleLines.map(line=>[line.name,formatPayrollQuantity(line),line.amount]);
     if(p.tax)rows.push(['Tax','',-Math.abs(Number(p.tax)||0),'tax']);
     rows.push(['Adjustments','',p.arrears||0,'arrears']);

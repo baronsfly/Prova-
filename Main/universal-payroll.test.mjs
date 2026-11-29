@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  defaultUniversalConfig,fixedComponents,guaranteedCreditMinutes,nexapayDocument,payrollCheckPdf,
+  defaultUniversalConfig,fixedComponents,guaranteedCreditMinutes,nexapayDocument,payrollCheckPdf,payrollDisplayLines,
   projectUniversalPayroll,projectLayovers,readNexapay,mergeNexapayImport,rememberRoute,resolveDistance,
   scaleAmountFromTiers,timeQuantityFromFacts,normalizeConfig
 } from './modules/universal-payroll.mjs';
@@ -248,20 +248,49 @@ test('nexapay privacy strips amounts/tax and merge preserves omitted personal va
   assert.throws(()=>readNexapay('{"type":"other"}'));
 });
 
+test('payslip display aggregates SIM/Ground/Office instead of splitting',()=>{
+  const lines=payrollDisplayLines([
+    {id:'fixed-salary',name:'Fixed Salary',amount:1000,tax:0},
+    {id:'time',name:'Credit Hours',quantity:10,quantityFormat:'duration',amount:100,tax:0},
+    {id:'training-simulatorTraining-amount',name:'Simulator Training',amount:500,tax:0},
+    {id:'training-groundCourse-amount',name:'Ground Course',amount:250,tax:0},
+    {id:'additional-office-amount',name:'Office Duty',amount:100,tax:0},
+    {id:'training-simulatorTraining-credit',name:'Simulator Training credit',kind:'credit',amount:0,creditHours:5}
+  ]);
+  assert.deepEqual(lines.map(l=>l.id),['fixed-salary','time','activities-aggregate']);
+  assert.equal(lines.find(l=>l.id==='activities-aggregate').amount,850);
+});
+
 test('payroll check PDF includes flight credit table and is multipage-capable',()=>{
+  const cfg=config({
+    profile:{functions:{training:true}},
+    variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}},
+    trainingVariable:{simulatorTraining:{enabled:true,creditHours:{enabled:true,basis:'perSession',coefficient:5}},groundCourse:{enabled:true,creditHours:{enabled:true,basis:'perHour',coefficient:1}}},
+    layover:{enabled:true,components:{layoverHours:{enabled:true,rate:40},nights:{enabled:true,rate:100}}}
+  });
+  const layover=projectLayovers({config:cfg,trips:[{id:'t1',start:'2026-11-01T08:00',end:'2026-11-03T18:00',trip:58*60,duty:8*60,layover:50*60,stations:'CMN-MAD',payslipInclusion:'included'}]});
   const pdf=payrollCheckPdf({
-    viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,bonusCreditHours:1.5,
-    lines:[{name:'Fixed Salary',amount:10,tax:0},{name:'Night Flight credit',kind:'credit',quantity:1.5,quantityFormat:'duration',amount:0,tax:0,creditHours:1.5}],
+    viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,bonusCreditHours:1.5,config:cfg,
+    lines:[{id:'fixed-salary',name:'Fixed Salary',amount:10,tax:0},{id:'training-simulatorTraining-amount',name:'Simulator Training',amount:200,tax:0},{name:'Night Flight credit',kind:'credit',quantity:1.5,quantityFormat:'duration',amount:0,tax:0,creditHours:1.5}],
     creditDetails:[{id:'night-credit',name:'Night Flight',hours:1.5,basis:'actualNightHours'}],
     flightCredits:[
       {flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25},
       {flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60}
-    ]
+    ],
+    simCredits:[{date:'2026-11-05',city:'CMN',creditHours:4}],
+    groundCredits:[{date:'2026-11-06',place:'CMN',courseType:'CRM',creditHours:3}],
+    layoverProjection:layover
   });
   assert.match(pdf,/Payroll check/);
   assert.match(pdf,/2026-11/);
   assert.match(pdf,/MAC457/);
   assert.match(pdf,/Flight No/);
+  assert.match(pdf,/Simulator/);
+  assert.match(pdf,/2026-11-05/);
+  assert.match(pdf,/Ground Course/);
+  assert.match(pdf,/CRM/);
+  assert.match(pdf,/Layovers/);
+  assert.match(pdf,/Configured activities/);
   assert.match(pdf,/Extra Credit Hours/);
   assert.match(pdf,/Night Flight/);
   assert.match(pdf,/01:30/);
@@ -269,6 +298,7 @@ test('payroll check PDF includes flight credit table and is multipage-capable',(
   assert.match(pdf,/Quantity/);
   assert.match(pdf,/Amount/);
   assert.match(pdf,/Fixed Salary/);
+  assert.match(pdf,/0\.90 0\.93 0\.96 rg/);
   assert.match(pdf,/Courier/);
   assert.match(pdf,/^%PDF-1\.4/);
 });

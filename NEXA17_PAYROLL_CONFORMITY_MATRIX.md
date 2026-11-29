@@ -1,10 +1,10 @@
 # NexA 17 Payroll Conformity Matrix
 
 **Branch:** `cursor/payroll-corrective-full-fbd7`  
-**HEAD (this pass):** `c2e8dae` (local only; not pushed)  
-**Prior:** `e03dd15` cleanup tip  
-**SW cache:** `pilotlog-17-dev-15-payroll-engine-layovers`  
-**Tests:** `node --test Main/universal-payroll.test.mjs` → **21/21 pass** (Africa/Casablanca)  
+**HEAD (this pass):** local UX/PDF corrections (after `c92aebd`)  
+**Prior:** `c92aebd` / `c2e8dae` engine·layover·PDF tip  
+**SW cache:** `pilotlog-17-dev-16-payroll-ux-pdf`  
+**Tests:** `node --test Main/universal-payroll.test.mjs` → **22/22 pass** (Africa/Casablanca)  
 **Build:** `node scripts/build.mjs` → Web modules + IOS/Android public mirrored  
 
 | Requirement | Status | Evidence |
@@ -18,4 +18,6 @@
 | Preserve 16.12 + frozen history | Done | No edits under 16.12-stable; frozen months render stored projection unchanged. |
 | SIM hours not attributed to Ground/Office | Done | Isolated training/additional quantity fallbacks; Office never uses simCount. |
 | Per-layover calc + Payroll monthly sum + payslip selector | Done | `projectLayovers` per-trip totals; outside payslip excluded from payroll sum; cash separate; Settings currency. |
-| PDF Payroll Check readable / matches Payroll | Done | Courier fixed columns; Description\|Quantity\|Amount; central engine results only. |
+| PDF Payroll Check readable / matches Payroll | Done | Wider Courier table; alternating row fills; payment-contributing SIM/Ground/Layover detail only. |
+| Configurator CH field clarity (SIM/Ground/Office) | Done | One Credit Hours (HH:MM) field; Coefficient / h and CH coefficient removed for those three. |
+| Payslip aggregates (no SIM/Ground/Office split) | Done | `payrollDisplayLines` rolls those amount lines into Configured activities; credit/airtime/distance totals remain. |
