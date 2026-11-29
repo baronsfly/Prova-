@@ -24,7 +24,14 @@ export const DISTANCE_BASES=[
 export const TRAINING_ACTIVITIES=[
   {id:'flightTraining',label:'Flight Training'},
   {id:'simulatorTraining',label:'Simulator Training'},
-  {id:'groundCourse',label:'Ground Course'}
+  {id:'groundCourse',label:'Ground Training'}
+];
+
+export const GROUND_DUTY_PAY=[
+  {id:'groundTraining',label:'Ground Training',trainingKey:'groundCourse'},
+  {id:'officeDuty',label:'Office Duty',additionalKey:'office'},
+  {id:'management',label:'Management',additionalKey:'management'},
+  {id:'otherDuty',label:'Other Duty',additionalKey:'otherDuty'}
 ];
 
 export const REMUNERATION_BASES=['perHour','perSector','perSession','perDay','perDuty'];
@@ -71,8 +78,10 @@ export function defaultUniversalConfig(){
     additionalVariable:{
       management:multiModeBox({basis:'perHour'}),
       office:multiModeBox({basis:'perDay'}),
-      custom:multiModeBox({basis:'perHour'})
+      custom:multiModeBox({basis:'perHour'}),
+      otherDuty:multiModeBox({basis:'perHour'})
     },
+    standbyPay:multiModeBox({basis:'perHour'}),
     nightPay:multiModeBox({basis:'actualNightHours',creditBasis:'actualNightHours'}),
     holidayDuty:{...multiModeBox({basis:'perDay'}),dates:[]},
     callFromDayOff:multiModeBox({basis:'perDay'}),
@@ -177,8 +186,9 @@ export function normalizeConfig(raw){
   for(const item of TRAINING_ACTIVITIES)trainingVariable[item.id]=normalizeMultiMode(base.trainingVariable[item.id],src.trainingVariable?.[item.id]);
 
   const additionalVariable={};
-  for(const id of ['management','office','custom'])additionalVariable[id]=normalizeMultiMode(base.additionalVariable[id],src.additionalVariable?.[id]);
+  for(const id of ['management','office','custom','otherDuty'])additionalVariable[id]=normalizeMultiMode(base.additionalVariable[id],src.additionalVariable?.[id]);
 
+  const standbyPay=normalizeMultiMode(base.standbyPay,src.standbyPay);
   const nightPay=normalizeMultiMode(base.nightPay,src.nightPay);
   const holidayDuty=normalizeMultiMode(base.holidayDuty,src.holidayDuty);
   holidayDuty.dates=Array.isArray(src.holidayDuty?.dates)?src.holidayDuty.dates.map(String):[];
@@ -216,6 +226,7 @@ export function normalizeConfig(raw){
     functionVariable,
     trainingVariable,
     additionalVariable,
+    standbyPay,
     nightPay,
     holidayDuty,
     callFromDayOff,
@@ -523,13 +534,24 @@ function trainingQuantityFallbacks(actId,facts){
   };
 }
 
-/** Office / Management / Custom — never fall back to SIM count or flight credit hours. */
+/** Office / Management / Custom / Other Duty — never fall back to SIM count or flight credit hours. */
 function additionalQuantityFallbacks(id,facts){
-  const hours=Number(facts[`${id}Hours`]??(id==='office'?facts.officeHours:0)??0);
-  const days=Number(facts[`${id}Days`]??(id==='office'?facts.officeDays:0)??0);
-  const duties=Number(facts[`${id}Duties`]??(id==='office'?facts.officeDuties:0)??0);
-  const sectors=Number(facts[`${id}Sectors`]??(id==='office'?facts.officeSectors:0)??0);
+  const alias=id==='office'?'office':id==='otherDuty'?'otherDuty':id;
+  const hours=Number(facts[`${alias}Hours`]??(id==='office'?facts.officeHours:0)??0);
+  const days=Number(facts[`${alias}Days`]??(id==='office'?facts.officeDays:0)??0);
+  const duties=Number(facts[`${alias}Duties`]??(id==='office'?facts.officeDuties:0)??0);
+  const sectors=Number(facts[`${alias}Sectors`]??(id==='office'?facts.officeSectors:0)??0);
   return {perHour:hours,perSector:sectors,perSession:0,perDay:days,perDuty:duties};
+}
+
+function standbyQuantityFallbacks(facts){
+  return {
+    perHour:Number(facts.standbyHours||0),
+    perSector:Number(facts.standbyCount||0),
+    perSession:Number(facts.standbyCount||0),
+    perDay:Number(facts.standbyDays||0),
+    perDuty:Number(facts.standbyCount||0)
+  };
 }
 
 function tripPayslipOutside(trip){
@@ -737,23 +759,32 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
   }
 
   let bonusCreditHours=0;
-  if(cfg.profile.functions.training){
-    for(const act of TRAINING_ACTIVITIES){
-      const modes=cfg.trainingVariable[act.id];
-      if(!(modes?.enabled||modes?.amount?.enabled||modes?.creditHours?.enabled||modes?.percentage?.enabled))continue;
-      bonusCreditHours+=pushModeLines(lines,`training-${act.id}`,act.label,{...modes,enabled:true},facts,{
-        kind:'function',
-        fallbacks:trainingQuantityFallbacks(act.id,facts)
-      });
-    }
+  // Flight/SIM training stay behind Training Duty profile; Ground Training remun is always available (Ground Duty menu).
+  for(const act of TRAINING_ACTIVITIES){
+    const modes=cfg.trainingVariable[act.id];
+    if(!(modes?.enabled||modes?.amount?.enabled||modes?.creditHours?.enabled||modes?.percentage?.enabled))continue;
+    if(act.id!=='groundCourse'&&!cfg.profile.functions.training)continue;
+    bonusCreditHours+=pushModeLines(lines,`training-${act.id}`,act.label,{...modes,enabled:true},facts,{
+      kind:'function',
+      fallbacks:trainingQuantityFallbacks(act.id,facts)
+    });
   }
-  for(const id of ['management','office','custom']){
-    if(!cfg.profile.functions[id])continue;
+  // Ground Duty subtype remun (Office / Management / Other Duty) when enabled; Custom Function still needs profile.functions.custom.
+  for(const id of ['management','office','custom','otherDuty']){
     const modes=cfg.additionalVariable[id];
     if(!(modes?.enabled||modes?.amount?.enabled||modes?.creditHours?.enabled||modes?.percentage?.enabled))continue;
-    bonusCreditHours+=pushModeLines(lines,`additional-${id}`,functionName(cfg,id),{...modes,enabled:true},facts,{
+    if(id==='custom'&&!cfg.profile.functions.custom)continue;
+    const label=id==='otherDuty'?'Other Duty':functionName(cfg,id);
+    bonusCreditHours+=pushModeLines(lines,`additional-${id}`,label,{...modes,enabled:true},facts,{
       kind:'function',
       fallbacks:additionalQuantityFallbacks(id,facts)
+    });
+  }
+  // Standby optional remun — independent of profile functions.
+  if(cfg.standbyPay?.enabled||cfg.standbyPay?.amount?.enabled||cfg.standbyPay?.creditHours?.enabled||cfg.standbyPay?.percentage?.enabled){
+    bonusCreditHours+=pushModeLines(lines,'standby','Standby',{...cfg.standbyPay,enabled:true},facts,{
+      kind:'function',
+      fallbacks:standbyQuantityFallbacks(facts)
     });
   }
 
@@ -1121,7 +1152,7 @@ export function payrollCheckPdf(result){
 
   const groundPays=cfg?modeContributes(cfg.trainingVariable?.groundCourse):!!result?.groundCredits?.length;
   if(groundPays&&result?.groundCredits?.length){
-    pushTitle('Ground Course');
+    pushTitle('Ground Training');
     pushTitle(`${pdfPad('Date',12)}${pdfPad('Place',10)}${pdfPad('Course',22)}${pdfPad('CH',10,'right')}`);
     result.groundCredits.forEach((g,i)=>{
       pushData(`${pdfPad(String(g.date||'').slice(0,10),12)}${pdfPad(g.place||g.dep||'',10)}${pdfPad(g.courseType||g.label||'Ground',22)}${pdfPad(fmtHours(g.creditHours),10,'right')}`,i);

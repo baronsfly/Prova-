@@ -63,7 +63,7 @@ export function createWeeklyRest({canonicalDutyType,entryChrono,isFlight,isPosit
     // DUTY OFF only; they must not become separate, unknown duty intervals.
     const byId=new Map(rows.map(r=>[r.id,r])),groups=new Map(),windows=[];
     for(const row of rows){
-      if(['Day OFF','Annual Leave','Sick Leave'].includes(canonicalDutyType(row.dutyType)))continue;
+      if(['Day Off','Day OFF','Annual Leave','Sick Leave','Other Leave'].includes(canonicalDutyType(row.dutyType)))continue;
       if(!/^\d{4}-\d{2}-\d{2}$/.test(row.date||''))continue;
       const rootId=row.dutyRootId||row.id;
       if(!groups.has(rootId))groups.set(rootId,[]);

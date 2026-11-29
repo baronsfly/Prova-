@@ -135,7 +135,7 @@ test('training multi-mode amount and credit; percentage without base stays disab
   assert.equal(result.lines.find(l=>l.id==='time').quantity,10); // 2 sessions × 5 CH
 });
 
-test('SIM quantities never leak into Ground Course or Office Duty',()=>{
+test('SIM quantities never leak into Ground Training or Office Duty',()=>{
   const cfg=config({
     profile:{functions:{training:true,office:true}},
     trainingVariable:{
@@ -253,7 +253,7 @@ test('payslip display aggregates SIM/Ground/Office instead of splitting',()=>{
     {id:'fixed-salary',name:'Fixed Salary',amount:1000,tax:0},
     {id:'time',name:'Credit Hours',quantity:10,quantityFormat:'duration',amount:100,tax:0},
     {id:'training-simulatorTraining-amount',name:'Simulator Training',amount:500,tax:0},
-    {id:'training-groundCourse-amount',name:'Ground Course',amount:250,tax:0},
+    {id:'training-groundCourse-amount',name:'Ground Training',amount:250,tax:0},
     {id:'additional-office-amount',name:'Office Duty',amount:100,tax:0},
     {id:'training-simulatorTraining-credit',name:'Simulator Training credit',kind:'credit',amount:0,creditHours:5}
   ]);
@@ -287,7 +287,7 @@ test('payroll check PDF includes flight credit table and is multipage-capable',(
   assert.match(pdf,/Flight No/);
   assert.match(pdf,/Simulator/);
   assert.match(pdf,/2026-11-05/);
-  assert.match(pdf,/Ground Course/);
+  assert.match(pdf,/Ground Training/);
   assert.match(pdf,/CRM/);
   assert.match(pdf,/Layovers/);
   assert.match(pdf,/Configured activities/);

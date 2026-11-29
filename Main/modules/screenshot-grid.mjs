@@ -17,11 +17,11 @@ function normalizeOcrTime(v){
 }
 function classifyScreenshotDuty(text){
   const s=upper(text||'');
-  if(/\bSTBY\b|STANDBY|\bHSBY\b/.test(s))return'STBY';
-  if(/\bDHP\b/.test(s))return'DHP';
-  if(/\bDHD\b|DEADHEAD|POSITIONING|TRANSFER|\bTGV\b|PICK\s*UP/.test(s))return'DHD';
+  if(/\bSTBY\b|STANDBY|\bHSBY\b/.test(s))return'Standby';
+  if(/\bDHP\b/.test(s))return'Positioning';
+  if(/\bDHD\b|DEADHEAD|POSITIONING|TRANSFER|\bTGV\b|PICK\s*UP/.test(s))return'Positioning';
   if(/\bSIM\b|SIMULATOR|FSTD|FFS/.test(s))return'Simulator';
-  if(/GROUND\s*COURSE|\bGRT\b|\bCRM\b|\bSEP\b|COURSE|TRAINING\s*GROUND/.test(s))return'Ground Course';
+  if(/GROUND\s*COURSE|\bGRT\b|\bCRM\b|\bSEP\b|COURSE|TRAINING\s*GROUND/.test(s))return'Ground Duty';
   if(/\bDUTY\b/.test(s)&&!/\bFLIGHT\b/.test(s))return'Duty';
   return'Flight';
 }
@@ -73,15 +73,15 @@ function screenshotMissingFields(r){
       if(!r.start)missing.push('start');
       if(!r.end)missing.push('end');
     }
-  }else if(dutyType==='DHD'||dutyType==='DHP'){
+  }else if(dutyType==='Positioning'||dutyType==='DHD'||dutyType==='DHP'){
     if(!r.dep)missing.push('dep');
     if(!r.arr)missing.push('arr');
     if(!r.start)missing.push('start');
     if(!r.end)missing.push('end');
-  }else if(dutyType==='STBY'||dutyType==='Simulator'){
+  }else if(dutyType==='Standby'||dutyType==='STBY'||dutyType==='Simulator'){
     if(!r.start)missing.push('start');
     if(!r.end)missing.push('end');
-  }else if(dutyType==='Ground Course'){
+  }else if(dutyType==='Ground Duty'||dutyType==='Ground Course'){
     if(!r.start)missing.push('start');
   }
 
@@ -242,7 +242,7 @@ function gridCellRows(date,cellWords){
   const hasFlights=lines.some(l=>gridLineFlightNos(l.text).length);
   if(/\bOFF\b/.test(blob)&&!hasFlights){
     return[makeScreenshotRow({
-      target:'duty',date,dutyType:'Day OFF',
+      target:'duty',date,dutyType:'Day Off',
       remarks:raw||'OFF',rawText:raw||'OFF'
     })];
   }
@@ -267,7 +267,7 @@ function gridCellRows(date,cellWords){
     if(/\bDHP\b|\bDHD\b|DEADHEAD/.test(txt)){
       const airports=screenshotAirports(txt);
       rows.push(makeScreenshotRow({
-        target:'entries',date,dutyType:/\bDHP\b/.test(txt)?'DHP':'DHD',
+        target:'entries',date,dutyType:'Positioning',
         dep:airports[0]||'',arr:airports[1]||'',
         start:times[0]||'',end:times[1]||'',
         remarks:line.text,rawText:line.text
@@ -278,7 +278,7 @@ function gridCellRows(date,cellWords){
     if(/\bHSBY\b|\bSTBY\b|STANDBY/.test(txt)){
       const airports=screenshotAirports(txt);
       rows.push(makeScreenshotRow({
-        target:'entries',date,dutyType:'STBY',
+        target:'entries',date,dutyType:'Standby',
         dep:airports[0]||'',
         start:times[0]||'',end:times[1]||'',
         remarks:line.text,rawText:line.text
@@ -299,7 +299,7 @@ function gridCellRows(date,cellWords){
 
     if(/\bGRT\b|\bCRM\b|\bSMS\b|\bSEP\b|\bDGR\b|\bAVSEC\b|FIRST\s*AID|\bUPRT\b|GROUND\s*COURSE|COURSE/.test(txt)){
       rows.push(makeScreenshotRow({
-        target:'entries',date,dutyType:'Ground Course',
+        target:'entries',date,dutyType:'Ground Duty',
         start:times[0]||'',end:times[1]||'',
         remarks:line.text,rawText:line.text
       }));
@@ -402,7 +402,7 @@ function gridCellTextRows(date,text){
   const hasFlight=lines.some(x=>gridLineFlightNos(x).length);
 
   if(/\bOFF\b/.test(blob)&&!hasFlight){
-    return[makeScreenshotRow({target:'duty',date,dutyType:'Day OFF',remarks:raw.slice(0,220),rawText:raw,parserNote:'Smart Cell Scan'})];
+    return[makeScreenshotRow({target:'duty',date,dutyType:'Day Off',remarks:raw.slice(0,220),rawText:raw,parserNote:'Smart Cell Scan'})];
   }
 
   for(const line of lines){
@@ -420,12 +420,12 @@ function gridCellTextRows(date,text){
     }
     if(/\bDHD\b|DEADHEAD/.test(txt)){
       const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'DHD',dep:airports[0]||'',arr:airports[1]||'',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
+      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Positioning',dep:airports[0]||'',arr:airports[1]||'',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
       continue;
     }
     if(/\bHSBY\b|\bSTBY\b|STANDBY/.test(txt)){
       const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'STBY',dep:airports[0]||'',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
+      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Standby',dep:airports[0]||'',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
       continue;
     }
     if(/\bSIM\b|SIMULATOR|\bFSTD\b|\bFFS\b/.test(txt)){
@@ -434,7 +434,7 @@ function gridCellTextRows(date,text){
       continue;
     }
     if(/\bGRT\b|\bCRM\b|\bSMS\b|\bSEP\b|\bDGR\b|\bAVSEC\b|FIRST\s*AID|\bUPRT\b|GROUND\s*COURSE|COURSE/.test(txt)){
-      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Ground Course',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
+      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Ground Duty',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
     }
   }
 

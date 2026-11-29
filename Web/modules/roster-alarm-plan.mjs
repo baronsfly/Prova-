@@ -3,14 +3,19 @@
 const ICONS={
   Flight:'airplane',
   Simulator:'display',
+  'Ground Duty':'book.closed',
   'Ground Course':'book.closed',
+  Standby:'clock',
   STBY:'clock',
+  Positioning:'figure.walk',
   DHD:'airplane.departure',
   DHP:'figure.walk',
-  'Flight Duty':'briefcase',
-  Duty:'briefcase'
+  'Day Off':'moon.zzz',
+  'Other Leave':'calendar',
+  'Sick Leave':'cross.case',
+  'Annual Leave':'calendar'
 };
-const SKIP=new Set(['Day OFF','Sick Leave','Annual Leave']);
+const SKIP=new Set(['Day Off','Day OFF','Sick Leave','Annual Leave','Other Leave']);
 
 export function dutyAlarmIcon(dutyType){return ICONS[dutyType]||'bell'}
 
@@ -104,10 +109,11 @@ export function planRosterAlarms({rows,month,homeBase,leadMinutes,secondLeadMinu
     if(fire==null||fire<=Number(now||0))continue;
     const label=`${duty}${row.flightNo?` ${row.flightNo}`:''} · ${localLabel(fire,zone)} ${zone}`;
     const symbol=dutyAlarmIcon(duty);
-    alarms.push({id:uuidFromSeed(`nexa-alarm:${row.id}`),epochMs:fire,title:label,symbol,tint:duty==='Flight'?'blue':duty==='STBY'?'orange':duty==='Simulator'?'purple':'slate',zone,dutyId:row.id,kind:'primary'});
+    const tint=duty==='Flight'?'blue':(duty==='Standby'||duty==='STBY')?'orange':duty==='Simulator'?'purple':'slate';
+    alarms.push({id:uuidFromSeed(`nexa-alarm:${row.id}`),epochMs:fire,title:label,symbol,tint,zone,dutyId:row.id,kind:'primary'});
     if(useSecond&&report!=null){
       const earlier=report-second*60000;
-      if(earlier>Number(now||0))alarms.push({id:uuidFromSeed(`nexa-alarm:${row.id}:2`),epochMs:earlier,title:`Second · ${label}`,symbol,tint:duty==='Flight'?'blue':duty==='STBY'?'orange':duty==='Simulator'?'purple':'slate',zone,dutyId:row.id,kind:'second'});
+      if(earlier>Number(now||0))alarms.push({id:uuidFromSeed(`nexa-alarm:${row.id}:2`),epochMs:earlier,title:`Second · ${label}`,symbol,tint,zone,dutyId:row.id,kind:'second'});
     }
   }
   return {alarms,signature:rosterAlarmSignature(rows,month),month,lead,second:useSecond?second:0,mode:manual?'manual':'reporting'};

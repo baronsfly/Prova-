@@ -47,7 +47,7 @@ function logTenMigrationFallbackMatch(existing,incoming){
     return same('reg')&&same('onDuty')&&same('offDuty');
   }
   const a=canonicalDutyType(existing.dutyType),b=canonicalDutyType(incoming.dutyType);
-  if(a!==b&&!(b==='Duty'&&['DHD','DHP'].includes(a)))return false;
+  if(a!==b&&!(b==='Ground Duty'&&(a==='Positioning'||a==='Ground Duty')))return false;
   if(a==='Flight'||a==='Simulator')return false;
   if(!compatible('dep')||!compatible('arr'))return false;
   // Non-flight rows are accepted only when this date/type identifies one candidate.

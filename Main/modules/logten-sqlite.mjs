@@ -97,7 +97,9 @@ function logTenSqliteEntries(db){
   const rows=db.read('ZFLIGHT');if(!rows.length)throw new Error('No LogTen ZFLIGHT records found.');
   return rows.map(r=>{
     const g=k=>r['ZFLIGHT_'+k],kind=Number(g('TYPE')),a=aircraft.get(g('AIRCRAFT'))||{},t=types.get(g('AIRCRAFTTYPE'))||{},c=crew.get(g('FLIGHTCREW'))||{};
-    const e={logtenPk:r.Z_PK,logtenType:kind,logtenUniqueId:r.ZLOGTEN_UNIQUEID,date:date(g('FLIGHTDATE')).slice(0,10),dutyType:({0:'Flight',1:'Duty',2:'Ground Course',3:'Simulator',7:'STBY'})[kind],flightNo:g('FLIGHTNUMBER')||'',dep:place(g('FROMPLACE')),arr:place(g('TOPLACE')),type:t.ZAIRCRAFTTYPE_TYPE||'',reg:a.ZAIRCRAFT_AIRCRAFTID||'',remarks:g('REMARKS')||'',locked:!!g('ISLOCKED'),source:'logten',fieldSources:{},logtenCustom:{}};
+    const dutyMap={0:{dutyType:'Flight'},1:{dutyType:'Ground Duty',groundDutyType:'Office Duty'},2:{dutyType:'Ground Duty',groundDutyType:'Ground Training'},3:{dutyType:'Simulator'},7:{dutyType:'Standby'}};
+    const mapped=dutyMap[kind];
+    const e={logtenPk:r.Z_PK,logtenType:kind,logtenUniqueId:r.ZLOGTEN_UNIQUEID,date:date(g('FLIGHTDATE')).slice(0,10),dutyType:mapped?.dutyType,flightNo:g('FLIGHTNUMBER')||'',dep:place(g('FROMPLACE')),arr:place(g('TOPLACE')),type:t.ZAIRCRAFTTYPE_TYPE||'',reg:a.ZAIRCRAFT_AIRCRAFTID||'',remarks:g('REMARKS')||'',locked:!!g('ISLOCKED'),source:'logten',fieldSources:{},logtenCustom:{},...(mapped?.groundDutyType?{groundDutyType:mapped.groundDutyType}:{})};
     if(!e.dutyType)throw new Error(`Unsupported LogTen activity type ${kind}.`);
     for(const [key,col] of Object.entries(LOGTEN_TIME_COLUMNS)){e[key]=g(col)??null;e.fieldSources[key]='logten'}
     e.logtenCustom.totalInstrument=e.totalInstrument;

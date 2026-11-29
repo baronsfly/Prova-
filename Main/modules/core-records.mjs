@@ -1,11 +1,12 @@
+import {DUTY_TYPE_ALIASES,inferGroundDutyType,migrateActivityFields} from './activity-menu.mjs';
+
 const ACTIVITY_STATUS=Object.freeze({DRAFT:'DRAFT',PLANNED:'PLANNED',OPEN:'OPEN',COMPLETED:'COMPLETED'});
 const LEGACY_ACTIVITY_FIELDS=Object.freeze({entry:['entry','Visible'].join(''),roster:['roster','Visible'].join(''),duty:['duty','Visible'].join(''),completed:['completed','EntryId'].join(''),rosterItem:['roster','ItemId'].join(''),legacyRoster:['legacy','RosterId'].join(''),rosterAeroline:['roster','AerolineKey'].join('')});
 export function createCoreRecords({makeActivityId,recordRevision,entryManualField,canonicalDutyType,upper,isFlight,isDhd,isSim,isGround,isStby}){
   function rawFlightDigits(value){const m=String(value||'').toUpperCase().match(/(\d{2,4})$/);return m?m[1]:''}
   function rawCanonicalType(value,fallback='Flight'){
     const key=String(value||'').trim().toUpperCase().replace(/\s+/g,' ');
-    const aliases={'FLIGHT':'Flight','SIM':'Simulator','SIMULATOR':'Simulator','RT':'Simulator','GROUND COURSE':'Ground Course','GROUND TRAINING':'Ground Course','GROUND TRAINING/COURSE':'Ground Course','GRT':'Ground Course','DHD':'DHD','DHP':'DHP','STBY':'STBY','STANDBY':'STBY','HSBY':'STBY','DAY OFF':'Day OFF','OFF':'Day OFF','FLIGHT DUTY':'Flight Duty','DUTY':'Duty','SICK LEAVE':'Sick Leave','ANNUAL LEAVE':'Annual Leave'};
-    return aliases[key]||String(value||'').trim()||fallback;
+    return DUTY_TYPE_ALIASES[key]||String(value||'').trim()||fallback;
   }
   function legacyActivityField(row,key){return row?.[LEGACY_ACTIVITY_FIELDS[key]]}
   function activityStatusRank(value){return value===ACTIVITY_STATUS.COMPLETED?3:value===ACTIVITY_STATUS.OPEN?2:1}
@@ -28,7 +29,9 @@ export function createCoreRecords({makeActivityId,recordRevision,entryManualFiel
     return rest;
   }
   function normalizeCoreActivity(source={},origin=''){
-    const dutyType=rawCanonicalType(source.dutyType||(origin==='duties'?source.type:'')||'Flight',origin==='duties'?'Duty':'Flight');
+    const rawDuty=source.dutyType||(origin==='duties'?source.type:'')||'Flight';
+    const migrated=migrateActivityFields({...source,dutyType:rawDuty});
+    const dutyType=rawCanonicalType(migrated.dutyType,origin==='duties'?'Ground Duty':'Flight');
     const category='OPERATIONAL';
     const clean=stripLegacyActivityFields(source);
     if((clean.schedBlock===undefined||clean.schedBlock===null||clean.schedBlock==='')&&source.scheduleTotal!==undefined&&source.scheduleTotal!==null&&source.scheduleTotal!=='')clean.schedBlock=source.scheduleTotal;
@@ -37,9 +40,11 @@ export function createCoreRecords({makeActivityId,recordRevision,entryManualFiel
     const legacyTotalDuty=source.dutyMinutes!==undefined&&source.dutyMinutes!==null?source.dutyMinutes:source.minutes;
     const totalDuty=hasTotalDuty?source.totalDuty:(legacyTotalDuty!==undefined&&legacyTotalDuty!==null?Number(legacyTotalDuty):undefined);
     delete clean.dutyMinutes;
+    const groundDutyType=dutyType==='Ground Duty'?(migrated.groundDutyType||inferGroundDutyType({...source,dutyType:rawDuty})):'';
     return{
       ...clean,
       id:source.id||makeActivityId(),recordKind:'activity',activityCategory:category,dutyType,
+      ...(groundDutyType?{groundDutyType}:{}),
       schedOut:source.schedOut||source.std||'',schedIn:source.schedIn||source.sta||'',
       onDuty:source.onDuty||source.report||'',offDuty:source.offDuty||source.end||'',
       remarks:source.remarks||source.notes||'',
@@ -186,7 +191,7 @@ export function createCoreRecords({makeActivityId,recordRevision,entryManualFiel
       if(noIdentityA&&noIdentityB&&entryCompleteness(a)<=14&&entryCompleteness(b)<=14)return true;
       return false;
     }
-    if(isDhd(a)&&isDhd(b)){
+    if((isDhd(a)||canonicalDutyType(a.dutyType||'')==='Positioning')&&(isDhd(b)||canonicalDutyType(b.dutyType||'')==='Positioning')){
       const sa=a.schedOut||a.onDuty||'',sb=b.schedOut||b.onDuty||'';
       const ea=a.schedIn||a.offDuty||'',eb=b.schedIn||b.offDuty||'';
       return (!!sa&&sa===sb)||((!sa||!sb)&&!!ea&&ea===eb);
