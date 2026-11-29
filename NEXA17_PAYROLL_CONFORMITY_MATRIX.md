@@ -1,7 +1,7 @@
 # NexA 17 Payroll Conformity Matrix
 
 **Branch:** `cursor/payroll-corrective-full-fbd7`  
-**HEAD (this pass):** pending engine/layover/PDF commit (after `e03dd15`)  
+**HEAD (this pass):** `c2e8dae` (local only; not pushed)  
 **Prior:** `e03dd15` cleanup tip  
 **SW cache:** `pilotlog-17-dev-15-payroll-engine-layovers`  
 **Tests:** `node --test Main/universal-payroll.test.mjs` → **21/21 pass** (Africa/Casablanca)  
