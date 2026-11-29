@@ -1461,9 +1461,14 @@ function universalLayoverPreviewRate(){
 let tripFormOverrides={};
 function tripCalc(){
   const cashAmount=Number($('tripCashAmount')?.value||0),result=PilotLogEngine.trip($('tripStart').value,$('tripEnd').value,cashAmount);if(!result){$('tripLayover').value='0:00';$('tripAllowance').value='0.00';return null}
-  if(tripFormOverrides.layover!=null){result.layover=tripFormOverrides.layover;result.allowance=cashAmount>0?0:result.layover/60*universalLayoverPreviewRate()}
-  if(cashAmount<=0&&tripFormOverrides.allowance!=null)result.allowance=tripFormOverrides.allowance;
-  $('tripLayover').value=fmt(result.layover);$('tripAllowance').value=cashAmount>0?moneyCurrency(0,appCurrency()):moneyCurrency(result.allowance,universalConfig().currency||appCurrency());return result
+  if(tripFormOverrides.layover!=null)result.layover=tripFormOverrides.layover;
+  const payCur=universalConfig().currency||appCurrency();
+  const rem=projectLayovers({config:universalConfig(),trips:[{start:$('tripStart').value,end:$('tripEnd').value,trip:result.trip,duty:result.duty,layover:result.layover,payslipInclusion:$('tripPayslipInclusion')?.value||'included',cashAmount}]});
+  const remTrip=rem.trips?.[0];
+  result.allowance=cashAmount>0?0:(tripFormOverrides.allowance!=null?tripFormOverrides.allowance:Number(remTrip?.amount||0));
+  $('tripLayover').value=fmt(result.layover);
+  $('tripAllowance').value=moneyCurrency(result.allowance,payCur);
+  return result;
 }
 function tripStartDateFromValue(v){return String(v||'').slice(0,10)}
 function tripFxCache(t,target,from,startDate){
@@ -1516,9 +1521,15 @@ async function refreshPendingTripFx(){
     return {changed,failed};
   }finally{tripFxRefreshBusy=false;if(tripFxRescan){tripFxRescan=false;queueMicrotask(refreshPendingTripFx)}}
 }
-function resetTrip(){tripFormOverrides={};$('tripForm').reset();$('tripEditId').value='';$('tripLayover').value='0:00';$('tripAllowance').value=moneyCurrency(0);if($('tripCashConverted'))$('tripCashConverted').value='';if($('tripCashCurrency'))$('tripCashCurrency').value='USD';updateCurrencyUI()}
+function resetTrip(){tripFormOverrides={};$('tripForm').reset();$('tripEditId').value='';$('tripLayover').value='0:00';$('tripAllowance').value=moneyCurrency(0,universalConfig().currency||appCurrency());if($('tripCashConverted'))$('tripCashConverted').value='';if($('tripCashCurrency'))$('tripCashCurrency').value='USD';if($('tripPayslipInclusion'))$('tripPayslipInclusion').value='included';updateCurrencyUI()}
 function updateCurrencyUI(){
-  const cur=appCurrency();if($('tripAllowanceLabel'))$('tripAllowanceLabel').textContent='Total Layover Allowance (DHM)';if($('tripCashConvertedLabel'))$('tripCashConvertedLabel').textContent=`Cash value in ${currencyOutputCode(cur)}`;
+  const payCur=universalConfig().currency||appCurrency(),cur=appCurrency();
+  if($('tripAllowanceLabel'))$('tripAllowanceLabel').textContent=`Total Layover Allowance (${currencyOutputCode(payCur)})`;
+  if($('tripCashConvertedLabel'))$('tripCashConvertedLabel').textContent=`Cash value in ${currencyOutputCode(cur)}`;
+}
+function layoverRemunerationForTrip(trip){
+  const projection=projectLayovers({config:universalConfig(),trips:[trip]});
+  return projection.trips?.[0]||null;
 }
 function localDateTimeValue(d){const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`}
 function entryStart(f){return zuluDate(f.date,f.onDuty||f.schedOut||f.out||'00:00')}
@@ -2642,9 +2653,23 @@ function monthFacts(month){
       airportCounts[icao].sector+=1;
     }
   }
+  const simTrainerEntries=fs.filter(f=>isSim(f)&&userIsSimTrainer(f));
+  const groundEntries=fs.filter(f=>canonicalDutyType(f?.dutyType||'')==='Ground Course');
+  const flightTrainingEntries=fs.filter(instructionSectorForPayroll);
+  // Office Duty quantities: Duty / Flight Duty only — never SIM or Ground Course hours.
+  const officeEntries=fs.filter(f=>{
+    const type=canonicalDutyType(f?.dutyType||'');
+    return type==='Duty'||type==='Flight Duty';
+  });
+  const simSessionMins=f=>{
+    const fromGroup=timeGroupFinalValue(f,'simulatorTime',fs);
+    if(fromGroup>0)return fromGroup;
+    if(entryHasTimeValue(f,'simulatorTime'))return numericTime(f.simulatorTime)||0;
+    return scheduleBlockMins(f)||entryDutyMins(f)||0;
+  };
   const flightCredits=flights.map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:payrollFlightCreditMins(f)/60,id:f.id}));
-  const simCredits=fs.filter(f=>isSim(f)&&userIsSimTrainer(f)).map(f=>({label:f.reg||f.type||'SIM',creditHours:0,id:f.id}));
-  const groundCredits=fs.filter(f=>canonicalDutyType(f?.dutyType||'')==='Ground Course').map(f=>({label:f.courseType||'Ground',creditHours:0,id:f.id}));
+  const simCredits=simTrainerEntries.map(f=>({label:f.reg||f.type||'SIM',creditHours:simSessionMins(f)/60,id:f.id}));
+  const groundCredits=groundEntries.map(f=>({label:f.courseType||'Ground',creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
   const enrichedTrips=trips.map(t=>{
     const start=Date.parse(t.start),end=Date.parse(t.end);
     const linked=fs.filter(f=>{
@@ -2653,6 +2678,7 @@ function monthFacts(month){
     });
     return {
       ...t,
+      payslipInclusion:t.payslipInclusion||(t.paidOutsidePayslip?'outside':'included'),
       flightMinutes:linked.filter(isFlight).reduce((n,f)=>n+entryBlockMins(f),0),
       flights:linked.filter(isFlight).map(f=>({flightNo:f.flightNo,dep:f.dep,arr:f.arr,out:f.out||f.schedOut,in:f.in||f.schedIn})),
       duties:linked.filter(f=>!isFlight(f)).map(f=>({dutyType:f.dutyType,onDuty:f.onDuty,offDuty:f.offDuty}))
@@ -2671,12 +2697,24 @@ function monthFacts(month){
     dutyCount:buildDutySessions(fs).length,
     dutyDays:new Set(fs.map(f=>f.date).filter(Boolean)).size,
     flightCount:flights.length,
-    trainingSectors:fs.filter(instructionSectorForPayroll).length,
-    trainingHours:fs.filter(instructionSectorForPayroll).reduce((n,f)=>n+entryBlockMins(f),0)/60,
-    trainingDays:new Set(fs.filter(instructionSectorForPayroll).map(f=>f.date)).size,
-    trainingDuties:fs.filter(instructionSectorForPayroll).length,
-    simCount:fs.filter(f=>isSim(f)&&userIsSimTrainer(f)).length,
-    groundCourseHours:fs.filter(f=>canonicalDutyType(f?.dutyType||'')==='Ground Course').reduce((n,f)=>n+(Number(f.totalDuty)||entryDutyMins(f)||0),0)/60,
+    trainingSectors:flightTrainingEntries.length,
+    trainingHours:flightTrainingEntries.reduce((n,f)=>n+entryBlockMins(f),0)/60,
+    trainingDays:new Set(flightTrainingEntries.map(f=>f.date)).size,
+    trainingDuties:flightTrainingEntries.length,
+    flightTrainingSectors:flightTrainingEntries.length,
+    flightTrainingHours:flightTrainingEntries.reduce((n,f)=>n+entryBlockMins(f),0)/60,
+    flightTrainingDays:new Set(flightTrainingEntries.map(f=>f.date)).size,
+    flightTrainingDuties:flightTrainingEntries.length,
+    simCount:simTrainerEntries.length,
+    simHours:simTrainerEntries.reduce((n,f)=>n+simSessionMins(f),0)/60,
+    simDays:new Set(simTrainerEntries.map(f=>f.date).filter(Boolean)).size,
+    groundCourseHours:groundEntries.reduce((n,f)=>n+(Number(f.totalDuty)||entryDutyMins(f)||0),0)/60,
+    groundCourseCount:groundEntries.length,
+    groundCourseDays:new Set(groundEntries.map(f=>f.date).filter(Boolean)).size,
+    officeHours:officeEntries.reduce((n,f)=>n+(Number(f.totalDuty)||entryDutyMins(f)||0),0)/60,
+    officeDays:new Set(officeEntries.map(f=>f.date).filter(Boolean)).size,
+    officeDuties:officeEntries.length,
+    officeSectors:0,
     layoverHours:layoverProjection.totalPaidHours,
     layoverNights:trips.reduce((n,t)=>n+Math.floor(Number(t.layover||0)/1440),0),
     dayOffCalls:dayOffEvents.length,
@@ -2956,13 +2994,21 @@ function refreshPayDistance(){
 function renderTripCashPayment(month){
   const container=$('payTripCash');if(!container)return;
   const frozen=monthExtras(month).validated;
-  if(frozen){container.innerHTML=frozen.tripCashHtml||'';const heading=container.querySelector('h3');if(heading)heading.textContent='Trip cash';container.classList.toggle('hidden',!container.querySelector('.stat-row'));return}
-  const target=appCurrency(),trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month&&Number(t.cashAmount)>0);
-  container.classList.toggle('hidden',!trips.length);container.innerHTML=(!trips.length?'':'<h3>Trip cash</h3>'+trips.map(t=>{
+  if(frozen){container.innerHTML=frozen.tripCashHtml||'';const heading=container.querySelector('h3');if(heading)heading.textContent='Cash received (separate from Layover Allowance)';container.classList.toggle('hidden',!container.querySelector('.stat-row'));return}
+  const target=appCurrency(),payCur=universalConfig().currency||appCurrency();
+  const trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month&&Number(t.cashAmount)>0);
+  const outside=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month&&(t.payslipInclusion==='outside'||t.paidOutsidePayslip));
+  const cashHtml=trips.length?trips.map(t=>{
     const fx=tripFxCache(t,target,upper(t.cashCurrency||''),tripStartDateFromValue(t.start));
     const conversion=fx?`${moneyCurrency(Number(t.cashAmount)*fx.rate,target)} · ${fx.provisional?'Provisional FX':'FX'} ${esc(displayDate(fx.date))}`:'FX pending';
     return `<div class="stat-row"><span>${esc(displayDate(tripStartDateFromValue(t.start)))} · ${esc(t.stations||'Trip')}<br><span class="small">${conversion}</span></span><b>${moneyCurrency(t.cashAmount,t.cashCurrency)}</b></div>`;
-  }).join(''));
+  }).join(''):'<div class="empty">No cash received this month.</div>';
+  const outsideHtml=outside.length?outside.map(t=>{
+    const rem=layoverRemunerationForTrip(t);
+    return `<div class="stat-row"><span>${esc(displayDate(tripStartDateFromValue(t.start)))} · ${esc(t.stations||'Trip')}<br><span class="small">Outside payslip · Payable ${esc(fmt(Math.round((rem?.paidHours||0)*60)))}</span></span><b>${moneyCurrency(rem?.amount||0,payCur)}</b></div>`;
+  }).join(''):'';
+  container.innerHTML=`<h3>Cash received (separate from Layover Allowance)</h3>${cashHtml}${outsideHtml?`<h3>Layovers paid outside payslip</h3>${outsideHtml}`:''}`;
+  container.classList.toggle('hidden',!trips.length&&!outside.length);
 }
 let payrollRenderToken=0;
 async function renderPayroll(){
@@ -5219,10 +5265,11 @@ function tripDisplayName(t,sourceEntries=null,sourceLookup=null){
   return [dest,ref].filter(Boolean).join(' ');
 }
 function tripDisplayMoney(t){
-  const cur=appCurrency(),cash=Number(t.cashAmount||0),cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${upper(t.cashCurrency||'')}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
-  const allowance=cash>0?0:Number(t.allowance||0);
-  const conversion=t.cashMonth&&cur!=='MAD'?monthRate(t.cashMonth,'MAD',cur,true):null;
-  const allowanceText=cash>0?moneyCurrency(0,cur):moneyCurrency(allowance,'MAD')+(conversion?' ≈ '+moneyCurrency(allowance*conversion.rate,cur)+(conversion.provisional?' (provisional)':''):'');
+  const cur=appCurrency(),payCur=universalConfig().currency||cur,cash=Number(t.cashAmount||0),cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${upper(t.cashCurrency||'')}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
+  const rem=layoverRemunerationForTrip(t);
+  const allowance=cash>0?0:Number(rem?.amount??t.allowance??0);
+  const conversion=payCur!==cur?monthRate(String(t.start||'').slice(0,7)||monthNow(),payCur,cur,true):null;
+  const allowanceText=cash>0?moneyCurrency(0,payCur):moneyCurrency(allowance,payCur)+(conversion?' ≈ '+moneyCurrency(allowance*conversion.rate,cur)+(conversion.provisional?' (provisional)':''):'');
   return{cashPart,allowanceText};
 }
 function renderTrips(){
@@ -5232,7 +5279,14 @@ function renderTrips(){
   tripRowsForView=new Map(ts.map(t=>[t.id,t]));
   tripEntryLookup=sourceLookup;
   tripChargeLabels=new Map(sourceEntries.map(f=>[f.id,tripChargeLabel(f)]));
-  $('tripList').innerHTML=ts.length?ts.map(t=>{const nights=Math.floor(Number(t.trip||0)/1440),days=Math.max(1,Math.round(Number(t.trip||0)/1440));return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${fmt(t.layover)}</b><br><span class="small">${nights} nights · ${days} days</span></div></div>`}).join(''):'<div class="empty">No layovers yet.</div>';
+  const payCur=universalConfig().currency||appCurrency();
+  $('tripList').innerHTML=ts.length?ts.map(t=>{
+    const rem=layoverRemunerationForTrip(t);
+    const nights=Math.floor(Number(t.trip||0)/1440),days=Math.max(1,Math.round(Number(t.trip||0)/1440));
+    const outside=t.payslipInclusion==='outside'||t.paidOutsidePayslip;
+    const remLine=rem?`Total ${fmt(Math.round((rem.totalHours||0)*60))} · Payable ${fmt(Math.round((rem.paidHours||0)*60))} · ${moneyCurrency(rem.amount||0,payCur)}`:`Payable ${fmt(t.layover)}`;
+    return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div><div class="small">${esc(remLine)}${outside?' · Outside payslip':''}</div></div><div class="meta"><b>${fmt(t.layover)}</b><br><span class="small">${nights} nights · ${days} days</span></div></div>`;
+  }).join(''):'<div class="empty">No layovers yet.</div>';
 }
 function renderReconciliationReview(){
   const box=$('reconciliationReview');if(!box)return;
@@ -5998,10 +6052,15 @@ document.addEventListener('DOMContentLoaded',async()=>{
         cashRates[fx.cashTo]={from:cashCurrency,to:fx.cashTo,rate:fx.cashRate,date:fx.cashFxDate,
           tripStartDate:fx.tripStartDate,provisional:fx.cashFxProvisional,manual:fx.cashFxManual};
       }
+      const payslipInclusion=$('tripPayslipInclusion')?.value==='outside'?'outside':'included';
+      const allowanceCurrency=universalConfig().currency||appCurrency();
+      const rem=projectLayovers({config:universalConfig(),trips:[{...existing,id,start:$('tripStart').value,end:$('tripEnd').value,trip:calculation.trip,duty:calculation.duty,layover:calculation.layover,payslipInclusion,cashAmount,cashCurrency}]});
+      const remTrip=rem.trips?.[0];
       const trip=stamp({...existing,id,...(existing?{}:{createdDate:today(),cashMonth:monthNow()}),
         base:upper(appSettings().homeBase||'CMN'),stations:upper($('tripStations').value),
         start:$('tripStart').value,end:$('tripEnd').value,trip:calculation.trip,duty:calculation.duty,
-        layover:calculation.layover,allowance:calculation.allowance,allowanceCurrency:'MAD',
+        layover:calculation.layover,allowance:Number(remTrip?.amount??calculation.allowance)||0,allowanceCurrency,
+        payslipInclusion,paidOutsidePayslip:payslipInclusion==='outside',
         tripOverrides:{...tripFormOverrides},cashEligible:existing?.cashEligible||false,
         cashAmount,cashCurrency,cashConverted:cashAmount>0?fx?.cashConverted??null:0,
         cashFxPending:!!fx?.cashFxPending,cashFxProvisional:!!fx?.cashFxProvisional,
@@ -6219,7 +6278,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     b=e.target.closest('[data-edit-roster-duty]');if(b){openRosterDutyModule(b.dataset.editRosterDuty);return}
     b=e.target.closest('[data-delete-duty]');if(b){if(!confirm('Confirm to delete this duty?'))return;const victim=coreActivityRows().find(d=>d.id===b.dataset.deleteDuty);markCloudDeleted('activities',victim||b.dataset.deleteDuty,{manual:true});removeCoreActivities(d=>d.id===b.dataset.deleteDuty,{manual:true});reconcileAllDuties();renderDuty();await render();scheduleAutoSync('delete-duty');return}
     b=e.target.closest('[data-detail-kind]');if(b){toggleSummary(b);return}
-    b=e.target.closest('[data-edit-trip]');if(b){closeDetail();$('tripFormWrap').classList.remove('hidden');const saved=load(TRIPS_KEY).find(x=>x.id===b.dataset.editTrip),t=tripRowsForView.get(b.dataset.editTrip);if(!t)return;tripFormOverrides={...saved.tripOverrides};$('tripEditId').value=t.id;$('tripStations').value=t.stations||'';$('tripStart').value=t.start||'';$('tripEnd').value=t.end||'';$('tripLayover').value=fmt(t.layover||0);$('tripAllowance').value=tripDisplayMoney(t).allowanceText;$('tripCashAmount').value=Number(t.cashAmount||0)||'';$('tripCashCurrency').value=upper(t.cashCurrency||'USD');$('tripCashConverted').value=upper(t.cashFxTo||'')===appCurrency()&&Number(t.cashFxRate)>0?moneyCurrency(Number(t.cashConverted||0),appCurrency()):'';$('tripRemarks').value=t.remarks||'';tripBaseline=tripContent();$('tripForm').scrollIntoView({behavior:'smooth',block:'start'});return}
+    b=e.target.closest('[data-edit-trip]');if(b){closeDetail();$('tripFormWrap').classList.remove('hidden');const saved=load(TRIPS_KEY).find(x=>x.id===b.dataset.editTrip),t=tripRowsForView.get(b.dataset.editTrip);if(!t)return;tripFormOverrides={...saved.tripOverrides};$('tripEditId').value=t.id;$('tripStations').value=t.stations||'';$('tripStart').value=t.start||'';$('tripEnd').value=t.end||'';$('tripLayover').value=fmt(t.layover||0);$('tripAllowance').value=tripDisplayMoney(t).allowanceText;$('tripCashAmount').value=Number(t.cashAmount||0)||'';$('tripCashCurrency').value=upper(t.cashCurrency||'USD');$('tripCashConverted').value=upper(t.cashFxTo||'')===appCurrency()&&Number(t.cashFxRate)>0?moneyCurrency(Number(t.cashConverted||0),appCurrency()):'';if($('tripPayslipInclusion'))$('tripPayslipInclusion').value=(t.payslipInclusion==='outside'||t.paidOutsidePayslip)?'outside':'included';$('tripRemarks').value=t.remarks||'';tripBaseline=tripContent();$('tripForm').scrollIntoView({behavior:'smooth',block:'start'});return}
     b=e.target.closest('[data-delete-trip]');if(b){if(!confirm('Confirm to delete this trip?'))return;const rows=load(TRIPS_KEY),victim=rows.find(t=>t.id===b.dataset.deleteTrip);markCloudDeleted('trips',victim||b.dataset.deleteTrip,{manual:true});save(TRIPS_KEY,rows.filter(t=>t.id!==b.dataset.deleteTrip));renderTrips();scheduleAutoSync('delete-trip');return}    b=e.target.closest('[data-roster-action]');if(b){
       const r=rosterFlightRows().find(x=>x.id===b.dataset.rosterAction);if(!r)return;
       loadEntryToForm(coreActivityRows().find(x=>x.id===r.id)||r,{rosterActivity:true});setEntryReturnContext('rosterView',r.id);

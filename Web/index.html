@@ -157,11 +157,12 @@
     <div><label>Layover end</label><input id="tripEnd" type="datetime-local" required></div>
     <div class="hidden"><label>Paid Layover Hours</label><input id="tripLayover" placeholder="0:00"></div>
     <div class="hidden"><label id="tripAllowanceLabel">Total Layover Allowance</label><input id="tripAllowance" inputmode="decimal"></div>
+    <div><label>Payslip treatment</label><select id="tripPayslipInclusion"><option value="included">Included in payslip</option><option value="outside">Paid outside payslip</option></select></div>
     <div><label>Positioning cash received</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
     <div><label>Cash currency</label><select id="tripCashCurrency"></select></div>
     <div><label id="tripCashConvertedLabel">Cash value in DHM</label><input id="tripCashConverted" inputmode="decimal" placeholder="—"></div>
     <div class="full"><label>Remarks</label><textarea id="tripRemarks"></textarea></div>
-  </div><p class="hint">A layover records the station, start, end and time away. Pay is calculated in Payroll only when that section is enabled.</p>
+  </div><p class="hint">Each layover calculates total hours, payable hours and accrued amount from NexA Pay settings. Payroll shows the monthly sum of layovers included in the payslip. Cash received stays separate and is never duplicated into Layover Allowance.</p>
   <div class="actions"><button class="secondary" type="button" id="calcTrip">Calculate</button><button class="primary" type="submit">Save layover</button><button class="secondary" type="button" id="clearTrip">Clear</button></div></form></div>
   <div class="section-title">Saved layovers</div><div class="card" id="tripList"></div>
 </section>

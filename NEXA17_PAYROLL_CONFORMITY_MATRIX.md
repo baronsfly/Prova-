@@ -1,10 +1,10 @@
 # NexA 17 Payroll Conformity Matrix
 
 **Branch:** `cursor/payroll-corrective-full-fbd7`  
-**HEAD (this pass):** `855385a` (local only; not pushed)  
-**Prior:** `3941f88` → first cleanup completion pass  
-**SW cache:** `pilotlog-17-dev-14-payroll-cleanup`  
-**Tests:** `node --test Main/universal-payroll.test.mjs` → **19/19 pass** (Africa/Casablanca)  
+**HEAD (this pass):** pending engine/layover/PDF commit (after `e03dd15`)  
+**Prior:** `e03dd15` cleanup tip  
+**SW cache:** `pilotlog-17-dev-15-payroll-engine-layovers`  
+**Tests:** `node --test Main/universal-payroll.test.mjs` → **21/21 pass** (Africa/Casablanca)  
 **Build:** `node scripts/build.mjs` → Web modules + IOS/Android public mirrored  
 
 | Requirement | Status | Evidence |
@@ -16,3 +16,6 @@
 | Time label = selected basis | Done | `timeBasisLabel(...)` on Time line. |
 | Durations HH:MM | Done | `formatPayrollQuantity` / `fmtHours` on screen and PDF. |
 | Preserve 16.12 + frozen history | Done | No edits under 16.12-stable; frozen months render stored projection unchanged. |
+| SIM hours not attributed to Ground/Office | Done | Isolated training/additional quantity fallbacks; Office never uses simCount. |
+| Per-layover calc + Payroll monthly sum + payslip selector | Done | `projectLayovers` per-trip totals; outside payslip excluded from payroll sum; cash separate; Settings currency. |
+| PDF Payroll Check readable / matches Payroll | Done | Courier fixed columns; Description\|Quantity\|Amount; central engine results only. |

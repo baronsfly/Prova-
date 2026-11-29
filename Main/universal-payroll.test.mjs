@@ -135,6 +135,50 @@ test('training multi-mode amount and credit; percentage without base stays disab
   assert.equal(result.lines.find(l=>l.id==='time').quantity,10); // 2 sessions × 5 CH
 });
 
+test('SIM quantities never leak into Ground Course or Office Duty',()=>{
+  const cfg=config({
+    profile:{functions:{training:true,office:true}},
+    trainingVariable:{
+      groundCourse:{enabled:true,amount:{enabled:true,basis:'perSession',rate:100,taxPct:0},creditHours:{enabled:false},percentage:{enabled:false}},
+      simulatorTraining:{enabled:true,amount:{enabled:true,basis:'perHour',rate:50,taxPct:0},creditHours:{enabled:false},percentage:{enabled:false}}
+    },
+    additionalVariable:{office:{enabled:true,amount:{enabled:true,basis:'perSession',rate:999,taxPct:0},creditHours:{enabled:false},percentage:{enabled:false}}}
+  });
+  const facts={'2026-11':{
+    creditHours:40,simCount:3,simHours:12,groundCourseHours:8,groundCourseCount:2,officeHours:5,officeDays:2,officeDuties:2
+  }};
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:facts});
+  // Ground perSession uses groundCourseCount (2), not simCount (3)
+  assert.equal(result.lines.find(l=>l.id==='training-groundCourse-amount').amount,200);
+  // SIM perHour uses simHours (12), not training/flight hours
+  assert.equal(result.lines.find(l=>l.id==='training-simulatorTraining-amount').amount,600);
+  // Office perSession must be 0 — never simCount
+  assert.equal(result.lines.find(l=>l.id==='additional-office-amount').amount,0);
+});
+
+test('layover outside payslip is excluded from payroll monthly sum',()=>{
+  const cfg=config({
+    layover:{enabled:true,components:{layoverHours:{enabled:true,rate:30,taxPct:0}}}
+  });
+  const layover=projectLayovers({config:cfg,trips:[
+    {id:'in',start:'2026-10-01T08:00',end:'2026-10-02T08:00',trip:24*60,layover:20*60,payslipInclusion:'included'},
+    {id:'out',start:'2026-10-05T08:00',end:'2026-10-06T08:00',trip:24*60,layover:10*60,payslipInclusion:'outside',cashAmount:100,cashCurrency:'EUR'}
+  ]});
+  assert.equal(layover.totalPaidHours,20);
+  assert.equal(layover.totalEconomicAllowance,600);
+  assert.equal(layover.outsidePaidHours,10);
+  assert.equal(layover.outsideEconomicAllowance,300);
+  assert.equal(layover.trips.find(t=>t.id==='out').cashAmount,100);
+  const nov=projectLayovers({config:cfg,trips:[
+    {id:'nov',start:'2026-11-01T08:00',end:'2026-11-02T08:00',trip:24*60,layover:20*60}
+  ]});
+  assert.equal(nov.totalPaidHours,20);
+  assert.equal(nov.totalEconomicAllowance,600);
+  const payroll=projectUniversalPayroll({config:cfg,viewMonth:'2026-10',factsByMonth:{'2026-10':{layoverProjection:layover}}});
+  assert.equal(payroll.lines.find(l=>l.id==='layover').amount,600);
+  assert.equal(payroll.lines.find(l=>l.id==='layover').quantity,20);
+});
+
 test('night flight universal amount + credit; scheduled night missing is explicit',()=>{
   const cfg=config({nightPay:{enabled:true,amount:{enabled:true,basis:'actualNightHours',rate:100,taxPct:0},creditHours:{enabled:true,basis:'actualNightHours',coefficient:0.5},percentage:{enabled:false}}});
   const ok=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{nightHours:10,creditHours:0}}});
@@ -214,13 +258,18 @@ test('payroll check PDF includes flight credit table and is multipage-capable',(
       {flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60}
     ]
   });
-  assert.match(pdf,/Payroll check 2026-11/);
+  assert.match(pdf,/Payroll check/);
+  assert.match(pdf,/2026-11/);
   assert.match(pdf,/MAC457/);
-  assert.match(pdf,/Flight No\./);
+  assert.match(pdf,/Flight No/);
   assert.match(pdf,/Extra Credit Hours/);
-  assert.match(pdf,/Night Flight: 01:30/);
-  assert.doesNotMatch(pdf,/Night Flight credit: qty/);
-  assert.match(pdf,/Fixed Salary: qty/);
+  assert.match(pdf,/Night Flight/);
+  assert.match(pdf,/01:30/);
+  assert.match(pdf,/Description/);
+  assert.match(pdf,/Quantity/);
+  assert.match(pdf,/Amount/);
+  assert.match(pdf,/Fixed Salary/);
+  assert.match(pdf,/Courier/);
   assert.match(pdf,/^%PDF-1\.4/);
 });
 
