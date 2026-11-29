@@ -474,7 +474,7 @@
     <summary>Payroll</summary>
   <div class="card"><form id="paySettingsForm">
     <div class="form-grid"><div><label>Home base</label><input id="setHomeBase" maxlength="4" placeholder="CMN" data-upper></div>
-    <div class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div>
+    <div id="payCurrencies" class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div><div id="payCurrencyPark" class="hidden"></div>
       <div class="full pay-inline"><div><label for="setNightStart">Night window</label><div class="night-window"><input id="setNightStart" type="time" required value="18:00"> <span>–</span> <input aria-label="Night window end" id="setNightEnd" type="time" required value="05:00"></div></div>
     <div><label>Night credit premium (%)</label><input id="setNightPremiumPct" type="number" min="0" max="1000" step="0.01" required value="50"></div>
     </div></div>

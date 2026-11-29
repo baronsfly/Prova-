@@ -1,22 +1,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {defaultUniversalConfig,guaranteedCreditMinutes,haversineNm,nexapayDocument,offsetMonth,payrollCheckPdf,projectUniversalPayroll,readNexapay,rememberRoute,resolveDistance} from './modules/universal-payroll.mjs';
+import {defaultUniversalConfig,fixedComponents,guaranteedCreditMinutes,nexapayDocument,payrollCheckPdf,projectUniversalPayroll,readNexapay,rememberRoute,resolveDistance} from './modules/universal-payroll.mjs';
 
-test('time scales, percentage and MAX do not sum competing lines',()=>{
-  const config={...defaultUniversalConfig(),sections:{...defaultUniversalConfig().sections,variable:true},
-    fixedLines:[{id:'base',name:'Basic',amount:1000,taxPct:10}],
-    variableLines:[
-      {id:'t',name:'Credit',method:'time',quantity:'creditHours',scales:[{upTo:2,rate:10},{upTo:4,rate:20}],rate:30,group:'pay',combine:'max'},
-      {id:'q',name:'Sectors',method:'quantity',quantity:'flightCount',rate:100,group:'pay',combine:'max'}
-    ]};
-  const result=projectUniversalPayroll({config,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:5,flightCount:3}}});
-  const winner=result.lines.find(line=>line.combined);
-  assert.equal(winner.id,'q');
-  assert.equal(winner.amount,300);
-  assert.equal(result.lines.some(line=>line.id==='t'),false);
-  assert.equal(result.tax,100);
-  assert.equal(result.net,result.gross-result.tax);
+function config(patch){
+  const base=defaultUniversalConfig();
+  return {...base,...patch,profile:{...base.profile,...(patch.profile||{}),functions:{...base.profile.functions,...(patch.profile?.functions||{})}},fixed:{...base.fixed,...(patch.fixed||{})},variable:{...base.variable,...(patch.variable||{})},functionVariable:{...base.functionVariable,...(patch.functionVariable||{})},layover:{...base.layover,...(patch.layover||{})},guaranteed:{...base.guaranteed,...(patch.guaranteed||{})}};
+}
+
+test('fixed part sums basic, additional, selected functions and both seniority forms',()=>{
+  const cfg=config({
+    profile:{functions:{management:true,training:false}},
+    fixed:{
+      basic:{enabled:true,amount:10000,taxPct:10},
+      additional:{enabled:true,amount:2000,taxPct:0},
+      functions:{management:{enabled:true,amount:1500,taxPct:0},training:{enabled:true,amount:999,taxPct:0}},
+      seniorityAmount:{enabled:true,amount:500,taxPct:0},
+      seniorityPercent:{enabled:true,rate:5,taxPct:0,bases:{basic:true,additional:true,management:false}}
+    }
+  });
+  const rows=fixedComponents(cfg);
+  assert.equal(rows.find(row=>row.id==='function-training'),undefined);
+  assert.equal(rows.find(row=>row.id==='seniority-percent').amount,600);
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{}});
+  assert.deepEqual(result.lines.map(line=>line.name),['Fixed Salary']);
+  assert.equal(result.fixedTotal,14600);
+  assert.equal(result.tax,1000);
+  assert.equal(result.net,13600);
   assert.equal(result.netIsEstimate,true);
+});
+
+test('rank does not change the fixed total',()=>{
+  const fixed={basic:{enabled:true,amount:1000,taxPct:0}};
+  const captain=projectUniversalPayroll({config:config({profile:{rank:'CPT'},fixed}),viewMonth:'2026-11',factsByMonth:{}});
+  const officer=projectUniversalPayroll({config:config({profile:{rank:'FO'},fixed}),viewMonth:'2026-11',factsByMonth:{}});
+  assert.equal(captain.fixedTotal,officer.fixedTotal);
+});
+
+test('time tiers, sectors and layover use activity facts',()=>{
+  const cfg=config({
+    variable:{
+      time:{enabled:true,tiers:[{upTo:2,rate:10}],thenRate:30,taxPct:0},
+      sector:{enabled:true,tiers:[],thenRate:100,taxPct:0}
+    },
+    layover:{enabled:true,rate:50,taxPct:0}
+  });
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:5,flightCount:3,layoverHours:2}}});
+  assert.equal(result.lines.find(line=>line.id==='time').amount,110);
+  assert.equal(result.lines.find(line=>line.id==='sector').amount,300);
+  assert.equal(result.lines.find(line=>line.id==='layover').amount,100);
+});
+
+test('additional variable pay appears only for a selected function',()=>{
+  const hidden=projectUniversalPayroll({config:config({functionVariable:{training:{enabled:true,quantity:'trainingSectors',rate:50,taxPct:0}}}),viewMonth:'2026-11',factsByMonth:{'2026-11':{trainingSectors:2}}});
+  assert.equal(hidden.lines.some(line=>line.id==='variable-training'),false);
+  const shown=projectUniversalPayroll({config:config({profile:{functions:{training:true}},functionVariable:{training:{enabled:true,quantity:'trainingSectors',rate:50,taxPct:0}}}),viewMonth:'2026-11',factsByMonth:{'2026-11':{trainingSectors:2}}});
+  assert.equal(shown.lines.find(line=>line.id==='variable-training').amount,100);
 });
 
 test('guaranteed credit keeps the most favourable option inside the perimeter',()=>{
@@ -37,25 +75,14 @@ test('published distance beats the great circle, and a manual value beats both',
   const table=rememberRoute({},'BGY','CMN',900,'both');
   assert.equal(resolveDistance({dep:'CMN',arr:'BGY',table,airports,unit:'KM'}).source,'published');
   assert.equal(resolveDistance({dep:'BGY',arr:'CMN',manualNm:10,table,airports}).source,'manual');
-  assert.equal(offsetMonth('2026-03',1),'2026-02');
-});
-
-test('extra salary repeats each fixed line once in the chosen month',()=>{
-  const config={...defaultUniversalConfig(),extraSalaryMonths:[11],fixedLines:[{id:'base',name:'Basic',amount:1000,taxPct:10,paymentOffset:0}]};
-  const november=projectUniversalPayroll({config,viewMonth:'2026-11',factsByMonth:{}});
-  assert.equal(november.lines.filter(line=>line.kind==='fixed').length,2);
-  assert.equal(november.gross,2000);
-  assert.equal(november.tax,200);
-  assert.equal(november.net,1800);
-  const october=projectUniversalPayroll({config,viewMonth:'2026-10',factsByMonth:{}});
-  assert.equal(october.lines.filter(line=>line.kind==='fixed').length,1);
 });
 
 test('a nexapay file round-trips and a frozen check is a PDF',()=>{
-  const doc=nexapayDocument({...defaultUniversalConfig(),fixedLines:[{id:'a',name:'Basic',amount:10}]});
-  assert.equal(readNexapay(JSON.stringify(doc)).config.fixedLines[0].amount,10);
+  const doc=nexapayDocument(config({profile:{rank:'CPT'},fixed:{basic:{enabled:true,amount:10,taxPct:0}}}));
+  assert.equal(readNexapay(JSON.stringify(doc)).config.profile.rank,'CPT');
+  assert.equal(readNexapay(JSON.stringify(doc)).config.fixed.basic.amount,10);
   assert.throws(()=>readNexapay('{"type":"other"}'));
-  const pdf=payrollCheckPdf({viewMonth:'2026-11',currency:'MAD',gross:10,tax:1,net:9,frozen:true,lines:[{name:'Basic',amount:10}]});
+  const pdf=payrollCheckPdf({viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,lines:[{name:'Fixed Salary',amount:10}]});
   assert.match(pdf,/Payroll check 2026-11/);
   assert.match(pdf,/^%PDF-1\.4/);
 });

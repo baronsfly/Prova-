@@ -1,33 +1,74 @@
-// Universal payroll. Five formulas, rules as data. No airline tax engine and no Core writes.
+// Universal payroll. One configuration, one calculation. No airline tax engine and no Core writes.
+
+export const PAY_FUNCTIONS=[
+  {id:'management',label:'Management'},
+  {id:'training',label:'Training Duty'},
+  {id:'office',label:'Office Duty'},
+  {id:'custom',label:'Custom Function'}
+];
+
+function moneyBox(){return {enabled:false,amount:'',taxPct:''}}
+function tierBox(){return {enabled:false,tiers:[],thenRate:'',taxPct:''}}
+function variableBox(quantity){return {enabled:false,quantity,rate:'',taxPct:''}}
 
 export function defaultUniversalConfig(){
   return {
-    version:1,
+    version:2,
     currency:'MAD',
-    paymentOffset:0,
-    extraSalaryMonths:[],
+    currency2:'',
     distanceUnit:'NM',
-    sections:{fixed:true,variable:false,distance:false,layovers:false,training:false,guaranteed:false,tax:false},
-    fixedLines:[],
-    variableLines:[],
-    deductions:[],
-    guaranteed:{dutyRig:false,dutyRatio:0.5,tripRig:false,tripRatio:0.25,dailyMinimum:false,dailyMinutes:120,mode:'minimum',perimeter:'month'},
+    profile:{rank:'',secondCurrency:false,customFunctionName:'',functions:{management:false,training:false,office:false,custom:false}},
+    fixed:{
+      basic:moneyBox(),
+      additional:moneyBox(),
+      functions:{management:moneyBox(),training:moneyBox(),office:moneyBox(),custom:moneyBox()},
+      seniorityAmount:moneyBox(),
+      seniorityPercent:{enabled:false,rate:'',taxPct:'',bases:{basic:true,additional:false,management:false,training:false,office:false,custom:false}}
+    },
+    variable:{time:tierBox(),distance:tierBox(),sector:tierBox()},
+    guaranteed:{enabled:false,dutyRig:false,dutyRatio:0.5,tripRig:false,tripRatio:0.25,dailyMinimum:false,dailyMinutes:120,mode:'minimum',perimeter:'month'},
+    functionVariable:{
+      management:variableBox('creditHours'),
+      training:variableBox('trainingSectors'),
+      office:variableBox('creditHours'),
+      custom:variableBox('creditHours')
+    },
+    layover:{enabled:false,rate:'',taxPct:''},
     routeTable:{}
   };
 }
 
+function mergeBox(base,src){return {...base,...(src&&typeof src==='object'?src:{})}}
+
 export function normalizeConfig(raw){
   const base=defaultUniversalConfig();
   const src=raw&&typeof raw==='object'?raw:{};
+  const profile=mergeBox(base.profile,src.profile);
+  profile.functions=mergeBox(base.profile.functions,src.profile?.functions);
+  profile.rank=profile.rank==='FO'?'FO':profile.rank==='CPT'?'CPT':'';
+  const fixed=mergeBox(base.fixed,src.fixed);
+  fixed.basic=mergeBox(base.fixed.basic,src.fixed?.basic);
+  fixed.additional=mergeBox(base.fixed.additional,src.fixed?.additional);
+  fixed.functions={...base.fixed.functions};
+  for(const item of PAY_FUNCTIONS)fixed.functions[item.id]=mergeBox(base.fixed.functions[item.id],src.fixed?.functions?.[item.id]);
+  fixed.seniorityAmount=mergeBox(base.fixed.seniorityAmount,src.fixed?.seniorityAmount);
+  fixed.seniorityPercent=mergeBox(base.fixed.seniorityPercent,src.fixed?.seniorityPercent);
+  fixed.seniorityPercent.bases=mergeBox(base.fixed.seniorityPercent.bases,src.fixed?.seniorityPercent?.bases);
+  const variable={time:mergeBox(base.variable.time,src.variable?.time),distance:mergeBox(base.variable.distance,src.variable?.distance),sector:mergeBox(base.variable.sector,src.variable?.sector)};
+  for(const key of ['time','distance','sector'])variable[key].tiers=Array.isArray(src.variable?.[key]?.tiers)?src.variable[key].tiers:[];
+  const functionVariable={};
+  for(const item of PAY_FUNCTIONS)functionVariable[item.id]=mergeBox(base.functionVariable[item.id],src.functionVariable?.[item.id]);
   return {
     ...base,
-    ...src,
-    sections:{...base.sections,...(src.sections||{})},
+    currency:src.currency||base.currency,
+    currency2:src.currency2||'',
+    distanceUnit:src.distanceUnit==='KM'?'KM':'NM',
+    profile,
+    fixed,
+    variable,
     guaranteed:{...base.guaranteed,...(src.guaranteed||{})},
-    fixedLines:Array.isArray(src.fixedLines)?src.fixedLines:[],
-    variableLines:Array.isArray(src.variableLines)?src.variableLines:[],
-    deductions:Array.isArray(src.deductions)?src.deductions:[],
-    extraSalaryMonths:Array.isArray(src.extraSalaryMonths)?src.extraSalaryMonths.map(n=>Number(n)).filter(n=>n>=1&&n<=12):[],
+    functionVariable,
+    layover:mergeBox(base.layover,src.layover),
     routeTable:src.routeTable&&typeof src.routeTable==='object'?src.routeTable:{}
   };
 }
@@ -71,7 +112,7 @@ export function rememberRoute(table,dep,arr,nm,scope){
 
 export function guaranteedCreditMinutes({earnedMinutes=0,dutyMinutes=0,tripMinutes=0,days=0,guaranteed,units}){
   const g={dutyRig:false,dutyRatio:0.5,tripRig:false,tripRatio:0.25,dailyMinimum:false,dailyMinutes:0,mode:'minimum',perimeter:'month',...(guaranteed||{})};
-  const enabled=g.dutyRig||g.tripRig||g.dailyMinimum;
+  const enabled=g.enabled!==false&&(g.dutyRig||g.tripRig||g.dailyMinimum);
   if(!enabled)return {minutes:Number(earnedMinutes)||0,chosen:'earned'};
   const list=g.perimeter==='month'||!units?.length
     ?[{label:'month',earned:Number(earnedMinutes)||0,dutyMinutes:Number(dutyMinutes)||0,tripMinutes:Number(tripMinutes)||0,days:Number(days)||0}]
@@ -79,12 +120,12 @@ export function guaranteedCreditMinutes({earnedMinutes=0,dutyMinutes=0,tripMinut
   let minutes=0;
   const detail=[];
   for(const unit of list){
+    const earned=Number(unit.earned??earnedMinutes)||0;
     const scores=[];
     if(g.dutyRig)scores.push({name:'Duty Rig',minutes:Number(unit.dutyMinutes||0)*Number(g.dutyRatio||0)});
     if(g.tripRig)scores.push({name:'Trip Rig',minutes:Number(unit.tripMinutes||0)*Number(g.tripRatio||0)});
     if(g.dailyMinimum)scores.push({name:'Daily Minimum',minutes:Number(unit.days||0)*Number(g.dailyMinutes||0)});
     const best=scores.reduce((top,item)=>item.minutes>top.minutes?item:top,scores[0]||{name:'earned',minutes:0});
-    const earned=Number(unit.earned||0);
     const chosen=g.mode==='additional'?earned+best.minutes:Math.max(earned,best.minutes);
     minutes+=chosen;
     detail.push({label:unit.label||'',choice:best.name,minutes:chosen,mode:g.mode==='additional'?'additional':'minimum'});
@@ -109,106 +150,96 @@ function scaleAmount(quantity,scales,openRate){
   return total;
 }
 
-function lineActive(line,facts){
-  const when=line.when||'any';
-  if(when==='flight')return facts.flightCount>0;
-  if(when==='simulator')return facts.simCount>0;
-  if(when==='training')return facts.trainingSectors>0;
-  if(when==='layover')return facts.layoverHours>0;
-  return true;
+function numberOrZero(value){return value==null||value===''?0:Number(value)||0}
+
+function functionName(cfg,id){
+  if(id==='custom')return String(cfg.profile.customFunctionName||'').trim()||'Custom Function';
+  return PAY_FUNCTIONS.find(item=>item.id===id)?.label||id;
 }
 
-function quantityOf(line,facts){
-  if(line.method==='distance')return Number(facts.distance??facts.distanceNm??0);
-  if(line.quantity)return Number(facts[line.quantity]||0);
-  if(line.method==='quantity')return Number(facts.flightCount||0);
-  return Number(facts.creditHours||0);
+function tierAmount(quantity,box){
+  const bands=(box.tiers||[]).filter(tier=>tier.upTo!==''&&tier.upTo!=null&&tier.rate!==''&&tier.rate!=null).map(tier=>({upTo:Number(tier.upTo),rate:Number(tier.rate)||0}));
+  return scaleAmount(Number(quantity)||0,bands,box.thenRate);
 }
 
-function variableAmount(line,facts,fixedSum){
-  if(!lineActive(line,facts))return 0;
-  const qty=quantityOf(line,facts);
-  if(line.threshold!=null&&line.threshold!==''&&qty<Number(line.threshold))return 0;
-  let amount=0;
-  if(line.method==='percentage'){
-    const base=line.percentOf==='gross'?fixedSum:fixedSum;
-    amount=base*Number(line.rate||0)/100;
-  }else amount=scaleAmount(qty,line.scales,line.openRate??line.rate);
-  amount*=line.multiplier==null||line.multiplier===''?1:Number(line.multiplier);
-  if(line.min!=null&&line.min!=='')amount=Math.max(amount,Number(line.min));
-  if(line.max!=null&&line.max!=='')amount=Math.min(amount,Number(line.max));
-  return amount;
-}
-
-function combineLines(items){
-  const groups=new Map();
-  const out=[];
-  for(const item of items){
-    if(!item.group||item.combine==='sum'||!item.combine){out.push(item);continue}
-    const key=`${item.group}:${item.combine}`;
-    if(!groups.has(key)){groups.set(key,[]);out.push({groupKey:key,combine:item.combine})}
-    groups.get(key).push(item);
+export function fixedComponents(config){
+  const cfg=normalizeConfig(config);
+  const rows=[];
+  const push=(id,name,box)=>{
+    if(!box?.enabled)return;
+    rows.push({id,name,amount:numberOrZero(box.amount),taxPct:numberOrZero(box.taxPct)});
+  };
+  push('basic','Basic',cfg.fixed.basic);
+  push('additional','Additional',cfg.fixed.additional);
+  for(const item of PAY_FUNCTIONS){
+    if(!cfg.profile.functions[item.id])continue;
+    push(`function-${item.id}`,functionName(cfg,item.id),cfg.fixed.functions[item.id]);
   }
-  return out.flatMap(item=>{
-    if(!item.groupKey)return [item];
-    const members=groups.get(item.groupKey);
-    const winner=members.reduce((best,row)=>item.combine==='min'
-      ?(row.amount<best.amount?row:best)
-      :(row.amount>best.amount?row:best),members[0]);
-    return [{...winner,name:`${winner.name} (${item.combine})`,combined:members.map(row=>row.name)}];
-  });
+  push('seniority-amount','Seniority amount',cfg.fixed.seniorityAmount);
+  if(cfg.fixed.seniorityPercent.enabled){
+    const bases=cfg.fixed.seniorityPercent.bases||{};
+    const base=rows.reduce((sum,row)=>{
+      if(row.id==='basic'&&bases.basic)return sum+row.amount;
+      if(row.id==='additional'&&bases.additional)return sum+row.amount;
+      if(row.id.startsWith('function-')&&bases[row.id.slice(9)])return sum+row.amount;
+      return sum;
+    },0);
+    rows.push({id:'seniority-percent',name:'Seniority percentage',amount:base*numberOrZero(cfg.fixed.seniorityPercent.rate)/100,taxPct:numberOrZero(cfg.fixed.seniorityPercent.taxPct),quantity:`${numberOrZero(cfg.fixed.seniorityPercent.rate)}%`});
+  }
+  return rows;
 }
 
 export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides}){
   const cfg=normalizeConfig(config);
-  const currency=cfg.currency||'MAD';
-  const fixed=[];
-  for(const line of cfg.fixedLines){
-    if(!cfg.sections.fixed)continue;
-    const amount=line.mode==='percent'?0:Number(line.amount||0);
-    fixed.push({id:line.id,name:line.name||'Fixed',kind:'fixed',quantity:'',amount,taxPct:Number(line.taxPct||0),paymentOffset:Number(line.paymentOffset||0)});
-  }
-  const fixedBase=fixed.reduce((n,line)=>n+line.amount,0);
-  for(const line of cfg.fixedLines){
-    if(!cfg.sections.fixed||line.mode!=='percent')continue;
-    fixed.push({id:line.id,name:line.name||'Fixed percent',kind:'fixed',quantity:`${line.amount}%`,amount:fixedBase*Number(line.amount||0)/100,taxPct:Number(line.taxPct||0),paymentOffset:Number(line.paymentOffset||0)});
-  }
-  const monthNumber=Number(String(viewMonth||'').slice(5,7));
-  if(cfg.extraSalaryMonths.includes(monthNumber)){
-    for(const line of [...fixed])fixed.push({...line,id:`${line.id}:extra`,name:`${line.name} · extra salary`,kind:'fixed'});
-  }
-  const variable=[];
-  for(const line of cfg.variableLines){
-    const section=line.method==='distance'||line.quantity==='distance'?'distance':String(line.quantity||'').startsWith('layover')?'layovers':line.quantity==='trainingSectors'||line.quantity==='simCount'?'training':'variable';
-    if(cfg.sections[section]===false)continue;
-    const workMonth=offsetMonth(viewMonth,line.paymentOffset||0);
-    const facts=factsByMonth?.[workMonth]||factsByMonth?.[viewMonth]||{};
-    const amount=variableAmount(line,facts,fixed.reduce((n,row)=>n+row.amount,0));
-    variable.push({id:line.id,name:line.name||line.method,kind:line.method,quantity:quantityOf(line,facts),amount,taxPct:Number(line.taxPct||0),group:line.group||'',combine:line.combine||'sum',workMonth});
-  }
-  let lines=[...fixed,...combineLines(variable)];
+  const facts=factsByMonth?.[viewMonth]||{};
+  const components=fixedComponents(cfg);
+  let fixedGross=roundMoney(components.reduce((sum,row)=>sum+row.amount,0));
+  let fixedTax=roundMoney(components.reduce((sum,row)=>sum+row.amount*row.taxPct/100,0));
   const manual=overrides||{};
-  lines=lines.map(line=>{
-    if(manual[line.id]==null||manual[line.id]==='')return line;
-    return {...line,amount:Number(manual[line.id]),override:true};
+  if(manual['fixed-salary']!=null&&manual['fixed-salary']!==''){
+    const next=Number(manual['fixed-salary'])||0;
+    fixedTax=roundMoney(fixedGross?fixedTax*next/fixedGross:0);
+    fixedGross=roundMoney(next);
+  }
+  const lines=[];
+  if(components.length)lines.push({id:'fixed-salary',name:'Fixed Salary',kind:'fixed',quantity:'',amount:fixedGross,taxPct:fixedGross?fixedTax/fixedGross*100:0,tax:fixedTax});
+  const addTier=(id,name,box,quantity)=>{
+    if(!box.enabled)return;
+    const amount=roundMoney(tierAmount(quantity,box));
+    const taxPct=numberOrZero(box.taxPct);
+    lines.push({id,name,kind:'variable',quantity,amount,taxPct,tax:roundMoney(amount*taxPct/100)});
+  };
+  addTier('time','Time',cfg.variable.time,Number(facts.creditHours)||0);
+  addTier('distance','Distance',cfg.variable.distance,Number(facts.distance??facts.distanceNm)||0);
+  addTier('sector','Sectors',cfg.variable.sector,Number(facts.flightCount)||0);
+  for(const item of PAY_FUNCTIONS){
+    const box=cfg.functionVariable[item.id];
+    if(!cfg.profile.functions[item.id]||!box?.enabled)continue;
+    const quantity=Number(facts[box.quantity]||0);
+    const amount=roundMoney(quantity*numberOrZero(box.rate));
+    const taxPct=numberOrZero(box.taxPct);
+    lines.push({id:`variable-${item.id}`,name:functionName(cfg,item.id),kind:'function',quantity,amount,taxPct,tax:roundMoney(amount*taxPct/100)});
+  }
+  if(cfg.layover.enabled){
+    const quantity=Number(facts.layoverHours)||0;
+    const amount=roundMoney(quantity*numberOrZero(cfg.layover.rate));
+    const taxPct=numberOrZero(cfg.layover.taxPct);
+    lines.push({id:'layover',name:'Layover allowance',kind:'layover',quantity,amount,taxPct,tax:roundMoney(amount*taxPct/100)});
+  }
+  const priced=lines.map(line=>{
+    if(line.id==='fixed-salary'||manual[line.id]==null||manual[line.id]==='')return line;
+    const amount=roundMoney(Number(manual[line.id])||0);
+    return {...line,amount,tax:roundMoney(amount*numberOrZero(line.taxPct)/100),override:true};
   });
-  const deductions=(cfg.sections.tax?cfg.deductions:[]).map(line=>({id:line.id,name:line.name||'Deduction',kind:'deduction',quantity:'',amount:-Math.abs(Number(line.amount||0)),taxPct:0}));
-  lines=[...lines,...deductions].map(line=>({...line,amount:roundMoney(line.amount),tax:roundMoney(line.amount*Number(line.taxPct||0)/100)}));
-  const gross=roundMoney(lines.reduce((n,line)=>n+line.amount,0));
-  const tax=roundMoney(lines.reduce((n,line)=>n+line.tax,0));
+  const gross=roundMoney(priced.reduce((sum,line)=>sum+line.amount,0));
+  const tax=roundMoney(priced.reduce((sum,line)=>sum+line.tax,0));
   const net=roundMoney(gross-tax);
-  return {currency,viewMonth,lines,gross,tax,net,netIsEstimate:lines.some(line=>line.taxPct>0),config:cfg};
+  return {currency:cfg.currency||'MAD',viewMonth,lines:priced,fixedComponents:components,fixedTotal:fixedGross,gross,tax,net,netIsEstimate:priced.some(line=>line.taxPct>0),config:cfg};
 }
 
 export function entryFieldsForConfig(config){
   const cfg=normalizeConfig(config);
-  const fields=new Set();
-  if(cfg.sections.distance||cfg.variableLines.some(line=>line.method==='distance'||String(line.quantity||'').startsWith('distance')))fields.add('distance');
-  for(const line of cfg.variableLines){
-    if(line.quantity==='pax')fields.add('pax');
-    if(line.quantity==='fuelBurnedKg')fields.add('fuelBurned');
-  }
-  return [...fields];
+  return cfg.variable.distance.enabled?['distance']:[];
 }
 
 export function nexapayDocument(config){
@@ -222,7 +253,7 @@ export function readNexapay(text){
 }
 
 export function payrollCheckLines(result){
-  const lines=(result?.lines||[]).map(line=>`${line.name}: ${line.amount.toFixed(2)} ${result.currency}`);
+  const lines=(result?.lines||[]).map(line=>`${line.name}: ${Number(line.amount).toFixed(2)} ${result.currency}`);
   lines.push(`Gross: ${Number(result?.gross||0).toFixed(2)} ${result?.currency||''}`);
   lines.push(`Tax: ${Number(result?.tax||0).toFixed(2)} ${result?.currency||''}`);
   lines.push(`Net: ${Number(result?.net||0).toFixed(2)} ${result?.currency||''}${result?.netIsEstimate?' (estimate)':''}`);
