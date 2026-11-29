@@ -552,7 +552,7 @@ export function projectLayovers({config,trips=[],entries=[]}){
   };
 }
 
-export function projectUniversalPayroll({config,factsByMonth,viewMonth,overrides}){
+export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
   const cfg=normalizeConfig(config);
   const facts=factsByMonth?.[viewMonth]||{};
   const components=fixedComponents(cfg);
@@ -938,6 +938,15 @@ export function payrollCheckPdf(result){
     rows.push(`Guaranteed credit: ${fmtHours((result.guaranteed.minutes||0)/60)} (${result.guaranteed.chosen||''})`);
     rows.push('');
   }
+  const creditDetails=result?.creditDetails||[];
+  if(creditDetails.length){
+    rows.push('Extra Credit Hours (folded once into Credit Hours Time pay)');
+    for(const detail of creditDetails){
+      rows.push(`${detail.name||detail.id}: ${fmtHours(detail.hours)}${detail.basis?` · ${detail.basis}`:''}`);
+    }
+    if(result?.bonusCreditHours)rows.push(`Total extra Credit Hours: ${fmtHours(result.bonusCreditHours)}`);
+    rows.push('');
+  }
   const layover=result?.layoverProjection||result?.lines?.find(l=>l.id==='layover')?.layover;
   if(layover?.trips?.length){
     rows.push('Layovers');
@@ -955,6 +964,8 @@ export function payrollCheckPdf(result){
   }
   rows.push('Payroll lines');
   for(const line of result?.lines||[]){
+    // Zero-money credit rows stay in creditDetails above; keep money/info lines here.
+    if(line.kind==='credit'&&Number(line.amount||0)===0)continue;
     rows.push(`${line.name}: qty ${formatPayrollLineQuantity(line)} · ${Number(line.amount).toFixed(2)} ${result.currency} · tax ${Number(line.tax||0).toFixed(2)}`);
   }
   rows.push('');

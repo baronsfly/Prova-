@@ -1439,25 +1439,31 @@ const {calculateTripMetrics,calculateSavedTripProjection,calculateSavedTripProje
   dayEntries,activityRule,tripSequenceStart,entryStart,zuluDate,creditMinsForEntry,
   controlledDuty,requiresManualDutyControl,shiftTime,dutyDateEnd,operationalEntriesForTrips,
   groundTripDutyMins:PILOTLOG_RULES.fixed.groundTripDutyMins,layoverRate:()=>{
+    // NexA 17 live preview uses universal layover config only — never PAY_DEFAULTS.layoverRate.
     const cfg=normalizeConfig(paySettings().universal||{});
-    if(cfg.layover?.enabled){
-      const rate=cfg.layover.components?.layoverHours?.rate;
-      if(rate!=null&&rate!=='')return Number(rate)||0;
-      return Number(cfg.layover.rate)||0;
-    }
-    return Number(paySettings().layoverRate)||0;
+    if(!cfg.layover?.enabled)return 0;
+    const rate=cfg.layover.components?.layoverHours?.rate;
+    if(rate!=null&&rate!=='')return Number(rate)||0;
+    return Number(cfg.layover.rate)||0;
   },readTrips:()=>load(TRIPS_KEY)
 });
 function tripChargeLabel(f){
   const rule=activityRule(f);if(rule.trip==='zero')return isStby(f)?'Not deducted':'Excluded from duty';if(rule.trip==='credit')return`Credit ${fmt(PilotLogEngine.credit(f))} deducted`;if(rule.trip==='fixed-ground')return`${fmt(PILOTLOG_RULES.fixed.groundTripDutyMins)} fixed duty`;return'Included in duty';
 }
+function universalLayoverPreviewRate(){
+  const cfg=universalConfig();
+  if(!cfg.layover?.enabled)return 0;
+  const rate=cfg.layover.components?.layoverHours?.rate;
+  if(rate!=null&&rate!=='')return Number(rate)||0;
+  return Number(cfg.layover.rate)||0;
+}
 
 let tripFormOverrides={};
 function tripCalc(){
   const cashAmount=Number($('tripCashAmount')?.value||0),result=PilotLogEngine.trip($('tripStart').value,$('tripEnd').value,cashAmount);if(!result){$('tripLayover').value='0:00';$('tripAllowance').value='0.00';return null}
-  if(tripFormOverrides.layover!=null){result.layover=tripFormOverrides.layover;result.allowance=cashAmount>0?0:result.layover/60*Number(paySettings().layoverRate||0)}
+  if(tripFormOverrides.layover!=null){result.layover=tripFormOverrides.layover;result.allowance=cashAmount>0?0:result.layover/60*universalLayoverPreviewRate()}
   if(cashAmount<=0&&tripFormOverrides.allowance!=null)result.allowance=tripFormOverrides.allowance;
-  $('tripLayover').value=fmt(result.layover);$('tripAllowance').value=cashAmount>0?moneyCurrency(0,appCurrency()):moneyCurrency(result.allowance,'MAD');return result
+  $('tripLayover').value=fmt(result.layover);$('tripAllowance').value=cashAmount>0?moneyCurrency(0,appCurrency()):moneyCurrency(result.allowance,universalConfig().currency||appCurrency());return result
 }
 function tripStartDateFromValue(v){return String(v||'').slice(0,10)}
 function tripFxCache(t,target,from,startDate){
@@ -2707,7 +2713,7 @@ function calculatePayrollProjection(month){
   return {...result,st:paySettings(),extras,facts,creditMins:facts.earnedCreditHours*60,arrears:Number(extras.arrears||0),total:result.gross+Number(extras.arrears||0),dayOffEvents:dayOffEventsForMonth(month)};
 }
 
-function calculateMacPayrollProjection(p){return macPayrollProjection(p,macDependents())}
+// Legacy MAC/IBC tax engines are retained only for frozen historical snapshots; live NexA 17 uses universal config.
 
 function fxStore(){return loadObject(FX_KEY,{})}
 function payrollConversionCurrency(){const cur=upper(appSettings().currency2||'');return cur!=='MAD'&&ISO_CURRENCIES.includes(cur)?cur:''}
@@ -2974,7 +2980,12 @@ async function renderPayroll(){
     const rows=visibleLines.map(line=>[line.name,formatPayrollQuantity(line),line.amount]);
     if(p.tax)rows.push(['Tax','',-Math.abs(Number(p.tax)||0),'tax']);
     rows.push(['Adjustments','',p.arrears||0,'arrears']);
-    $('payBreakdown').innerHTML=rows.map(([n,q,v,id],i)=>`<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${moneyCurrency(v,p.currency||displayCur)}</b></div>`).join('')+`<p class="hint">Payroll breakdown is read only. Change NexA Pay settings or source data to update these values.</p>`+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Freeze the month when the payslip is the final value.</p>`:'');
+    $('payBreakdown').innerHTML=rows.map(([n,q,v,id],i)=>{
+      const amount=!frozen&&id==='arrears'
+        ?`<label class="pay-adjustment"><input id="payArrears" aria-label="Adjustments" type="number" step="0.01" value="${Number(v)||0}"></label>`
+        :moneyCurrency(v,p.currency||displayCur);
+      return `<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${amount}</b></div>`;
+    }).join('')+`<p class="hint">Payroll lines are read only (Description | Quantity | Amount). Only Adjustments can be edited here.</p>`+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Freeze the month when the payslip is the final value.</p>`:'');
   }else{
     $('payBreakdown').innerHTML=`<div class="pay-breakdown-row"><span class="pay-breakdown-label">Frozen payroll</span><span></span><b>${money(p.total||p.netPayroll||0)}</b></div>`;
   }
@@ -3560,9 +3571,9 @@ const {cloudSession}=createSessionReader({cloudStoredSession,saveCloudSession,
 });
 function payslipPayrollForMonth(month){
     const saved=monthExtras(month).validated;
-    const regime=saved?.regime||payrollRegime();
-    const base=saved?.projection||PilotLogEngine.payroll(month);
-    return {regime,projection:saved?.projection||(regime==='MAC'?calculateMacPayrollProjection(base):base)};
+    // Frozen months keep their stored projection/regime; open months always use universal payroll.
+    if(saved?.projection)return {regime:saved.regime||'universal',projection:saved.projection};
+    return {regime:'universal',projection:PilotLogEngine.payroll(month)};
 }
 async function startPayslips(){
   const {initializePayslips}=await import('./payslips.mjs?v=16.12');
@@ -6125,6 +6136,14 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('autoSyncEnabled').addEventListener('change',()=>{setAutoSyncEnabled($('autoSyncEnabled').value==='yes');armPeriodicSync()});
 
   $('payrollMonth').addEventListener('change',renderPayroll);
+  $('payBreakdown').addEventListener('keydown',e=>{if(e.target.id==='payArrears'&&e.key==='Enter'){e.preventDefault();e.target.blur()}});
+  $('payBreakdown').addEventListener('change',event=>{
+    const month=$('payrollMonth').value||monthNow(),ex=monthExtras(month);
+    if(ex.validated||!event.target.validity.valid||event.target.id!=='payArrears')return;
+    const arrears=Number($('payArrears').value||0);
+    if(arrears!==Number(ex.arrears||0))saveMonthExtras(month,{...ex,dayOffCount:0,arrears,regime:'universal'});
+    scheduleAutoSync('payroll-month');renderPayroll();
+  });
   $('validatePayroll').addEventListener('click',async()=>{
     const month=$('payrollMonth').value||monthNow();if(monthExtras(month).validated)return;
     const result=await renderPayroll();if(!result||$('payrollMonth').value!==month)return alert('Complete the payroll calculation before validation.');

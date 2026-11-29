@@ -206,8 +206,9 @@ test('nexapay privacy strips amounts/tax and merge preserves omitted personal va
 
 test('payroll check PDF includes flight credit table and is multipage-capable',()=>{
   const pdf=payrollCheckPdf({
-    viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,
-    lines:[{name:'Fixed Salary',amount:10},{name:'Night Flight credit',quantity:1.5,quantityFormat:'duration',amount:0,tax:0}],
+    viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,bonusCreditHours:1.5,
+    lines:[{name:'Fixed Salary',amount:10,tax:0},{name:'Night Flight credit',kind:'credit',quantity:1.5,quantityFormat:'duration',amount:0,tax:0,creditHours:1.5}],
+    creditDetails:[{id:'night-credit',name:'Night Flight',hours:1.5,basis:'actualNightHours'}],
     flightCredits:[
       {flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25},
       {flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60}
@@ -216,7 +217,10 @@ test('payroll check PDF includes flight credit table and is multipage-capable',(
   assert.match(pdf,/Payroll check 2026-11/);
   assert.match(pdf,/MAC457/);
   assert.match(pdf,/Flight No\./);
-  assert.match(pdf,/Night Flight credit: qty 01:30/);
+  assert.match(pdf,/Extra Credit Hours/);
+  assert.match(pdf,/Night Flight: 01:30/);
+  assert.doesNotMatch(pdf,/Night Flight credit: qty/);
+  assert.match(pdf,/Fixed Salary: qty/);
   assert.match(pdf,/^%PDF-1\.4/);
 });
 
