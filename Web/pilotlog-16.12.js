@@ -5383,10 +5383,13 @@ function tripDisplayName(t,sourceEntries=null,sourceLookup=null){
 function tripDisplayMoney(t){
   const cur=appCurrency(),payCur=universalConfig().currency||cur,cash=Number(t.cashAmount||0),cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${upper(t.cashCurrency||'')}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
   const rem=layoverRemunerationForTrip(t);
-  const allowance=cash>0?0:Number(rem?.amount??t.allowance??0);
+  const payableMins=rem?.paidHours!=null?Math.round(Number(rem.paidHours)*60):Number(t.layover)||0;
+  // Money under payable hours = value of those hours (even when cash zeros payslip layover).
+  const payableMoney=Number(rem?.amount??t.allowance??0);
+  const allowance=cash>0?0:payableMoney;
   const conversion=payCur!==cur?monthRate(String(t.start||'').slice(0,7)||monthNow(),payCur,cur,true):null;
   const allowanceText=cash>0?moneyCurrency(0,payCur):moneyCurrency(allowance,payCur)+(conversion?' ≈ '+moneyCurrency(allowance*conversion.rate,cur)+(conversion.provisional?' (provisional)':''):'');
-  return{cashPart,allowanceText};
+  return{cashPart,allowanceText,payableMins,payableMoneyText:moneyCurrency(payableMoney,payCur)};
 }
 function renderTrips(){
   if(selectedSummary?.dataset.detailKind==='trip')closeDetail();
@@ -5395,13 +5398,10 @@ function renderTrips(){
   tripRowsForView=new Map(ts.map(t=>[t.id,t]));
   tripEntryLookup=sourceLookup;
   tripChargeLabels=new Map(sourceEntries.map(f=>[f.id,tripChargeLabel(f)]));
-  const payCur=universalConfig().currency||appCurrency();
+  // List card: title + dates on the left; payable hours + money on the right. No third summary row.
   $('tripList').innerHTML=ts.length?ts.map(t=>{
-    const rem=layoverRemunerationForTrip(t);
-    const nights=Math.floor(Number(t.trip||0)/1440),days=Math.max(1,Math.round(Number(t.trip||0)/1440));
-    const outside=t.payslipInclusion==='outside'||t.paidOutsidePayslip;
-    const remLine=rem?`Total ${fmt(Math.round((rem.totalHours||0)*60))} · Payable ${fmt(Math.round((rem.paidHours||0)*60))} · ${moneyCurrency(rem.amount||0,payCur)}`:`Payable ${fmt(t.layover)}`;
-    return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div><div class="small">${esc(remLine)}${outside?' · Outside payslip':''}</div></div><div class="meta"><b>${fmt(t.layover)}</b><br><span class="small">${nights} nights · ${days} days</span></div></div>`;
+    const m=tripDisplayMoney(t);
+    return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${fmt(m.payableMins)}</b><br><span class="small">${esc(m.payableMoneyText)}</span></div></div>`;
   }).join(''):'<div class="empty">No layovers yet.</div>';
 }
 function renderReconciliationReview(){
