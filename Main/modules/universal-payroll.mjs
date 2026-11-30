@@ -767,7 +767,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     });
   }
 
-  // Night Flight — universal pay line (independent of Morocco credit premium path).
+  // Night Flight — modes: fixed amount, % of selectable bases (basic/fixed), actual night hours (not %-only).
   if(cfg.nightPay.enabled||cfg.nightPay.amount?.enabled||cfg.nightPay.creditHours?.enabled||cfg.nightPay.percentage?.enabled){
     const nightModes={...cfg.nightPay,enabled:true};
     const nightQty=(basis)=>{
@@ -778,13 +778,19 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     };
     if(nightModes.amount?.enabled){
       const basis=nightModes.amount.basis||'actualNightHours';
-      const qty=nightQty(basis);
-      if(qty==null){
-        lines.push({id:'night-amount',name:'Night Flight amount',kind:'variable',quantity:'missing',amount:0,taxPct:0,tax:0,disabledReason:'missing_basis_data'});
+      const taxPct=numberOrZero(nightModes.amount.taxPct);
+      if(basis==='fixedAmount'){
+        // Lump-sum night compensation (independent of hours).
+        const amount=roundMoney(numberOrZero(nightModes.amount.rate));
+        lines.push({id:'night-amount',name:'Night Flight',kind:'variable',quantity:'fixed',amount,taxPct,tax:roundMoney(amount*taxPct/100),basis});
       }else{
-        const amount=roundMoney(Number(qty)*numberOrZero(nightModes.amount.rate));
-        const taxPct=numberOrZero(nightModes.amount.taxPct);
-        lines.push(withQuantityMeta({id:'night-amount',name:'Night Flight',kind:'variable',amount,taxPct,tax:roundMoney(amount*taxPct/100),basis},durationQuantity(qty)));
+        const qty=nightQty(basis);
+        if(qty==null){
+          lines.push({id:'night-amount',name:'Night Flight amount',kind:'variable',quantity:'missing',amount:0,taxPct:0,tax:0,disabledReason:'missing_basis_data',basis});
+        }else{
+          const amount=roundMoney(Number(qty)*numberOrZero(nightModes.amount.rate));
+          lines.push(withQuantityMeta({id:'night-amount',name:'Night Flight',kind:'variable',amount,taxPct,tax:roundMoney(amount*taxPct/100),basis},durationQuantity(qty)));
+        }
       }
     }
     if(nightModes.creditHours?.enabled){
@@ -800,8 +806,17 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
       }
     }
     if(nightModes.percentage?.enabled){
-      if(!nightModes.percentage.base){
+      const baseKey=String(nightModes.percentage.base||'');
+      if(!baseKey){
         lines.push({id:'night-percentage',name:'Night Flight percentage',kind:'info',quantity:'base undecided (§21)',amount:0,taxPct:0,tax:0,disabledReason:'percentage_base_undecided'});
+      }else{
+        // Selectable bases already offered in UI: Basic Salary or Fixed Salary (no new §21 bases).
+        const pctBase=baseKey==='basic'
+          ?numberOrZero(components.find(row=>row.id==='basic')?.amount)
+          :fixedGross;
+        const amount=roundMoney(pctBase*numberOrZero(nightModes.percentage.rate)/100);
+        const taxPct=numberOrZero(nightModes.percentage.taxPct);
+        lines.push({id:'night-percentage',name:'Night Flight percentage',kind:'variable',quantity:`${numberOrZero(nightModes.percentage.rate)}%`,amount,taxPct,tax:roundMoney(amount*taxPct/100),basis:baseKey});
       }
     }
   }

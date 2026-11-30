@@ -42,8 +42,8 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.5';
-const BUILD_ID='20261130T025153Z-0b80314'; // stamped by scripts/build.mjs
+const APP_VERSION='18.6';
+const BUILD_ID='20261130T025509Z-adb9ae0'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -2987,14 +2987,23 @@ function renderPayrollConfigurator(){
   const hoursToHhmm=h=>{const mins=Math.round(Number(h||0)*60);return `${String(Math.floor(Math.abs(mins)/60)).padStart(2,'0')}:${String(Math.abs(mins)%60).padStart(2,'0')}`};
   const modeEditor=(path,modes,labels={amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},basisOptions=[],opts={})=>{
     if(!modes)return '';
-    const basisSelect=(sub,value)=>basisOptions.length?`<label>Basis<select data-pay-path="${path}.${sub}.basis">${basisOptions.map(([id,label])=>`<option value="${id}"${value===id?' selected':''}>${label}</option>`).join('')}</select></label>`:'';
+    const basisSelect=(sub,value)=>{
+      const options=sub==='creditHours'&&opts.creditBases?.length?opts.creditBases:basisOptions;
+      return options.length?`<label>Basis<select data-pay-path="${path}.${sub}.basis" data-pay-reveal>${options.map(([id,label])=>`<option value="${id}"${value===id?' selected':''}>${label}</option>`).join('')}</select></label>`:'';
+    };
     const block=(key,label)=>{
       const row=modes[key]||{};
       if(key==='creditHours'&&opts.simpleCredit){
         const hhmm=hoursToHhmm(row.coefficient||row.rate||0);
         return `<div class="pay-fixed-row">${check(`${path}.${key}.enabled`,label,row.enabled)}${row.enabled?`${basisSelect(key,row.basis)}<label>Credit Hours (HH:MM)<input data-pay-path="${path}.${key}.coefficient" data-pay-hhmm value="${esc(hhmm)}" placeholder="00:00" inputmode="numeric"></label>`:''}</div>`;
       }
-      return `<div class="pay-fixed-row">${check(`${path}.${key}.enabled`,label,row.enabled)}${row.enabled?`${basisSelect(key,row.basis)}${num(`${path}.${key}.rate`,key==='creditHours'?'Coefficient / h':'Rate',row.rate)}${key==='creditHours'?num(`${path}.${key}.coefficient`,'CH coefficient',row.coefficient||row.rate):''}${key!=='creditHours'?num(`${path}.${key}.taxPct`,'Tax %',row.taxPct):''}${key==='percentage'?`<label>Economic base<select data-pay-path="${path}.${key}.base"><option value=""${!row.base?' selected':''}>Undecided (§21)</option><option value="basic"${row.base==='basic'?' selected':''}>Basic Salary</option><option value="fixed"${row.base==='fixed'?' selected':''}>Fixed Salary</option></select></label>`:''}`:''}</div>`;
+      const rateLabel=key==='creditHours'?'Coefficient / h'
+        :key==='percentage'?'Percent'
+        :(key==='amount'&&row.basis==='fixedAmount')?'Amount'
+        :(key==='amount'&&/NightHours|nightCredit/i.test(String(row.basis||'')))?'Rate / h'
+        :'Rate';
+      const showBasis=key==='amount'||(key==='creditHours'&&!opts.simpleCredit);
+      return `<div class="pay-fixed-row">${check(`${path}.${key}.enabled`,label,row.enabled)}${row.enabled?`${showBasis?basisSelect(key,row.basis):''}${num(`${path}.${key}.rate`,rateLabel,row.rate)}${key==='creditHours'?num(`${path}.${key}.coefficient`,'CH coefficient',row.coefficient||row.rate):''}${key!=='creditHours'?num(`${path}.${key}.taxPct`,'Tax %',row.taxPct):''}${key==='percentage'?`<label>Economic base<select data-pay-path="${path}.${key}.base" data-pay-reveal><option value=""${!row.base?' selected':''}>Choose base</option><option value="basic"${row.base==='basic'?' selected':''}>Basic Salary</option><option value="fixed"${row.base==='fixed'?' selected':''}>Fixed Salary</option></select></label>`:''}`:''}</div>`;
     };
     return `${(modes.enabled||modes.amount?.enabled||modes.creditHours?.enabled||modes.percentage?.enabled)?`${block('amount',labels.amount)}${block('creditHours',labels.credit)}${block('percentage',labels.percentage)}`:''}`;
   };
@@ -3027,7 +3036,8 @@ function renderPayrollConfigurator(){
   }
   if(step.id==='functions'){
     const remBases=[['perHour','Per Hour'],['perSector','Per Sector'],['perSession','Per Session'],['perDay','Per Day'],['perDuty','Per Duty']];
-    const nightBases=[['actualNightHours','Actual Night Hours'],['scheduledNightHours','Scheduled Night Hours'],['nightCreditHours','Night Credit Hours']];
+    const nightAmountBases=[['fixedAmount','Fixed amount'],['actualNightHours','Actual Night Hours'],['scheduledNightHours','Scheduled Night Hours'],['nightCreditHours','Night Credit Hours']];
+    const nightCreditBases=[['actualNightHours','Actual Night Hours'],['scheduledNightHours','Scheduled Night Hours'],['nightCreditHours','Night Credit Hours']];
     let trainingBody='';
     if(cfg.profile.functions.training){
       trainingBody=`<p class="hint">Training Duty — Flight and Simulator (Ground Training remun is under Ground Duty below).</p>`+TRAINING_ACTIVITIES.filter(act=>act.id!=='groundCourse').map(act=>{
@@ -3043,7 +3053,9 @@ function renderPayrollConfigurator(){
       return `<div class="pay-block"><div class="pay-fixed-row">${check(`additionalVariable.${item.id}.enabled`,payFunctionName(cfg,item.id),row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)}</div>${(row.enabled||row.amount?.enabled||row.creditHours?.enabled||row.percentage?.enabled)?modeEditor(`additionalVariable.${item.id}`,row,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},remBases):''}</div>`;
     }).join(''):'';
     const night=cfg.nightPay;
-    const nightBody=`<div class="pay-block"><div class="pay-fixed-row">${check('nightPay.enabled','Night Flight',night.enabled||night.amount?.enabled||night.creditHours?.enabled||night.percentage?.enabled)}</div>${(night.enabled||night.amount?.enabled||night.creditHours?.enabled||night.percentage?.enabled)?`<p class="hint">Universal Night Flight pay is independent of the operational night window / Morocco credit premium below.</p>${modeEditor('nightPay',night,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},nightBases)}`:''}</div>`;
+    const nightOn=night.enabled||night.amount?.enabled||night.creditHours?.enabled||night.percentage?.enabled;
+    // Night compensation: Fixed amount, % of Basic/Fixed, and/or Actual night hours — not percentage-only.
+    const nightBody=`<div class="pay-block"><div class="pay-fixed-row">${check('nightPay.enabled','Night Flight',nightOn)}</div>${nightOn?`<p class="hint">Modes: Fixed amount, Percentage of Basic/Fixed Salary, and/or Actual night hours × rate. Independent of Morocco night credit premium.</p>${modeEditor('nightPay',night,{amount:'Amount (fixed or hours)',credit:'Credit Hours',percentage:'Percentage of base'},nightAmountBases,{creditBases:nightCreditBases})}`:''}</div>`;
     const holiday=cfg.holidayDuty;
     const holidayBody=`<div class="pay-block"><div class="pay-fixed-row">${check('holidayDuty.enabled','Public Holiday Duty',holiday.enabled||holiday.amount?.enabled)}</div>${(holiday.enabled||holiday.amount?.enabled||holiday.creditHours?.enabled)?`<p class="hint">Enter holiday dates (YYYY-MM-DD, comma-separated). No national calendar is assumed (§21).</p><label>Holiday dates<input data-pay-path="holidayDuty.datesText" value="${esc((holiday.dates||[]).join(', '))}" placeholder="2026-01-01, 2026-05-01"></label>${modeEditor('holidayDuty',holiday,{amount:'Amount',credit:'Credit Hours',percentage:'Percentage'},remBases)}`:''}</div>`;
     const call=cfg.callFromDayOff;

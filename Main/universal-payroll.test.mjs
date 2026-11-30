@@ -189,6 +189,35 @@ test('night flight universal amount + credit; scheduled night missing is explici
   assert.equal(missing.lines.find(l=>l.id==='night-amount').disabledReason,'missing_basis_data');
 });
 
+test('night pay modes: fixed amount, percentage of base, actual night hours',()=>{
+  const fixed=config({
+    fixed:{basic:{enabled:true,amount:10000,taxPct:0},additional:{enabled:true,amount:2000,taxPct:0}},
+    nightPay:{enabled:true,amount:{enabled:true,basis:'fixedAmount',rate:750,taxPct:0},percentage:{enabled:false},creditHours:{enabled:false}}
+  });
+  const fixedPay=projectUniversalPayroll({config:fixed,viewMonth:'2026-11',factsByMonth:{'2026-11':{nightHours:10}}});
+  assert.equal(fixedPay.lines.find(l=>l.id==='night-amount').amount,750);
+  assert.equal(fixedPay.lines.find(l=>l.id==='night-amount').basis,'fixedAmount');
+
+  const hours=config({nightPay:{enabled:true,amount:{enabled:true,basis:'actualNightHours',rate:80,taxPct:0},percentage:{enabled:false}}});
+  const hoursPay=projectUniversalPayroll({config:hours,viewMonth:'2026-11',factsByMonth:{'2026-11':{nightHours:12.5}}});
+  assert.equal(hoursPay.lines.find(l=>l.id==='night-amount').amount,1000);
+
+  const pct=config({
+    fixed:{basic:{enabled:true,amount:10000,taxPct:0}},
+    nightPay:{enabled:true,amount:{enabled:false},percentage:{enabled:true,rate:5,base:'basic',taxPct:0},creditHours:{enabled:false}}
+  });
+  const pctPay=projectUniversalPayroll({config:pct,viewMonth:'2026-11',factsByMonth:{'2026-11':{nightHours:8}}});
+  assert.equal(pctPay.lines.find(l=>l.id==='night-percentage').amount,500);
+  assert.equal(pctPay.lines.find(l=>l.id==='night-percentage').basis,'basic');
+
+  const pctFixed=config({
+    fixed:{basic:{enabled:true,amount:10000,taxPct:0},additional:{enabled:true,amount:2000,taxPct:0}},
+    nightPay:{enabled:true,percentage:{enabled:true,rate:10,base:'fixed',taxPct:0}}
+  });
+  const pctFixedPay=projectUniversalPayroll({config:pctFixed,viewMonth:'2026-11',factsByMonth:{'2026-11':{}}});
+  assert.equal(pctFixedPay.lines.find(l=>l.id==='night-percentage').amount,1200);
+});
+
 test('call from day off and airport allowance',()=>{
   const cfg=config({
     callFromDayOff:{enabled:true,amount:{enabled:true,basis:'perDay',rate:500,taxPct:0},creditHours:{enabled:true,basis:'perDay',coefficient:3}},

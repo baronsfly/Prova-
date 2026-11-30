@@ -1027,7 +1027,15 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .entry-capture-row:not(:has(button:not(.hidden))){display:none}
 .roster-alarm-grid{display:grid;gap:8px}
 #rosterView{position:relative}
-.roster-alarm-popover{position:absolute;z-index:30;right:8px;top:58px;width:min(22rem,calc(100% - 16px));margin:0}
+.roster-alarm-popover{
+  position:absolute;z-index:40;right:8px;top:58px;width:min(22rem,calc(100% - 16px));margin:0;
+  background:#ffffff;color:#111827;border:1px solid #d1d5db;border-radius:14px;padding:14px;
+  box-shadow:0 14px 36px rgba(15,23,42,.22);opacity:1;
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+.roster-alarm-popover .section-title,.roster-alarm-popover label{color:#111827}
+.roster-alarm-popover .hint{color:#4b5563;background:transparent}
+.roster-alarm-popover input,.roster-alarm-popover select{background:#ffffff;color:#111827;border:1px solid #d1d5db}
 .roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;padding:6px}
 #acarsPreviewDialog{max-width:28rem;border:0;border-radius:16px;padding:18px}
 #acarsPreviewText{white-space:pre-wrap}
