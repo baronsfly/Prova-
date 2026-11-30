@@ -31,7 +31,7 @@
         <p id="appTagline">PilotLog — your personal LogBook</p>
       </div>
     </div>
-    <span class="version-badge">17.0.0-dev.9</span>
+    <span class="version-badge">17.0.0-dev.10</span>
   </div>
 </header>
 <div id="nexaBoot" role="status" aria-live="polite" aria-label="Loading NexA">
@@ -299,13 +299,18 @@
     <div class="expiry-photo-dialog" role="dialog" aria-modal="true" aria-label="EXPIRY DOCUMENT">
       <div class="expiry-photo-dialog-head">
         <b>EXPIRY DOCUMENT</b>
-        <button class="secondary" id="expiryPhotoCloseBtn" type="button">CLOSE</button>
+        <div class="expiry-photo-toolbar">
+          <button class="secondary" id="expiryPhotoRotateBtn" type="button">Rotate</button>
+          <button class="secondary" id="expiryPhotoShareBtn" type="button">Share</button>
+          <button class="secondary" id="expiryPhotoPrintBtn" type="button">Print</button>
+          <button class="secondary" id="expiryPhotoCloseBtn" type="button">CLOSE</button>
+        </div>
       </div>
       <div id="expiryPdfViewer" class="hidden">
-        <div><button type="button" id="expiryPdfPrevious">Previous</button> <span id="expiryPdfPage" role="status"></span> <button type="button" id="expiryPdfNext">Next</button></div>
+        <div class="expiry-pdf-nav"><button type="button" id="expiryPdfPrevious">Previous</button> <span id="expiryPdfPage" role="status"></span> <button type="button" id="expiryPdfNext">Next</button></div>
         <div id="expiryPdfCanvas"></div>
       </div>
-      <img id="expiryPhotoViewerImg" alt="EXPIRY ATTACHMENT">
+      <div class="expiry-photo-stage"><img id="expiryPhotoViewerImg" alt="EXPIRY ATTACHMENT"></div>
     </div>
   </div>
 </section>

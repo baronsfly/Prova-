@@ -38,7 +38,7 @@ import {createScreenshotGrid} from './modules/screenshot-grid.mjs';
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='17.0.0-dev.9';
+const APP_VERSION='17.0.0-dev.10';
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -2990,6 +2990,16 @@ function updateProfilePhotoSettings(){
   $('profilePhotoFallback')?.classList.toggle('hidden',!!data);$('removeProfilePhoto')?.classList.toggle('hidden',!data);
 }
 let expiryPdfDocument=null, expiryPdfPage=1, expiryViewRevision=0;
+let expiryViewSourceData='', expiryViewMime='', expiryPhotoRotation=0, expiryShareBlob=null, expiryShareReady=null;
+function expiryViewIsPdf(){
+  return expiryViewMime==='application/pdf'||String(expiryViewSourceData||'').startsWith('data:application/pdf;')||!!$('expiryPdfViewer')&&!$('expiryPdfViewer').classList.contains('hidden');
+}
+function applyExpiryPhotoRotation(){
+  const img=$('expiryPhotoViewerImg');
+  if(!img)return;
+  img.style.transform=expiryPhotoRotation?`rotate(${expiryPhotoRotation}deg)`:'';
+  img.classList.toggle('rotated-side',expiryPhotoRotation%180===90);
+}
 async function renderExpiryPdfPage(number){
   const doc=expiryPdfDocument;
   if(!doc||number<1||number>doc.numPages)return;
@@ -3002,29 +3012,138 @@ async function renderExpiryPdfPage(number){
   try{
     const page=await doc.getPage(number);
     if(revision!==expiryViewRevision)return;
-    const size=page.getViewport({scale:1});
-    const viewport=page.getViewport({scale:Math.min(2,1800/Math.max(size.width,size.height))});
+    const rotation=((Number(page.rotate)||0)+expiryPhotoRotation)%360;
+    const size=page.getViewport({scale:1,rotation});
+    const viewport=page.getViewport({scale:Math.min(2,1800/Math.max(size.width,size.height)),rotation});
     canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
     canvas.style.width='100%';
     await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
     if(revision===expiryViewRevision)$('expiryPdfCanvas').replaceChildren(canvas);
   }catch{if(revision===expiryViewRevision)$('expiryPdfPage').textContent='Unable to display this PDF page.'}
 }
+async function expiryAttachmentBlob(data,type=''){
+  if(!data)throw new Error('No document loaded.');
+  if(data instanceof Blob)return data.type||type?new Blob([data],{type:data.type||type}):data;
+  if(typeof data==='string'){
+    const response=await fetch(data);
+    const blob=await response.blob();
+    if(type&&(!blob.type||blob.type==='application/octet-stream'))return new Blob([blob],{type});
+    return blob;
+  }
+  throw new Error('Unsupported document.');
+}
+function expiryAttachmentFileName(mime=''){
+  return /pdf/i.test(mime||'')?'expiry-document.pdf':/png/i.test(mime||'')?'expiry-document.png':'expiry-document.jpg';
+}
+function prepareExpiryShareBlob(){
+  const revision=expiryViewRevision;
+  expiryShareBlob=null;
+  expiryShareReady=expiryAttachmentBlob(expiryViewSourceData,expiryViewMime).then(blob=>{
+    if(revision!==expiryViewRevision)return null;
+    expiryShareBlob=blob;
+    return blob;
+  }).catch(()=>null);
+  return expiryShareReady;
+}
+async function rotateExpiryPhoto(){
+  expiryPhotoRotation=(expiryPhotoRotation+90)%360;
+  applyExpiryPhotoRotation();
+  if(expiryPdfDocument)await renderExpiryPdfPage(expiryPdfPage);
+}
+async function shareExpiryPhoto(){
+  try{
+    const blob=expiryShareBlob||await (expiryShareReady||prepareExpiryShareBlob())||await expiryAttachmentBlob(expiryViewSourceData,expiryViewMime);
+    if(!blob)throw new Error('Document not ready to share.');
+    const mime=blob.type||expiryViewMime||'application/octet-stream';
+    const name=expiryAttachmentFileName(mime);
+    if(window.PilotLogNative?.isNative&&window.PilotLogNative.exportFile){
+      await window.PilotLogNative.exportFile(name,blob,mime);
+      return;
+    }
+    const file=new File([blob],name,{type:mime});
+    if(navigator.canShare?.({files:[file]})){
+      await navigator.share({files:[file],title:name});
+      return;
+    }
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},800);
+  }catch(error){
+    if(error?.name==='AbortError'||error?.name==='InvalidStateError')return;
+    alert(error?.message||'Share failed.');
+  }
+}
+async function printExpiryPhoto(){
+  try{
+    const win=window.open('','_blank','noopener,noreferrer');
+    if(!win){alert('Allow pop-ups to print this document.');return}
+    let src='';
+    if(expiryViewIsPdf()){
+      const canvas=$('expiryPdfCanvas')?.querySelector('canvas');
+      if(!canvas)throw new Error('PDF page is not ready.');
+      src=canvas.toDataURL('image/png');
+    }else{
+      const img=$('expiryPhotoViewerImg');
+      if(!img?.src)throw new Error('Image is not ready.');
+      if(!expiryPhotoRotation)src=img.src;
+      else{
+        const bitmap=await createImageBitmap(img);
+        try{
+          const turn=expiryPhotoRotation%180===90;
+          const canvas=document.createElement('canvas');
+          canvas.width=turn?bitmap.height:bitmap.width;
+          canvas.height=turn?bitmap.width:bitmap.height;
+          const ctx=canvas.getContext('2d');
+          ctx.translate(canvas.width/2,canvas.height/2);
+          ctx.rotate(expiryPhotoRotation*Math.PI/180);
+          ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);
+          src=canvas.toDataURL('image/jpeg',.92);
+        }finally{bitmap.close?.()}
+      }
+    }
+    win.document.write(`<!doctype html><html><head><title>Expiry document</title><style>html,body{margin:0;background:#fff}img{display:block;max-width:100%;margin:0 auto}@media print{img{max-width:100%;page-break-inside:avoid}}</style></head><body><img src="${src}" alt="Expiry document"></body></html>`);
+    win.document.close();
+    const trigger=()=>{try{win.focus();win.print()}catch{}};
+    win.onload=trigger;
+    setTimeout(trigger,250);
+  }catch(error){alert(error?.message||'Print failed.')}
+}
+function resetExpiryPhotoViewer({keepArchive=false}={}){
+  ++expiryViewRevision;
+  if(expiryPdfDocument){void expiryPdfDocument.destroy();expiryPdfDocument=null}
+  $('expiryPdfCanvas')?.replaceChildren();
+  const img=$('expiryPhotoViewerImg');
+  if(img){img.removeAttribute('src');img.style.transform='';img.classList.remove('rotated-side');img.classList.add('hidden')}
+  img?.closest('.expiry-photo-stage')?.classList.remove('hidden');
+  $('expiryPdfViewer')?.classList.add('hidden');
+  expiryViewSourceData='';expiryViewMime='';expiryPhotoRotation=0;expiryShareBlob=null;expiryShareReady=null;
+  if(!keepArchive&&expiryArchiveUrl){URL.revokeObjectURL(expiryArchiveUrl);expiryArchiveUrl=''}
+}
 async function showExpiryPhoto(data,type=''){
   if(!data)return;
-  const pdf=type==='application/pdf'||data.startsWith('data:application/pdf;');
+  const keepArchive=typeof data==='string'&&!!expiryArchiveUrl&&data===expiryArchiveUrl;
+  resetExpiryPhotoViewer({keepArchive});
+  expiryViewSourceData=data;
+  expiryViewMime=type||(String(data).startsWith('data:application/pdf;')?'application/pdf':String(data).startsWith('data:image/')?String(data).slice(5,String(data).indexOf(';')):'');
+  expiryPhotoRotation=0;
+  const pdf=expiryViewMime==='application/pdf'||String(data).startsWith('data:application/pdf;')||type==='application/pdf';
+  if(pdf)expiryViewMime='application/pdf';
   $('expiryPhotoViewerImg').classList.toggle('hidden',pdf);
+  $('expiryPhotoViewerImg').closest('.expiry-photo-stage')?.classList.toggle('hidden',pdf);
   $('expiryPdfViewer').classList.toggle('hidden',!pdf);
-  if(!pdf)$('expiryPhotoViewerImg').src=data;
+  applyExpiryPhotoRotation();
+  if(!pdf)$('expiryPhotoViewerImg').src=typeof data==='string'?data:'';
   $('expiryPhotoViewer').classList.remove('hidden');
   $('expiryPhotoViewer').setAttribute('aria-hidden','false');
+  prepareExpiryShareBlob();
   if(pdf){
-    const revision=++expiryViewRevision;
+    const revision=expiryViewRevision;
     $('expiryPdfPage').textContent='Opening PDF…';
     $('expiryPdfNext').disabled=$('expiryPdfPrevious').disabled=true;
     try{
       const {openPdf}=await import('./document-pdf.mjs');
-      const doc=await openPdf(await (await fetch(data)).blob(),!!window.PilotLogNative?.isNative);
+      const blob=await expiryAttachmentBlob(data,expiryViewMime);
+      const doc=await openPdf(blob,!!window.PilotLogNative?.isNative);
       if(revision!==expiryViewRevision){await doc.destroy();return}
       expiryPdfDocument=doc;
       await renderExpiryPdfPage(1);
@@ -3032,13 +3151,9 @@ async function showExpiryPhoto(data,type=''){
   }
 }
 function hideExpiryPhoto(){
-  ++expiryViewRevision;
-  if(expiryPdfDocument){void expiryPdfDocument.destroy();expiryPdfDocument=null}
-  $('expiryPdfCanvas').replaceChildren();
-  $('expiryPhotoViewer').classList.add('hidden');
-  $('expiryPhotoViewer').setAttribute('aria-hidden','true');
-  $('expiryPhotoViewerImg').removeAttribute('src');
-  if(expiryArchiveUrl){URL.revokeObjectURL(expiryArchiveUrl);expiryArchiveUrl=''}
+  resetExpiryPhotoViewer();
+  $('expiryPhotoViewer')?.classList.add('hidden');
+  $('expiryPhotoViewer')?.setAttribute('aria-hidden','true');
 }
 function hideExpiryAddMenu(){
   $('expiryAddMenu').classList.add('hidden');
@@ -3148,6 +3263,9 @@ function bindExpiryEvents(){
     updateExpiryPhotoControls();
     queueExpiryAutosave();
   });
+  $('expiryPhotoRotateBtn')?.addEventListener('click',()=>{rotateExpiryPhoto().catch(err=>alert(err.message||'Rotate failed.'))});
+  $('expiryPhotoShareBtn')?.addEventListener('click',()=>{shareExpiryPhoto()});
+  $('expiryPhotoPrintBtn')?.addEventListener('click',()=>{printExpiryPhoto()});
   $('expiryPhotoCloseBtn').addEventListener('click',hideExpiryPhoto);
   $('expiryPhotoViewer').addEventListener('click',e=>{if(e.target===$('expiryPhotoViewer'))hideExpiryPhoto()});
 

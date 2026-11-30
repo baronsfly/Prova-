@@ -717,6 +717,19 @@ button:active,.filebtn:active{transform:translateY(1px)}
   gap:12px;
   margin-bottom:10px;
   color:var(--pl-navy);
+  flex-wrap:wrap;
+}
+.expiry-photo-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.expiry-photo-toolbar .secondary{min-height:40px;padding:0 12px}
+.expiry-pdf-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.expiry-photo-stage{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-height:180px;
+  overflow:auto;
+  background:#f4f7fb;
+  border-radius:10px;
 }
 .expiry-photo-dialog img{
   width:100%;
@@ -725,7 +738,16 @@ button:active,.filebtn:active{transform:translateY(1px)}
   display:block;
   background:#f4f7fb;
   border-radius:10px;
+  transform-origin:center center;
+  transition:transform .15s ease;
 }
+.expiry-photo-dialog img.rotated-side{
+  width:auto;
+  max-width:74vh;
+  max-height:min(74vh,100%);
+}
+#expiryPdfCanvas{display:flex;justify-content:center;overflow:auto}
+#expiryPdfCanvas canvas{max-width:100%;height:auto;background:#f4f7fb;border-radius:10px}
 .expiry-photo-field .small{margin-top:7px}
 
 @media(max-width:520px){
