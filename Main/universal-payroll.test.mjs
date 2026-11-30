@@ -314,7 +314,8 @@ test('payroll check PDF splits activity sections with SIM hours not credit',()=>
   assert.match(pdf,/Simulator/);
   assert.match(pdf,/2026-11-05/);
   assert.match(pdf,/05:00/); // SIM credit hours (not wall 04:00)
-  assert.match(pdf,/Simulator[\s\S]{0,120}Credit/);
+  assert.match(pdf,/Detail\s+Credit\s+Amount/); // SIM column is Credit, not Hours
+  assert.match(pdf,/2026-11-05  CMN\s+05:00/);
   assert.doesNotMatch(pdf,/2026-11-05[^\n]*04:00/);
   assert.match(pdf,/Positioning/);
   assert.match(pdf,/Layover/);
