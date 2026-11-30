@@ -42,8 +42,8 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.3';
-const BUILD_ID='20261130T023254Z-df7584d'; // stamped by scripts/build.mjs
+const APP_VERSION='18.4';
+const BUILD_ID='20261130T024010Z-f06f368'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -5514,7 +5514,7 @@ function tripInspectorHtml(t){
      <div class="stat-row"><span>Duty subtracted</span><b>${fmt(t.duty)}</b></div>
      <div class="stat-row"><span>Layover time</span><b>${fmt(t.layover)}</b></div>
      <div class="stat-row"><span>Nights away</span><b>${Math.floor(Number(t.trip||0)/1440)}</b></div>
-     ${payment.cashPart?`<div class="stat-row"><span>Cash received</span><b>${esc(payment.cashPart)}</b></div>`:''}
+     ${payment.cashPart?`<div class="stat-row"><span></span><b>${esc(payment.cashPart)}</b></div>`:''}
      <div class="section-title inner">Included entries</div>
      ${rows||'<div class="empty">No entries found for this trip.</div>'}`);
 }
@@ -5541,7 +5541,7 @@ function tripDisplayName(t,sourceEntries=null,sourceLookup=null){
 }
 function tripDisplayMoney(t){
   const cur=appCurrency(),payCur=universalConfig().currency||cur,cash=Number(t.cashAmount||0),cashCur=upper(t.cashCurrency||''),outside=t.payslipInclusion==='outside'||t.paidOutsidePayslip;
-  const cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${currencyOutputCode(cashCur||cur)}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
+  const cashPart=(()=>{if(!(cash>0))return'';const base=moneyCurrency(cash,cashCur||cur);if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
   const rem=layoverRemunerationForTrip(t);
   const payableMins=rem?.paidHours!=null?Math.round(Number(rem.paidHours)*60):Number(t.layover)||0;
   const rate=tripHourlyRateValue(t);
@@ -5567,7 +5567,7 @@ function renderTrips(){
   $('tripList').innerHTML=ts.length?ts.map(t=>{
     const m=tripDisplayMoney(t);
     const metaPrimary=m.hasCash?m.payableMoneyText:fmt(m.payableMins);
-    const metaSecondary=m.hasCash?`Cash received · ${fmt(m.payableMins)}`:m.payableMoneyText;
+    const metaSecondary=m.hasCash?fmt(m.payableMins):m.payableMoneyText;
     return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${esc(metaPrimary)}</b><br><span class="small">${esc(metaSecondary)}</span></div></div>`;
   }).join(''):'<div class="empty">No layovers yet.</div>';
 }
