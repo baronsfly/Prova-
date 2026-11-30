@@ -4,7 +4,7 @@
   "webDir": "Web",
   "loggingBehavior": "debug",
   "backgroundColor": "#ffffff",
-  "ios": {"path": "IOS", "contentInset": "never", "preferredContentMode": "mobile"},
+  "ios": {"path": "IOS", "contentInset": "never", "preferredContentMode": "desktop"},
   "android": {"path": "Android", "allowMixedContent": false},
   "plugins": {"CapacitorHttp": {"enabled": true}}
 }
