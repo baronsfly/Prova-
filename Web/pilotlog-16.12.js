@@ -1419,8 +1419,8 @@ async function rosterGroupHtml(groups,interactive=false){
 }
 
 /* One activity collection. Roster and Logbook are filtered projections of the same records. */
-const {rosterMonthAvailable,operationalEntriesForMonth,operationalEntriesForTrips}=createRosterPlanning({
-  displayActivityRows,inMonth,activityIncludedInResults,isFlight,entryChrono,tripSequenceStart
+const {rosterMonthAvailable,monthCreditEntries,monthCreditMins,operationalEntriesForMonth,operationalEntriesForTrips}=createRosterPlanning({
+  displayActivityRows,inMonth,activityIncludedInResults,isFlight,entryChrono,tripSequenceStart,canonicalDutyType,creditMinsForEntry
 });
 
 /* Trips */
@@ -2570,15 +2570,17 @@ const payrollRules={creditMinsForEntry,instructionSectorForPayroll,isSim,userIsS
 function universalConfig(){return normalizeConfig(paySettings().universal||defaultUniversalConfig())}
 function saveUniversalConfig(config){saveObject(PAY_SETTINGS_KEY,{...paySettings(),universal:normalizeConfig(config),_updatedAt:new Date().toISOString()})}
 function airTimeMins(f){return isFlight(f)&&f?.off&&f?.on?timeSpanMins(f.off,f.on):0}
-function payrollFlightCreditMins(f){
+function payrollFlightCreditMins(f,allEntries=null){
   if(!isFlight(f))return 0;
   const source=String(entryFieldSource(f,'credit')||'').toLowerCase();
   if((entryTimeOverride(f,'credit')||entryFieldIsSource(f,'credit')||source==='manual'||source==='logten'||source==='source'||source==='imported')&&entryHasTimeValue(f,'credit'))return numericTime(f.credit);
+  // Align payroll Credit Hours with Roster TOT CREDIT (rounding + Morocco night premium).
+  if(allEntries!=null)return creditMinsForEntry({...f,dutyType:'Flight'},allEntries);
   return scheduleBlockMins(f);
 }
 /** Manual/stored credit on homogeneous duties (DHD/DHP/STBY). SIM/Ground use trainingVariable. */
-function payrollDutyCreditMins(f){
-  if(isFlight(f))return payrollFlightCreditMins(f);
+function payrollDutyCreditMins(f,allEntries=null){
+  if(isFlight(f))return payrollFlightCreditMins(f,allEntries);
   const rule=activityRule(f).credit;
   if((rule==='editable'||rule==='stored')&&entryHasTimeValue(f,'credit'))return numericTime(f.credit)||0;
   return 0;
@@ -2624,19 +2626,23 @@ function guaranteedUnitsForMonth(month,fs,trips,perimeter){
   return [];
 }
 function monthFacts(month){
-  const cfg=universalConfig(),fs=operationalEntriesForMonth(month),trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month);
+  const cfg=universalConfig(),fs=operationalEntriesForMonth(month),
+    // Credit H must equal Roster TOT CREDIT for the same month (not the payroll planning subset).
+    creditFs=monthCreditEntries(month),
+    trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month);
   const flights=fs.filter(isFlight);
   const payParts=fs.map(f=>payBasisPartForDuty({
     role:payrollDutyRole(f),
     creditRule:activityRule(f).credit,
-    creditMins:payrollDutyCreditMins(f),
+    creditMins:payrollDutyCreditMins(f,creditFs),
     scheduleMins:payrollDutyScheduleMins(f),
     blockMins:payrollDutyBlockMins(f),
     airMins:payrollDutyAirMins(f),
     hasRoute:!!(f.dep&&f.arr)
   }));
   const basisTotals=sumPayBasisParts(payParts);
-  const remunerableFlightCredit=basisTotals.creditMins;
+  // Prefer roster credit population so Credit H cannot drift from TOT CREDIT.
+  const remunerableFlightCredit=monthCreditMins(month);
   const dutyMinutes=fs.reduce((n,f)=>n+(Number(f.totalDuty)||entryDutyMins(f)||0),0);
   const tripMinutes=trips.reduce((n,t)=>n+(Number(t.trip)||0),0);
   const layoverMinutes=trips.reduce((n,t)=>n+(Number(t.layover)||0),0);
@@ -2696,12 +2702,12 @@ function monthFacts(month){
     return scheduleBlockMins(f)||entryDutyMins(f)||0;
   };
   const flightCredits=[
-    ...flights.map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:payrollDutyCreditMins(f)/60,id:f.id})),
-    ...fs.filter(f=>!isFlight(f)&&payrollDutyCreditMins(f)>0).map(f=>({
+    ...creditFs.filter(isFlight).map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:creditMinsForEntry(f,creditFs)/60,id:f.id})),
+    ...creditFs.filter(f=>!isFlight(f)&&creditMinsForEntry(f,creditFs)>0).map(f=>({
       flightNo:canonicalDutyType(f.dutyType||'')||'Duty',
       dep:f.dep||'',
       arr:f.arr||'',
-      creditHours:payrollDutyCreditMins(f)/60,
+      creditHours:creditMinsForEntry(f,creditFs)/60,
       id:f.id
     }))
   ];
@@ -5069,7 +5075,7 @@ async function renderRoster(){
   
   const todayKey=isoDateLocal(new Date()),rows=displayActivityRows(),groups=rosterGroups(rows),groupsByDate=rosterGroupsByDate(groups),month=rosterCalendarMonth||monthNow();
   const panelMonths=[rosterShiftMonth(month,-1),month,rosterShiftMonth(month,1)],calendarPanels=panelMonths.map((panelMonth,i)=>`<div class="roster-calendar-panel${i===1?' current':''}" data-roster-panel-month="${panelMonth}"><div class="roster-calendar-grid">${rosterCalendarCells(panelMonth,groupsByDate,todayKey)}</div></div>`).join('');
-  const monthRows=rows.filter(f=>String(f.date||'').slice(0,7)===month&&!isDayOff(f)),monthGroups=groups.filter(g=>String(g.date||'').slice(0,7)===month),monthSchedule=rosterMonthScheduledBlockMins(monthRows),monthActual=rosterMonthActualBlockMins(monthRows),monthDuty=rosterMonthDutyMins(monthGroups,monthRows),monthCredit=sum(monthRows,f=>creditMinsForEntry(f,monthRows));
+  const monthRows=monthCreditEntries(month,rows),monthGroups=groups.filter(g=>String(g.date||'').slice(0,7)===month),monthSchedule=rosterMonthScheduledBlockMins(monthRows),monthActual=rosterMonthActualBlockMins(monthRows),monthDuty=rosterMonthDutyMins(monthGroups,monthRows),monthCredit=monthCreditMins(month,rows);
   const selectedDate=rosterSelectedDate,selectedGroups=selectedDate?(groupsByDate.get(selectedDate)||[]):[];
   box.innerHTML=`
     <div class="roster-calendar-shell">

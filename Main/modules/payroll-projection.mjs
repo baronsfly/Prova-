@@ -1,12 +1,14 @@
 export function tierPay(hours,st){hours=Math.max(0,Number(hours)||0);const a=Number(st.t1Max)||0,b=Math.max(a,Number(st.t2Max)||a),c=Math.max(b,Number(st.t3Max)||b);let left=hours,total=0,h=Math.min(left,a);total+=h*Number(st.t1Rate||0);left-=h;h=Math.min(Math.max(0,left),b-a);total+=h*Number(st.t2Rate||0);left-=h;h=Math.min(Math.max(0,left),c-b);total+=h*Number(st.t3Rate||0);left-=h;if(left>0)total+=left*Number(st.t4Rate||0);return total}
 export function seniorityPct(st,month){if(!st.joinDate)return 0;const start=new Date(`${st.joinDate}T00:00:00Z`),[y,m]=month.split('-').map(Number),end=new Date(Date.UTC(y,m,0,23,59,59));const years=(end-start)/(365.2425*86400000);if(years>=25&&st.seniority25!=null)return Number(st.seniority25);if(years>=5&&years<=12&&st.seniority5!=null)return Number(st.seniority5);return years>12?Number(st.seniority12||0):years>2?Number(st.seniority2||0):0}
 export function fixedSalaryAmount(st,seniority){return Number(st.base||0)+Number(st.allowance||0)+Number(st.transport||0)+seniority+Number(st.pos||0)+Number(st.telephone||0)+Number(st.uniform||0)+Number(st.meal||0)+Number(st.deduction||0)}
-export function projectPayroll({st,rosterPrimary,fs,tripResults,extras,dayOffEvents,month},rules){
+export function projectPayroll({st,rosterPrimary,fs,creditFs,tripResults,extras,dayOffEvents,month},rules){
   const {creditMinsForEntry,instructionSectorForPayroll,isSim,userIsSimTrainer,isFlight}=rules;
+  // creditFs must be the Roster TOT CREDIT population. fs remains the operational payroll set for training / sim / day-off lines.
+  const creditSource=Array.isArray(creditFs)?creditFs:fs;
   const sourceName=rosterPrimary?'Roster':(fs.some(f=>String(f.source||'').toLowerCase()==='logten')?'LogTen Pro':'Logbook'),
     dayOffCount=dayOffEvents.length,
-    calculatedCreditMins=fs.reduce((n,f)=>n+creditMinsForEntry(f,fs),0),
-    nonFlightCredit=fs.reduce((acc,f)=>{const c=creditMinsForEntry(f,fs);if(!isFlight(f)&&c>0){acc.count++;acc.mins+=c}return acc},{count:0,mins:0}),
+    calculatedCreditMins=creditSource.reduce((n,f)=>n+creditMinsForEntry(f,creditSource),0),
+    nonFlightCredit=creditSource.reduce((acc,f)=>{const c=creditMinsForEntry(f,creditSource);if(!isFlight(f)&&c>0){acc.count++;acc.mins+=c}return acc},{count:0,mins:0}),
     creditMins=calculatedCreditMins,
     training=fs.filter(instructionSectorForPayroll).length,
     sims=fs.filter(f=>isSim(f)&&userIsSimTrainer(f)).length,
