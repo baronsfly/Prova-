@@ -5188,6 +5188,25 @@ function openRosterDutyModule(id){
   const item=coreActivityRows().find(x=>x.id===id);if(!item)return false;
   loadEntryToForm(item,{rosterActivity:true});setEntryReturnContext('rosterView',item.id);show('addView');return true;
 }
+/** Calendar date / month navigation owns the right pane again — dismiss the open roster duty editor. */
+function dismissRosterSideEditor(){
+  const open=!$('addView')?.classList.contains('hidden');
+  if(!open)return false;
+  if(flightOwner!=='rosterView'&&entryReturnContext?.view!=='rosterView')return false;
+  if(formUserEdited)saveEntryDraft();
+  setEntryReturnContext(null);
+  clearEntryRosterActivityContext();
+  closeFlightPanel();
+  return true;
+}
+async function selectRosterCalendarDate(date,{toggleSame=true}={}){
+  dismissRosterSideEditor();
+  if(toggleSame&&rosterSelectedDate===date)rosterSelectedDate='';
+  else rosterSelectedDate=date||'';
+  if(rosterSelectedDate)rosterCalendarMonth=rosterSelectedDate.slice(0,7);
+  await renderRoster();
+  if(rosterSelectedDate)scrollRosterAgendaIntoView();
+}
 async function deleteRosterDutyActivities(ids,options={}){
   const wanted=[...new Set((ids||[]).map(x=>String(x||'').trim()).filter(Boolean))];if(!wanted.length)return false;
   const idSet=new Set(wanted),targets=coreActivityRows().filter(x=>idSet.has(String(x.id||'')));if(!targets.length)return false;
@@ -5622,7 +5641,7 @@ function bindPilotLogSwipeGestures(){
       suppressRosterCalendarClickUntil=Date.now()+450;
       swipe.track.classList.remove('dragging');
       swipe.track.style.transform=commit?(direction>0?'translate3d(-200%,0,0)':'translate3d(0,0,0)'):'translate3d(-100%,0,0)';
-      if(commit)setTimeout(()=>{rosterCalendarMonth=rosterShiftMonth(rosterCalendarMonth,direction);rosterSelectedDate='';renderRoster()},240);
+      if(commit)setTimeout(()=>{dismissRosterSideEditor();rosterCalendarMonth=rosterShiftMonth(rosterCalendarMonth,direction);rosterSelectedDate='';renderRoster()},240);
     }
   },{passive:false});
   document.addEventListener('touchcancel',()=>{
@@ -6089,7 +6108,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   document.addEventListener('change',e=>{
     if(e.target.id==='payslipDocumentMonth'){displayMonthPicker(e.target);return}
     if(e.target.id==='rosterMonthSelect'){
-      if(/^\d{4}-\d{2}$/.test(e.target.value)){rosterCalendarMonth=e.target.value;rosterSelectedDate='';renderRoster()}return;
+      if(/^\d{4}-\d{2}$/.test(e.target.value)){dismissRosterSideEditor();rosterCalendarMonth=e.target.value;rosterSelectedDate='';renderRoster()}return;
     }
     const el=e.target.closest('.pay-dayoff-remark');
     if(!el)return;
@@ -6431,9 +6450,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('exportRoster').addEventListener('click',()=>{const d=rosterFlightRows();if(!d.length)return alert('No roster to export');const cols=['date','flightNo','dep','arr','std','sta','status'];download('pilotlog_roster.csv',[cols.join(','),...d.map(r=>cols.map(c=>csv(r[c])).join(','))].join('\n'),'text/csv')});
   document.addEventListener('click',async e=>{let b=e.target.closest('[data-roster-alarm]');if(b){setRosterAlarmMenu(!rosterAlarmMenuOpen);return}
     if(rosterAlarmMenuOpen&&!e.target.closest('#rosterAlarmCard'))setRosterAlarmMenu(false);
-    b=e.target.closest('[data-roster-today]');if(b){rosterSelectedDate=today();rosterCalendarMonth=rosterSelectedDate.slice(0,7);await renderRoster();scrollRosterAgendaIntoView();return}
+    b=e.target.closest('[data-roster-today]');if(b){await selectRosterCalendarDate(today(),{toggleSame:false});return}
     b=e.target.closest('[data-add-roster-entry]');if(b){toggleAddFlight(b,'rosterView',b.dataset.addRosterEntry);return}
-    b=e.target.closest('[data-roster-date]');if(b){if(Date.now()<suppressRosterCalendarClickUntil)return;const date=b.dataset.rosterDate;rosterSelectedDate=rosterSelectedDate===date?'':date;if(rosterSelectedDate)rosterCalendarMonth=date.slice(0,7);await renderRoster();if(rosterSelectedDate)scrollRosterAgendaIntoView();return}
+    b=e.target.closest('[data-roster-date]');if(b){if(Date.now()<suppressRosterCalendarClickUntil)return;await selectRosterCalendarDate(b.dataset.rosterDate);return}
     b=e.target.closest('[data-delete-flight]');if(b){if(!confirm('Confirm to delete this log entry?'))return;const victim=coreActivityRows().find(f=>f.id===b.dataset.deleteFlight);markCloudDeleted('activities',victim||b.dataset.deleteFlight,{manual:true});removeCoreActivities(f=>f.id===b.dataset.deleteFlight,{manual:true});reconcileAllDuties();await render();renderEntriesSafe();closeDetail();scheduleAutoSync('delete-flight');return}
     b=e.target.closest('[data-edit-flight]');if(b){const f=coreActivityRows().find(x=>x.id===b.dataset.editFlight);if(f){loadEntryToForm(f);setEntryReturnContext('flightsView',f.id);show('addView')}return}
     b=e.target.closest('[data-delete-roster-duty]');if(b){e.preventDefault();e.stopPropagation();const ids=String(b.dataset.deleteRosterDuty||'').split(',').filter(Boolean);await deleteRosterDutyActivities(ids,{label:ids.length>1?'this roster duty':'this roster activity'});return}
