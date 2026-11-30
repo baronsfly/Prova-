@@ -301,7 +301,7 @@ test('payroll check PDF splits activity sections with SIM hours not credit',()=>
       {date:'2026-11-02',flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25,dutyType:'Flight'},
       {date:'2026-11-02',flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60,dutyType:'Flight'}
     ],
-    simCredits:[{date:'2026-11-05',city:'CMN',hours:4,creditHours:4}],
+    simCredits:[{date:'2026-11-05',city:'CMN',creditHours:5,hours:5,sessionHours:4}],
     positioningCredits:[{date:'2026-11-04',dep:'CMN',arr:'ORY',hours:1.5}],
     groundCredits:[{date:'2026-11-06',place:'CMN',courseType:'CRM',hours:3}],
     dayOffRows:[{date:'2026-11-10',label:'Call CMN → ORY',hours:0}],
@@ -313,8 +313,9 @@ test('payroll check PDF splits activity sections with SIM hours not credit',()=>
   assert.match(pdf,/Flight/);
   assert.match(pdf,/Simulator/);
   assert.match(pdf,/2026-11-05/);
-  assert.match(pdf,/04:00/); // real SIM hours, not credit minutes
-  assert.doesNotMatch(pdf,/Simulator[\s\S]{0,80}Credit/);
+  assert.match(pdf,/05:00/); // SIM credit hours (not wall 04:00)
+  assert.match(pdf,/Simulator[\s\S]{0,120}Credit/);
+  assert.doesNotMatch(pdf,/2026-11-05[^\n]*04:00/);
   assert.match(pdf,/Positioning/);
   assert.match(pdf,/Layover/);
   assert.match(pdf,/Extra payments/);

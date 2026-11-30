@@ -1165,12 +1165,13 @@ export function payrollCheckPdf(result){
   };
 
   let grandTotal=0;
-  const pushSection=(key,title,items)=>{
+  const pushSection=(key,title,items,opts={})=>{
     if(!items.length)return;
+    const qtyLabel=opts.qtyLabel||'Hours';
     const fill=PDF_SECTION_FILL[key]||PDF_SECTION_FILL.summary;
     const headFill=fill.map(c=>Math.max(0,c-0.06));
     pushTitle(title,headFill);
-    pushTitle(pdfActivityRow('Day','Detail','Hours','Amount'),headFill);
+    pushTitle(pdfActivityRow('Day','Detail',qtyLabel,'Amount'),headFill);
     let subMoney=0,subHours=0,i=0;
     for(const item of items){
       const hours=Number(item.hours)||0;
@@ -1203,20 +1204,20 @@ export function payrollCheckPdf(result){
     amount:idx===all.length-1?timeMoney:0
   })));
 
-  // Simulator — real session hours (never trainer credit / CH label).
+  // Simulator — credit hours (e.g. 5:00 trainer credit), labeled Credit — not wall session time.
   const sims=result?.simCredits||[];
   const simAmountTotal=moneyOf(l=>String(l.id||'').startsWith('training-simulatorTraining-amount'));
-  const simHoursTotal=sims.reduce((n,s)=>n+(Number(s.hours??s.simHours??s.creditHours)||0),0);
+  const simCreditTotal=sims.reduce((n,s)=>n+(Number(s.creditHours??s.hours)||0),0);
   let simMoneyAssigned=0;
   pushSection('sim','Simulator',sims.map((s,idx,all)=>{
-    const hours=Number(s.hours??s.simHours??s.creditHours)||0;
+    const hours=Number(s.creditHours??s.hours)||0;
     let amount=0;
-    if(simAmountTotal&&simHoursTotal>0){
-      amount=idx===all.length-1?roundMoney(simAmountTotal-simMoneyAssigned):roundMoney(simAmountTotal*(hours/simHoursTotal));
+    if(simAmountTotal&&simCreditTotal>0){
+      amount=idx===all.length-1?roundMoney(simAmountTotal-simMoneyAssigned):roundMoney(simAmountTotal*(hours/simCreditTotal));
       simMoneyAssigned+=amount;
     }
     return {day:s.date||'',detail:s.city||s.place||s.label||'SIM',hours,amount};
-  }));
+  }),{qtyLabel:'Credit'});
 
   // Positioning
   const positioning=result?.positioningCredits||[];

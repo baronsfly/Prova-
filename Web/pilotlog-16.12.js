@@ -42,8 +42,8 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.2';
-const BUILD_ID='20261130T022951Z-480d3ef'; // stamped by scripts/build.mjs
+const APP_VERSION='18.3';
+const BUILD_ID='20261130T023252Z-06af237'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -2752,10 +2752,11 @@ function monthFacts(month){
     const credit=creditMinsForEntry(f,creditFs),sched=scheduleBlockMins(f)||entryDutyMins(f)||0;
     return {date:f.date||'',dep:f.dep||'',arr:f.arr||'',hours:(sched||credit)/60,creditHours:credit/60,dutyType:'Positioning',id:f.id};
   });
-  // SIM hours = real session time — never trainer credit minutes (editable-sim 5:00).
+  // SIM PDF/list credit = roster credit (editable-sim, typically 5:00) — not wall session time.
   const simCredits=simTrainerEntries.map(f=>{
-    const hours=simSessionMins(f)/60;
-    return {date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',hours,creditHours:hours,id:f.id};
+    const creditHours=creditMinsForEntry(f,creditFs)/60;
+    const sessionHours=simSessionMins(f)/60;
+    return {date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',creditHours,hours:creditHours,sessionHours,id:f.id};
   });
   const groundCredits=groundEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',courseType:f.courseType||'Ground',label:f.courseType||'Ground',hours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
   // Operational CH already inside Roster TOT CREDIT (monthCreditMins) for duties that trainingVariable may also emit as bonus CH.
