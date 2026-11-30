@@ -116,7 +116,8 @@ function threeWayModule(name) {
   try {
     const out = sh('git', ['merge-file', '-p', ours, base, theirs], { stdio: ['ignore', 'pipe', 'pipe'] });
     if (out.includes('<<<<<<<')) {
-      console.log(`CONFLICT module ${name} — keeping Mac version, apply tip markers manually later`);
+      write(oursPath, gitShow(`${PROVA_BRANCH}:modules/${name}`));
+      console.log(`CONFLICT module ${name} — using Prova tip`);
       return;
     }
     write(oursPath, out);
@@ -127,7 +128,8 @@ function threeWayModule(name) {
       write(oursPath, out);
       console.log(`MERGED module (exit): ${name}`);
     } else {
-      console.log(`CONFLICT/FAIL module ${name}: ${e.message}`);
+      write(oursPath, gitShow(`${PROVA_BRANCH}:modules/${name}`));
+      console.log(`CONFLICT/FAIL module ${name} — using Prova tip`);
     }
   }
 }
@@ -135,15 +137,30 @@ function threeWayModule(name) {
 function patchIndex(html) {
   let s = html;
   if (!s.includes('id="tripHourlyRate"')) {
-    s = s.replace(
-      /(<div><label>Paid Layover Hours<\/label><input id="tripLayover"[^>]*>\s*<\/div>)/,
-      `$1\n    <div><label for="tripHourlyRate">Hourly rate (DHM/h)</label><input id="tripHourlyRate" type="number" min="0" step="0.01" inputmode="decimal" placeholder="25"></div>`
-    );
+    const hourly =
+      '<div><label for="tripHourlyRate">Hourly rate (DHM/h)</label><input id="tripHourlyRate" type="number" min="0" step="0.01" inputmode="decimal" placeholder="25"></div>';
+    if (/id="tripLayover"/.test(s)) {
+      s = s.replace(
+        /(<input[^>]*id="tripLayover"[^>]*>\s*<\/div>)/i,
+        `$1\n    ${hourly}`
+      );
+    } else if (/id="tripAllowance"/.test(s)) {
+      s = s.replace(/(<div[^>]*>\s*<label[^>]*>[^<]*Allowance[^<]*<\/label>)/i, `${hourly}\n    $1`);
+    } else if (/id="tripForm"/.test(s)) {
+      s = s.replace(
+        /(<form[^>]*id="tripForm"[^>]*>[\s\S]*?<div class="form-grid">)/i,
+        `$1\n    ${hourly}`
+      );
+    }
   }
   // Prefer Amount label if Total Layover Allowance still present
   s = s.replace(
     /<label id="tripAllowanceLabel"[^>]*>Total Layover Allowance \(DHM\)<\/label>/,
     '<label id="tripAllowanceLabel" for="tripAllowance">Amount (DHM)</label>'
+  );
+  s = s.replace(
+    /(<label id="tripAllowanceLabel"[^>]*>)(?!Amount)([^<]*)(<\/label>)/,
+    '$1Amount (DHM)$3'
   );
   if (!s.includes('for="tripAllowance"') && s.includes('id="tripAllowanceLabel"')) {
     s = s.replace(
@@ -553,6 +570,10 @@ function main() {
   ];
   for (const [k, ok] of checks) console.log(`CHECK ${k}=${ok ? 'yes' : 'NO'}`);
 
+  try {
+    fs.unlinkSync(path.join(ROOT, '.git', 'index.lock'));
+    console.log('REMOVED stale .git/index.lock');
+  } catch {}
   sh('git', ['add', '-A', 'Web']);
   try {
     sh('git', ['diff', '--cached', '--quiet']);
