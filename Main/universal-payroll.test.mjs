@@ -261,44 +261,68 @@ test('payslip display aggregates SIM/Ground/Office instead of splitting',()=>{
   assert.equal(lines.find(l=>l.id==='activities-aggregate').amount,850);
 });
 
-test('payroll check PDF includes flight credit table and is multipage-capable',()=>{
+test('Credit H Time skips bonus CH already inside roster monthCreditMins',()=>{
+  const cfg=config({
+    profile:{functions:{training:true}},
+    trainingVariable:{
+      simulatorTraining:{enabled:true,creditHours:{enabled:true,basis:'perSession',coefficient:5,rate:5},amount:{enabled:false},percentage:{enabled:false}}
+    },
+    variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}}
+  });
+  // Roster TOT already includes 10h SIM operational credit; bonus would also be 2×5=10 — fold must skip overlap.
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{
+    '2026-11':{creditHours:90.75,rosterEmbeddedCreditHours:10,simCount:2,simHours:8}
+  }});
+  const time=result.lines.find(l=>l.id==='time');
+  assert.equal(time.quantity,90.75);
+  assert.equal(time.bonusCreditHours,0);
+  assert.equal(time.bonusCreditHoursSkipped,10);
+});
+
+test('payroll check PDF splits activity sections with SIM hours not credit',()=>{
   const cfg=config({
     profile:{functions:{training:true}},
     variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}},
-    trainingVariable:{simulatorTraining:{enabled:true,creditHours:{enabled:true,basis:'perSession',coefficient:5}},groundCourse:{enabled:true,creditHours:{enabled:true,basis:'perHour',coefficient:1}}},
+    trainingVariable:{simulatorTraining:{enabled:true,amount:{enabled:true,basis:'perSession',rate:200},creditHours:{enabled:true,basis:'perSession',coefficient:5}},groundCourse:{enabled:true,amount:{enabled:true,basis:'perHour',rate:50}}},
     layover:{enabled:true,components:{layoverHours:{enabled:true,rate:40},nights:{enabled:true,rate:100}}}
   });
   const layover=projectLayovers({config:cfg,trips:[{id:'t1',start:'2026-11-01T08:00',end:'2026-11-03T18:00',trip:58*60,duty:8*60,layover:50*60,stations:'CMN-MAD',payslipInclusion:'included'}]});
   const pdf=payrollCheckPdf({
     viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,bonusCreditHours:1.5,config:cfg,
-    lines:[{id:'fixed-salary',name:'Fixed Salary',amount:10,tax:0},{id:'training-simulatorTraining-amount',name:'Simulator Training',amount:200,tax:0},{name:'Night Flight credit',kind:'credit',quantity:1.5,quantityFormat:'duration',amount:0,tax:0,creditHours:1.5}],
+    lines:[
+      {id:'fixed-salary',name:'Fixed Salary',amount:10,tax:0},
+      {id:'time',name:'Credit Hours',quantity:90.75,quantityFormat:'duration',amount:100,tax:0},
+      {id:'training-simulatorTraining-amount',name:'Simulator Training',amount:200,tax:0},
+      {id:'training-groundCourse-amount',name:'Ground Training',amount:150,tax:0},
+      {id:'night-amount',name:'Night Flight',amount:50,tax:0}
+    ],
     creditDetails:[{id:'night-credit',name:'Night Flight',hours:1.5,basis:'actualNightHours'}],
     flightCredits:[
-      {flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25},
-      {flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60}
+      {date:'2026-11-02',flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25,dutyType:'Flight'},
+      {date:'2026-11-02',flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60,dutyType:'Flight'}
     ],
-    simCredits:[{date:'2026-11-05',city:'CMN',creditHours:4}],
-    groundCredits:[{date:'2026-11-06',place:'CMN',courseType:'CRM',creditHours:3}],
+    simCredits:[{date:'2026-11-05',city:'CMN',hours:4,creditHours:4}],
+    positioningCredits:[{date:'2026-11-04',dep:'CMN',arr:'ORY',hours:1.5}],
+    groundCredits:[{date:'2026-11-06',place:'CMN',courseType:'CRM',hours:3}],
+    dayOffRows:[{date:'2026-11-10',label:'Call CMN → ORY',hours:0}],
     layoverProjection:layover
   });
   assert.match(pdf,/Payroll check/);
   assert.match(pdf,/2026-11/);
   assert.match(pdf,/MAC457/);
-  assert.match(pdf,/Flight No/);
+  assert.match(pdf,/Flight/);
   assert.match(pdf,/Simulator/);
   assert.match(pdf,/2026-11-05/);
-  assert.match(pdf,/Ground Training/);
-  assert.match(pdf,/CRM/);
-  assert.match(pdf,/Layovers/);
-  assert.match(pdf,/Configured activities/);
-  assert.match(pdf,/Extra Credit Hours/);
-  assert.match(pdf,/Night Flight/);
-  assert.match(pdf,/01:30/);
-  assert.match(pdf,/Description/);
-  assert.match(pdf,/Quantity/);
-  assert.match(pdf,/Amount/);
-  assert.match(pdf,/Fixed Salary/);
-  assert.match(pdf,/0\.90 0\.93 0\.96 rg/);
+  assert.match(pdf,/04:00/); // real SIM hours, not credit minutes
+  assert.doesNotMatch(pdf,/Simulator[\s\S]{0,80}Credit/);
+  assert.match(pdf,/Positioning/);
+  assert.match(pdf,/Layover/);
+  assert.match(pdf,/Extra payments/);
+  assert.match(pdf,/Day OFF/);
+  assert.match(pdf,/GRAND TOTAL/);
+  assert.match(pdf,/Subtotal/);
+  assert.match(pdf,/0\.82 0\.90 0\.98 rg/); // flight row color
+  assert.match(pdf,/0\.86 0\.82 0\.90 rg/); // SIM section header tint
   assert.match(pdf,/Courier/);
   assert.match(pdf,/^%PDF-1\.4/);
 });

@@ -1,7 +1,7 @@
 {
   "name": "nexa-desktop",
   "productName": "NexA",
-  "version": "18.1",
+  "version": "18.2",
   "private": true,
   "main": "main.js",
   "scripts": {

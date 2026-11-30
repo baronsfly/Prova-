@@ -42,8 +42,8 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.1';
-const BUILD_ID='20261130T022049Z-3afd113'; // stamped by scripts/build.mjs
+const APP_VERSION='18.2';
+const BUILD_ID='20261130T022943Z-d65e223'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -2743,18 +2743,30 @@ function monthFacts(month){
     if(entryHasTimeValue(f,'simulatorTime'))return numericTime(f.simulatorTime)||0;
     return scheduleBlockMins(f)||entryDutyMins(f)||0;
   };
-  const flightCredits=[
-    ...creditFs.filter(isFlight).map(f=>({flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',creditHours:creditMinsForEntry(f,creditFs)/60,id:f.id})),
-    ...creditFs.filter(f=>!isFlight(f)&&creditMinsForEntry(f,creditFs)>0).map(f=>({
-      flightNo:canonicalDutyType(f.dutyType||'')||'Duty',
-      dep:f.dep||'',
-      arr:f.arr||'',
-      creditHours:creditMinsForEntry(f,creditFs)/60,
-      id:f.id
-    }))
-  ];
-  const simCredits=simTrainerEntries.map(f=>({date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',creditHours:simSessionMins(f)/60,id:f.id}));
-  const groundCredits=groundEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',courseType:f.courseType||'Ground',label:f.courseType||'Ground',creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
+  // Flight table = flights only (SIM/pos never appear as Flight credit rows).
+  const flightCredits=creditFs.filter(isFlight).map(f=>({
+    date:f.date||'',flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',
+    creditHours:creditMinsForEntry(f,creditFs)/60,dutyType:'Flight',id:f.id
+  }));
+  const positioningCredits=creditFs.filter(isPositioning).map(f=>{
+    const credit=creditMinsForEntry(f,creditFs),sched=scheduleBlockMins(f)||entryDutyMins(f)||0;
+    return {date:f.date||'',dep:f.dep||'',arr:f.arr||'',hours:(sched||credit)/60,creditHours:credit/60,dutyType:'Positioning',id:f.id};
+  });
+  // SIM hours = real session time — never trainer credit minutes (editable-sim 5:00).
+  const simCredits=simTrainerEntries.map(f=>{
+    const hours=simSessionMins(f)/60;
+    return {date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',hours,creditHours:hours,id:f.id};
+  });
+  const groundCredits=groundEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',courseType:f.courseType||'Ground',label:f.courseType||'Ground',hours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
+  // Operational CH already inside Roster TOT CREDIT (monthCreditMins) for duties that trainingVariable may also emit as bonus CH.
+  const simEmbeddedMins=creditFs.filter(isSim).reduce((n,f)=>n+(Number(creditMinsForEntry(f,creditFs))||0),0);
+  const groundEmbeddedMins=groundDutyEntries.filter(f=>groundDutySubtype(f)==='Ground Training').reduce((n,f)=>n+(Number(creditMinsForEntry(f,creditFs))||0),0);
+  const rosterEmbeddedCreditHours=(simEmbeddedMins+groundEmbeddedMins)/60;
+  const dayOffRows=dayOffEvents.map(ev=>{
+    const entries=ev.entries||[];
+    const hours=entries.reduce((n,f)=>n+(Number(f.totalDuty)||entryDutyMins(f)||0),0)/60;
+    return {date:ev.date||'',label:dayOffEventLabel(ev),hours,amount:0};
+  });
   const enrichedTrips=trips.map(t=>{
     const start=Date.parse(t.start),end=Date.parse(t.end);
     const linked=fs.filter(f=>{
@@ -2774,6 +2786,7 @@ function monthFacts(month){
   return {
     creditHours:guaranteed.minutes/60,
     earnedCreditHours:remunerableFlightCredit/60,
+    rosterEmbeddedCreditHours,
     airTimeHours:airMins/60,
     scheduledBlockHours:schedMins/60,
     actualBlockHours:blockMins/60,
@@ -2832,8 +2845,10 @@ function monthFacts(month){
     nightCreditHours:nightHours,
     guaranteed,
     flightCredits,
+    positioningCredits,
     simCredits,
     groundCredits,
+    dayOffRows,
     trips:enrichedTrips,
     layoverProjection
   };
@@ -3546,41 +3561,6 @@ async function shareExpiryPhoto(){
     alert(error?.message||'Share failed.');
   }
 }
-async function printExpiryPhoto(){
-  try{
-    const win=window.open('','_blank','noopener,noreferrer');
-    if(!win){alert('Allow pop-ups to print this document.');return}
-    let src='';
-    if(expiryViewIsPdf()){
-      const canvas=$('expiryPdfCanvas')?.querySelector('canvas');
-      if(!canvas)throw new Error('PDF page is not ready.');
-      src=canvas.toDataURL('image/png');
-    }else{
-      const img=$('expiryPhotoViewerImg');
-      if(!img?.src)throw new Error('Image is not ready.');
-      if(!expiryPhotoRotation)src=img.src;
-      else{
-        const bitmap=await createImageBitmap(img);
-        try{
-          const turn=expiryPhotoRotation%180===90;
-          const canvas=document.createElement('canvas');
-          canvas.width=turn?bitmap.height:bitmap.width;
-          canvas.height=turn?bitmap.width:bitmap.height;
-          const ctx=canvas.getContext('2d');
-          ctx.translate(canvas.width/2,canvas.height/2);
-          ctx.rotate(expiryPhotoRotation*Math.PI/180);
-          ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);
-          src=canvas.toDataURL('image/jpeg',.92);
-        }finally{bitmap.close?.()}
-      }
-    }
-    win.document.write(`<!doctype html><html><head><title>Expiry document</title><style>html,body{margin:0;background:#fff}img{display:block;max-width:100%;margin:0 auto}@media print{img{max-width:100%;page-break-inside:avoid}}</style></head><body><img src="${src}" alt="Expiry document"></body></html>`);
-    win.document.close();
-    const trigger=()=>{try{win.focus();win.print()}catch{}};
-    win.onload=trigger;
-    setTimeout(trigger,250);
-  }catch(error){alert(error?.message||'Print failed.')}
-}
 function resetExpiryPhotoViewer({keepArchive=false}={}){
   ++expiryViewRevision;
   if(expiryPdfDocument){void expiryPdfDocument.destroy();expiryPdfDocument=null}
@@ -3738,7 +3718,6 @@ function bindExpiryEvents(){
   });
   $('expiryPhotoRotateBtn')?.addEventListener('click',()=>{rotateExpiryPhoto().catch(err=>alert(err.message||'Rotate failed.'))});
   $('expiryPhotoShareBtn')?.addEventListener('click',()=>{shareExpiryPhoto()});
-  $('expiryPhotoPrintBtn')?.addEventListener('click',()=>{printExpiryPhoto()});
   $('expiryPhotoCloseBtn').addEventListener('click',hideExpiryPhoto);
   $('expiryPhotoViewer').addEventListener('click',e=>{if(e.target===$('expiryPhotoViewer'))hideExpiryPhoto()});
 
@@ -6600,7 +6579,18 @@ document.addEventListener('DOMContentLoaded',async()=>{
     const frozen=!!monthExtras(month).validated;
     const projection=frozen?monthExtras(month).validated?.projection:result.projection;
     const facts=result.projection.flightCredits?result.projection:calculatePayrollProjection(month);
-    download(`payroll-check-${month}.pdf`,payrollCheckPdf({...(projection||result.projection),frozen,flightCredits:projection?.flightCredits||facts.flightCredits,simCredits:projection?.simCredits||facts.simCredits,groundCredits:projection?.groundCredits||facts.groundCredits,guaranteed:projection?.guaranteed||facts.guaranteed,layoverProjection:projection?.layoverProjection||facts.layoverProjection}),'application/pdf');
+    const src=projection||result.projection||{};
+    const factBag=facts?.facts||facts||{};
+    download(`payroll-check-${month}.pdf`,payrollCheckPdf({
+      ...src,frozen,
+      flightCredits:src.flightCredits||factBag.flightCredits,
+      simCredits:src.simCredits||factBag.simCredits,
+      positioningCredits:src.positioningCredits||factBag.positioningCredits,
+      groundCredits:src.groundCredits||factBag.groundCredits,
+      dayOffRows:src.dayOffRows||factBag.dayOffRows,
+      guaranteed:src.guaranteed||factBag.guaranteed,
+      layoverProjection:src.layoverProjection||factBag.layoverProjection
+    }),'application/pdf');
   });
   $('deleteAll').addEventListener('click',async()=>{if(confirm('Delete ALL saved log entries? This cannot be undone.')){const targets=coreActivityRows().filter(isCompletedLogbookEntry),ids=new Set(targets.map(x=>x.id));targets.forEach(x=>markCloudDeleted('activities',x,{includeSource:false,manual:true}));removeCoreActivities(x=>ids.has(x.id),{manual:true});await persistCoreActivities();clearAllEntryDrafts();await render();scheduleAutoSync('delete-all-entries')}});
   $('clearRoster').addEventListener('click',async()=>{if(confirm('Clear the complete imported roster? Flights, OFF, DHD/DHP, standby and training roster activities will be removed. Locked Logbook entries are preserved.')){const r=await clearImportedRosterData();await render();renderDuty();renderTrips();scheduleAutoSync('clear-roster');alert(`Roster cleared: ${r.roster} sectors • ${r.entries} activities • ${r.duties} duties removed.`)}});
