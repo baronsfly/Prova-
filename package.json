@@ -1,6 +1,6 @@
 {
   "name": "pilotlog-mobile",
-  "version": "17.0.0-dev.4",
+  "version": "18.0",
   "private": true,
   "description": "PilotLog 16.12 iOS, Android and Web App",
   "scripts": {
