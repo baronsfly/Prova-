@@ -48,7 +48,7 @@ git show "prova/$BRANCH:tests/credit-hours-night.mjs" > "$WEB/tests/credit-hours
 git show "prova/$BRANCH:tests/trip-hourly-rate.mjs" > "$WEB/tests/trip-hourly-rate.mjs" || true
 
 # Verify version markers
-rg -n "17\.0\.0-dev\.10|tripHourlyRate|expiryPhotoRotateBtn|dismissRosterSideEditor" \
+grep -nE "17\.0\.0-dev\.10|tripHourlyRate|expiryPhotoRotateBtn|dismissRosterSideEditor" \
   "$WEB/index.html" "$WEB/pilotlog-16.12.js" | head -20
 
 git add Web/index.html Web/pilotlog-16.12.js Web/pilotlog-16.12.css \
@@ -62,13 +62,18 @@ else
   git commit -m "$(cat <<'EOF'
 Realign Web with Prova- layover/roster/expiry fixes.
 
-Bring Web to Prova- cursor/layover-hourly-rate-d4a7 (7a907f3): hourly rate,
+Bring Web to Prova- cursor/layover-hourly-rate-d4a7: hourly rate,
 roster date dismiss, expiry share/print/rotate, credit-hours fixes.
 EOF
 )"
 fi
 
+# Refresh Capacitor native shells from Web if available.
+if command -v npx >/dev/null 2>&1 && [[ -f "$ROOT/capacitor.config.json" ]]; then
+  (cd "$ROOT" && npx cap copy ios && npx cap copy android) || echo "CAP_COPY_WARN"
+fi
+
 echo "AFTER branch=$(git branch --show-current) HEAD=$(git rev-parse HEAD)"
-echo "VERSION=$(rg -o '17\.0\.0-dev\.[0-9]+' "$WEB/index.html" | head -1)"
+echo "VERSION=$(grep -oE '17\.0\.0-dev\.[0-9]+' "$WEB/index.html" | head -1)"
 echo "REMOTE_PROVA=$(git remote get-url prova)"
 echo "DONE"
