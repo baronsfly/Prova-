@@ -42,8 +42,8 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.4';
-const BUILD_ID='20261130T024021Z-5acec1a'; // stamped by scripts/build.mjs
+const APP_VERSION='18.5';
+const BUILD_ID='20261130T025151Z-710d43d'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -2703,15 +2703,18 @@ function monthFacts(month){
     }
     if(found.nm)distanceNm+=found.nm;
   }
-  const units=cfg.guaranteed?.enabled?guaranteedUnitsForMonth(month,fs,trips,cfg.guaranteed.perimeter):[];
-  const guaranteed=cfg.guaranteed?.enabled?guaranteedCreditMinutes({
+  // Guaranteed Credit: only when checkbox is on AND at least one rig/minimum is chosen — never auto-calc/show when off.
+  const guaranteedOn=!!cfg.guaranteed?.enabled&&!!(cfg.guaranteed.dutyRig||cfg.guaranteed.tripRig||cfg.guaranteed.dailyMinimum);
+  const units=guaranteedOn?guaranteedUnitsForMonth(month,fs,trips,cfg.guaranteed.perimeter):[];
+  const guaranteed=guaranteedOn?guaranteedCreditMinutes({
     earnedMinutes:remunerableFlightCredit,
     dutyMinutes,
     tripMinutes,
     days:new Set(fs.map(f=>f.date).filter(Boolean)).size,
     guaranteed:cfg.guaranteed,
     units:cfg.guaranteed.perimeter==='month'?undefined:units
-  }):{minutes:remunerableFlightCredit,chosen:'earned'};
+  }):null;
+  const creditMinutes=guaranteed&&guaranteed.chosen!=='earned'?guaranteed.minutes:remunerableFlightCredit;
   const holidayDates=new Set((cfg.holidayDuty?.dates||[]).map(d=>String(d).slice(0,10)));
   const holidayEntries=holidayDates.size?fs.filter(f=>holidayDates.has(String(f.date||'').slice(0,10))):[];
   const dayOffEvents=dayOffEventsForMonth(month,fs);
@@ -2785,7 +2788,7 @@ function monthFacts(month){
   const layoverProjection=projectLayovers({config:cfg,trips:enrichedTrips,entries:fs});
   const nightHours=flights.reduce((n,f)=>n+(timeGroupFinalValue(f,'night',fs)||0),0)/60;
   return {
-    creditHours:guaranteed.minutes/60,
+    creditHours:creditMinutes/60,
     earnedCreditHours:remunerableFlightCredit/60,
     rosterEmbeddedCreditHours,
     airTimeHours:airMins/60,
@@ -2999,12 +3002,12 @@ function renderPayrollConfigurator(){
     if(!row.enabled)return '';
     const count=Math.max(1,Number(row.tierCount)||(row.tiers||[]).length||1);
     const tiers=(row.tiers||[]).slice(0,count);
-    while(tiers.length<count)tiers.push({from:tiers.length?tiers.at(-1).to||0:0,to:'',rate:'',taxPct:'',unlimited:tiers.length===count-1});
+    while(tiers.length<count)tiers.push({from:tiers.length?tiers.at(-1).to||0:0,to:'',rate:'',taxPct:'',unlimited:false});
     return `<label>Calculation Period<select data-pay-path="variable.${key}.period"><option value="monthly"${row.period!=='annual'?' selected':''}>Monthly</option><option value="annual"${row.period==='annual'?' selected':''}>Annual (settlement §21 open — calc disabled)</option></select></label><label>Number of Tiers<select data-pay-path="variable.${key}.tierCount" data-pay-reveal>${[1,2,3,4,5,6,7,8].map(n=>`<option value="${n}"${count===n?' selected':''}>${n}</option>`).join('')}</select></label>${tiers.map((tier,index)=>{
       const isLast=index===tiers.length-1;
-      const unlimited=!!tier.unlimited||(isLast&&(tier.to===''||tier.to==null));
+      const unlimited=!!tier.unlimited;
       const upToLabel=unit==='h'?'Up to (h)':unit==='sectors'?`Up to (${unit})`:`Up to (${unit})`;
-      return `<div class="pay-fixed-row"><label>${upToLabel}<input data-pay-path="variable.${key}.tiers.${index}.to" type="number" step="0.01" value="${unlimited?'':(tier.to??'')}" placeholder="${isLast?'Unlimited':''}"${unlimited?' disabled':''}></label><label>Rate / ${unit}<input data-pay-path="variable.${key}.tiers.${index}.rate" type="number" step="0.01" value="${tier.rate??''}"></label>${num(`variable.${key}.tiers.${index}.taxPct`,'Tax %',tier.taxPct)}${isLast?`<label class="check-option"><input type="checkbox" data-pay-path="variable.${key}.tiers.${index}.unlimited" data-pay-reveal${unlimited?' checked':''}> Unlimited</label>`:''}</div>`;
+      return `<div class="pay-fixed-row"><label>${upToLabel}<input data-pay-path="variable.${key}.tiers.${index}.to" type="number" step="0.01" value="${unlimited?'':(tier.to??'')}" placeholder="${isLast?'Up to or Unlimited':''}"${unlimited?' disabled':''}></label><label>Rate / ${unit}<input data-pay-path="variable.${key}.tiers.${index}.rate" type="number" step="0.01" value="${tier.rate??''}"></label>${num(`variable.${key}.tiers.${index}.taxPct`,'Tax %',tier.taxPct)}${isLast?`<label class="check-option"><input type="checkbox" data-pay-path="variable.${key}.tiers.${index}.unlimited" data-pay-reveal${unlimited?' checked':''}> Unlimited</label>`:''}</div>`;
     }).join('')}${num(`variable.${key}.taxPct`,'Default Tax %',row.taxPct)}`;
   };
   let body='';
@@ -3133,7 +3136,7 @@ function capturePayrollDraft(){
     const count=Math.max(1,Number(box.tierCount)||(box.tiers||[]).length||1);
     box.tierCount=count;
     box.tiers=(box.tiers||[]).slice(0,count);
-    while(box.tiers.length<count)box.tiers.push({from:0,to:'',rate:'',taxPct:'',unlimited:box.tiers.length===count-1});
+    while(box.tiers.length<count)box.tiers.push({from:0,to:'',rate:'',taxPct:'',unlimited:false});
     box.tiers=syncProgressiveTiersFromUpTo(box.tiers);
   }
   payrollDraft=normalizeConfig(cfg);
@@ -6546,7 +6549,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     const removeAirport=event.target.closest('[data-pay-remove-airport]');
     if(removeAirport){capturePayrollDraft();payrollDraft.airportAllowance.rules.splice(Number(removeAirport.dataset.payRemoveAirport),1);renderPayrollConfigurator();return}
     const add=event.target.closest('[data-pay-add-tier]');
-    if(add){capturePayrollDraft();const key=add.dataset.payAddTier;payrollDraft.variable[key].tiers.push({from:'',to:'',rate:'',taxPct:'',unlimited:true});payrollDraft.variable[key].tierCount=(payrollDraft.variable[key].tiers||[]).length;renderPayrollConfigurator();return}
+    if(add){capturePayrollDraft();const key=add.dataset.payAddTier;payrollDraft.variable[key].tiers.push({from:'',to:'',rate:'',taxPct:'',unlimited:false});payrollDraft.variable[key].tierCount=(payrollDraft.variable[key].tiers||[]).length;renderPayrollConfigurator();return}
     const remove=event.target.closest('[data-pay-remove-tier]');
     if(!remove)return;capturePayrollDraft();const key=remove.dataset.payRemoveTier;payrollDraft.variable[key].tiers.splice(Number(remove.dataset.tierIndex),1);payrollDraft.variable[key].tierCount=Math.max(1,(payrollDraft.variable[key].tiers||[]).length);renderPayrollConfigurator();
   });

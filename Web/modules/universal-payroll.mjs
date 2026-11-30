@@ -121,11 +121,12 @@ function normalizeTier(rawTiers,tierCount,legacyThenRate){
     const prevTo=i?tiers[i-1].to:'';
     const from=hasFrom?Number(src.from)||0:(i===0?0:(prevTo===''||prevTo==null?0:Number(prevTo)||0));
     const isLegacyThen=legacyOpen&&i===source.length;
-    const unlimited=!!src.unlimited||isLegacyThen||(i===count-1&&(src.to===''||src.to==null)&&(src.upTo===''||src.upTo==null));
+    // Unlimited is explicit (checkbox / legacy thenRate) — never infer from empty Up to (that blocked typing).
+    const unlimited=!!src.unlimited||isLegacyThen;
     let to=src.to!=null&&src.to!==''?Number(src.to):(src.upTo!=null&&src.upTo!==''?Number(src.upTo):'');
     if(unlimited)to='';
     const rate=isLegacyThen?legacyThenRate:(src.rate!=null&&src.rate!==''?src.rate:'');
-    tiers.push({from,to:unlimited?'':to,rate,taxPct:src.taxPct??'',unlimited:!!unlimited||to===''||to==null});
+    tiers.push({from,to:unlimited?'':to,rate,taxPct:src.taxPct??'',unlimited:!!unlimited});
   }
   return tiers;
 }
@@ -327,13 +328,13 @@ export function syncProgressiveTiersFromUpTo(tiers){
   const list=Array.isArray(tiers)?tiers:[];
   let prevTo=0;
   return list.map((tier,index)=>{
-    const isLast=index===list.length-1;
-    const unlimited=!!tier.unlimited||(isLast&&(tier.to===''||tier.to==null));
+    // Only the Unlimited checkbox (or explicit flag) locks the band — empty Up to stays editable.
+    const unlimited=!!tier.unlimited;
     const from=index===0?0:prevTo;
     let to=unlimited?'':(tier.to===''||tier.to==null?'':Number(tier.to));
     if(unlimited)to='';
     else if(to!=='')prevTo=Number(to)||0;
-    return {...tier,from,to,unlimited:!!unlimited||to===''||to==null};
+    return {...tier,from,to,unlimited};
   });
 }
 
@@ -711,38 +712,16 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
   const creditDetails=[];
   if(components.length)lines.push({id:'fixed-salary',name:'Fixed Salary',kind:'fixed',quantity:'',amount:fixedGross,taxPct:fixedGross?fixedTax/fixedGross*100:0,tax:fixedTax});
 
-  const addTier=(id,name,box,quantity,meta={})=>{
-    if(!box.enabled)return;
-    if(box.period==='annual'){
-      lines.push({id,name,kind:'variable',quantity:quantity??'',amount:0,taxPct:0,tax:0,disabledReason:'annual_period_undecided',note:'Annual period settlement is open (§21).'});
-      notes.push(`${name}: annual settlement undecided (§21)`);
-      return;
-    }
-    if(meta.missing){
-      lines.push({id,name,kind:'variable',quantity:'missing',amount:0,taxPct:0,tax:0,disabledReason:'missing_basis_data',note:meta.note||'Required time basis data missing.'});
-      return;
-    }
-    const money=tierMoney(Number(quantity)||0,box);
-    lines.push(withQuantityMeta({id,name,kind:'variable',amount:money.amount,taxPct:money.taxPct,tax:money.tax,basis:meta.basis||box.basis||''},meta.quantityMeta||quantity));
+  /** Amount always follows the same cleaned quantity shown on the line (no divergent multiplier). */
+  const applyTierMoney=(line,quantity,box)=>{
+    const qty=Number(quantity)||0;
+    const money=tierMoney(qty,box);
+    line.quantity=qty;
+    line.amount=money.amount;
+    line.tax=money.tax;
+    line.taxPct=money.taxPct;
+    return line;
   };
-
-  // Time: selected basis only — never convert Air/Sched/Actual into Credit or Morocco rounding.
-  if(cfg.variable.time.enabled){
-    const picked=timeQuantityFromFacts(facts,cfg.variable.time.basis);
-    // Credit Hours for Time Pay may include additional CH from training/night credit modes (once).
-    let qty=picked.quantity;
-    if(!picked.missing&&cfg.variable.time.basis==='creditHours'){
-      qty=Number(facts.creditHours)||0;
-    }
-    addTier('time',timeBasisLabel(cfg.variable.time.basis),cfg.variable.time,qty,{missing:picked.missing,basis:cfg.variable.time.basis,note:`Missing ${cfg.variable.time.basis} data.`,quantityMeta:durationQuantity(qty)});
-  }
-
-  if(cfg.variable.distance.enabled){
-    const qty=facts.distance;
-    const missing=qty==null&&facts.distanceMissing;
-    addTier('distance','Distance',cfg.variable.distance,missing?null:Number(facts.distance??facts.distanceNm)||0,{missing:!!missing,basis:cfg.variable.distance.basis,note:'Published distance missing for one or more sectors.',quantityMeta:distanceQuantity(Number(facts.distance??facts.distanceNm)||0)});
-  }
-  addTier('sector','Sectors',cfg.variable.sector,Number(facts.flightCount)||0,{quantityMeta:countQuantity(Number(facts.flightCount)||0)});
 
   // Legacy single-mode function variable (kept for snapshots / migration).
   for(const item of PAY_FUNCTIONS){
@@ -879,6 +858,66 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     if(qty||amount)lines.push(withQuantityMeta({id:'airport',name:'Special Airport Allowance',kind:'variable',amount,taxPct:amount?tax/amount*100:0,tax},countQuantity(qty)));
   }
 
+  // Time / Distance / Sector — insert after Fixed so UI order stays stable.
+  // Credit Hours qty is cleaned before money: skip bonus CH already inside roster TOT CREDIT.
+  const basisLines=[];
+  const pushBasis=(id,name,box,quantity,meta={})=>{
+    if(!box?.enabled)return;
+    if(box.period==='annual'){
+      basisLines.push({id,name,kind:'variable',quantity:quantity??'',amount:0,taxPct:0,tax:0,disabledReason:'annual_period_undecided',note:'Annual period settlement is open (§21).'});
+      notes.push(`${name}: annual settlement undecided (§21)`);
+      return;
+    }
+    if(meta.missing){
+      basisLines.push({id,name,kind:'variable',quantity:'missing',amount:0,taxPct:0,tax:0,disabledReason:'missing_basis_data',note:meta.note||'Required time basis data missing.'});
+      return;
+    }
+    const money=tierMoney(Number(quantity)||0,box);
+    basisLines.push(withQuantityMeta({id,name,kind:'variable',amount:money.amount,taxPct:money.taxPct,tax:money.tax,basis:meta.basis||box.basis||'',...meta.extra},meta.quantityMeta||quantity));
+  };
+
+  if(cfg.variable.time.enabled){
+    const picked=timeQuantityFromFacts(facts,cfg.variable.time.basis);
+    let qty=picked.quantity;
+    let foldIn=0,skipped=0;
+    if(!picked.missing&&cfg.variable.time.basis==='creditHours'){
+      const rosterHours=Number(facts.creditHours)||0;
+      const alreadyInRoster=Math.max(0,Number(facts.rosterEmbeddedCreditHours)||0);
+      foldIn=Math.max(0,bonusCreditHours-alreadyInRoster);
+      skipped=Math.min(bonusCreditHours,alreadyInRoster);
+      qty=rosterHours+foldIn;
+    }
+    pushBasis('time',timeBasisLabel(cfg.variable.time.basis),cfg.variable.time,qty,{
+      missing:picked.missing,
+      basis:cfg.variable.time.basis,
+      note:`Missing ${cfg.variable.time.basis} data.`,
+      quantityMeta:durationQuantity(qty),
+      extra:cfg.variable.time.basis==='creditHours'?{bonusCreditHours:foldIn,bonusCreditHoursSkipped:skipped}:{}
+    });
+  }
+  if(cfg.variable.distance.enabled){
+    const qty=facts.distance;
+    const missing=qty==null&&facts.distanceMissing;
+    const distanceQty=missing?null:Number(facts.distance??facts.distanceNm)||0;
+    pushBasis('distance','Distance',cfg.variable.distance,distanceQty,{
+      missing:!!missing,
+      basis:cfg.variable.distance.basis,
+      note:'Published distance missing for one or more sectors.',
+      quantityMeta:distanceQuantity(Number(facts.distance??facts.distanceNm)||0)
+    });
+  }
+  if(cfg.variable.sector.enabled){
+    const sectorQty=Number(facts.flightCount)||0;
+    pushBasis('sector','Sectors',cfg.variable.sector,sectorQty,{quantityMeta:countQuantity(sectorQty)});
+  }
+  // Final pass: every basis line amount is retied to its shown quantity (Time/credit, Distance, real hours, sectors).
+  for(const line of basisLines){
+    if(line.disabledReason||line.quantity==='missing')continue;
+    applyTierMoney(line,line.quantity,cfg.variable[line.id==='time'?'time':line.id==='distance'?'distance':'sector']);
+  }
+  const insertAt=Math.max(0,lines.findIndex(line=>line.id==='fixed-salary')+1);
+  lines.splice(insertAt,0,...basisLines);
+
   // Layovers: consume independent motor result — do not re-rate hours here.
   if(cfg.layover.enabled){
     const layover=facts.layoverProjection||null;
@@ -903,32 +942,17 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     }
   }
 
-  // If Time uses Credit Hours, fold only bonus CH that are NOT already inside roster TOT CREDIT
-  // (monthCreditMins → facts.creditHours). Skip overlap so Payroll Credit H matches roster.
-  if(bonusCreditHours>0&&cfg.variable.time.enabled&&cfg.variable.time.basis==='creditHours'&&cfg.variable.time.period!=='annual'){
-    const timeLine=lines.find(line=>line.id==='time');
-    if(timeLine&&timeLine.disabledReason==null){
-      const rosterHours=Number(facts.creditHours)||0;
-      const alreadyInRoster=Math.max(0,Number(facts.rosterEmbeddedCreditHours)||0);
-      const foldIn=Math.max(0,bonusCreditHours-alreadyInRoster);
-      const qty=rosterHours+foldIn;
-      const money=tierMoney(qty,cfg.variable.time);
-      timeLine.quantity=qty;
-      timeLine.amount=money.amount;
-      timeLine.tax=money.tax;
-      timeLine.taxPct=money.taxPct;
-      timeLine.bonusCreditHours=foldIn;
-      timeLine.bonusCreditHoursSkipped=Math.min(bonusCreditHours,alreadyInRoster);
-      timeLine.quantityFormat='duration';
-    }
-  }
-
   const gross=roundMoney(lines.reduce((sum,line)=>sum+(Number(line.amount)||0),0));
   const tax=roundMoney(lines.reduce((sum,line)=>sum+(Number(line.tax)||0),0));
   const net=roundMoney(gross-tax);
   for(const line of lines){
     if(line.kind==='credit'&&line.creditHours>0)creditDetails.push({id:line.id,name:line.name.replace(/ credit$/i,''),hours:Number(line.creditHours)||0,basis:line.basis||''});
   }
+  // Guaranteed object only when Guaranteed Credit is configured/on — never a passthrough of full month CH.
+  const guaranteedOn=!!cfg.guaranteed?.enabled&&!!(cfg.guaranteed.dutyRig||cfg.guaranteed.tripRig||cfg.guaranteed.dailyMinimum);
+  const guaranteed=guaranteedOn&&facts.guaranteed&&facts.guaranteed.chosen&&facts.guaranteed.chosen!=='earned'
+    ?facts.guaranteed
+    :null;
   return {
     currency:cfg.currency||'MAD',
     viewMonth,
@@ -948,7 +972,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     groundCredits:facts.groundCredits||[],
     dayOffRows:facts.dayOffRows||[],
     creditDetails,
-    guaranteed:facts.guaranteed||null,
+    guaranteed,
     layoverProjection:facts.layoverProjection||null
   };
 }
@@ -1281,8 +1305,10 @@ export function payrollCheckPdf(result){
       amount:0
     });
   }
-  if(result?.guaranteed&&Number(result.guaranteed.minutes||0)>0){
-    extraItems.push({day:result?.viewMonth||'',detail:`Guaranteed (${result.guaranteed.chosen||''})`,hours:(Number(result.guaranteed.minutes)||0)/60,amount:0});
+  // Guaranteed Extra row only when Guaranteed Credit is on — never re-list full month CH as "earned".
+  const guaranteedOn=!!cfg?.guaranteed?.enabled&&!!(cfg.guaranteed.dutyRig||cfg.guaranteed.tripRig||cfg.guaranteed.dailyMinimum);
+  if(guaranteedOn&&result?.guaranteed&&result.guaranteed.chosen&&result.guaranteed.chosen!=='earned'&&Number(result.guaranteed.minutes||0)>0){
+    extraItems.push({day:result?.viewMonth||'',detail:`Guaranteed (${result.guaranteed.chosen})`,hours:(Number(result.guaranteed.minutes)||0)/60,amount:0});
   }
   for(const detail of result?.creditDetails||[]){
     extraItems.push({day:result?.viewMonth||'',detail:`${detail.name||detail.id} (extra CH)`,hours:Number(detail.hours)||0,amount:0});

@@ -275,8 +275,50 @@ test('Credit H Time skips bonus CH already inside roster monthCreditMins',()=>{
   }});
   const time=result.lines.find(l=>l.id==='time');
   assert.equal(time.quantity,90.75);
+  assert.equal(time.amount,907.5); // money uses cleaned qty, not qty+bonus
   assert.equal(time.bonusCreditHours,0);
   assert.equal(time.bonusCreditHoursSkipped,10);
+  assert.equal(result.guaranteed,null);
+});
+
+test('basis pay amounts retie to cleaned Time/Distance/Sector quantities',()=>{
+  const cfg=config({
+    profile:{functions:{training:true}},
+    trainingVariable:{
+      simulatorTraining:{enabled:true,creditHours:{enabled:true,basis:'perSession',coefficient:5,rate:5},amount:{enabled:false},percentage:{enabled:false}}
+    },
+    variable:{
+      time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]},
+      distance:{enabled:true,basis:'greatCircle',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:2,unlimited:true}]},
+      sector:{enabled:true,period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:50,unlimited:true}]}
+    }
+  });
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{
+    '2026-11':{creditHours:90.75,rosterEmbeddedCreditHours:10,simCount:2,distance:1000,flightCount:40}
+  }});
+  const time=result.lines.find(l=>l.id==='time');
+  const distance=result.lines.find(l=>l.id==='distance');
+  const sector=result.lines.find(l=>l.id==='sector');
+  assert.equal(time.quantity,90.75);
+  assert.equal(time.amount,907.5);
+  assert.equal(distance.quantity,1000);
+  assert.equal(distance.amount,2000);
+  assert.equal(sector.quantity,40);
+  assert.equal(sector.amount,2000);
+});
+
+test('PDF omits Guaranteed earned when Guaranteed Credit is off',()=>{
+  const cfg=config({
+    guaranteed:{enabled:false},
+    variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}}
+  });
+  const projected=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{
+    '2026-11':{creditHours:90.75,guaranteed:{minutes:90.75*60,chosen:'earned'},flightCredits:[{date:'2026-11-01',flightNo:'MAC1',dep:'CMN',arr:'BCN',creditHours:2}]}
+  }});
+  assert.equal(projected.guaranteed,null);
+  const pdf=payrollCheckPdf({...projected,config:cfg,frozen:true});
+  assert.doesNotMatch(pdf,/Guaranteed \(earned\)/);
+  assert.doesNotMatch(pdf,/Guaranteed/);
 });
 
 test('payroll check PDF splits activity sections with SIM hours not credit',()=>{
@@ -349,6 +391,19 @@ test('Up to tiers sync preserves progressive From/To math',()=>{
   const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:85}}});
   assert.equal(result.lines.find(l=>l.id==='time').amount,12500);
   assert.equal(result.lines.find(l=>l.id==='time').tax,2750);
+});
+
+test('Up to sync keeps empty last band editable unless Unlimited is checked',()=>{
+  const typed=syncProgressiveTiersFromUpTo([
+    {to:60,rate:0},
+    {to:90,rate:10,unlimited:false}
+  ]);
+  assert.equal(typed[1].unlimited,false);
+  assert.equal(typed[1].to,90);
+  assert.equal(typed[1].from,60);
+  const open=syncProgressiveTiersFromUpTo([{to:'',rate:10,unlimited:false}]);
+  assert.equal(open[0].unlimited,false);
+  assert.equal(open[0].to,'');
 });
 
 test('homogeneous DHD pay quantities join Time/Distance/Sector sums',()=>{
