@@ -27,7 +27,7 @@
         <p id="appTagline">PilotLog — your personal LogBook</p>
       </div>
     </div>
-    <span class="version-badge">18.0 · 20261130T020956Z-9287e73</span>
+    <span class="version-badge">18.1 · 20261130T022040Z-9ea42ce</span>
   </div>
 </header>
 <div id="nexaBoot" role="status" aria-live="polite" aria-label="Loading NexA">
@@ -156,14 +156,14 @@
     <div><label>Layover start</label><input id="tripStart" type="datetime-local" required></div>
     <div><label>Layover end</label><input id="tripEnd" type="datetime-local" required></div>
     <div><label>Paid Layover Hours</label><input id="tripLayover" placeholder="0:00"></div>
-    <div><label for="tripHourlyRate">Hourly rate (DHM/h)</label><input id="tripHourlyRate" type="number" min="0" step="0.01" inputmode="decimal" placeholder="25"></div>
+    <div><label id="tripHourlyRateLabel" for="tripHourlyRate">Hourly rate (DHM/h)</label><input id="tripHourlyRate" type="number" min="0" step="0.01" inputmode="decimal" placeholder="25"></div>
     <div><label id="tripAllowanceLabel" for="tripAllowance">Amount (DHM)</label><input id="tripAllowance" inputmode="decimal" placeholder="0.00"></div>
     <div><label>Payslip treatment</label><select id="tripPayslipInclusion"><option value="included">Included in payslip</option><option value="outside">Paid outside payslip</option></select></div>
     <div><label>Positioning cash received</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
     <div><label>Cash currency</label><select id="tripCashCurrency"></select></div>
     <div><label id="tripCashConvertedLabel">Cash value in DHM</label><input id="tripCashConverted" inputmode="decimal" placeholder="—"></div>
     <div class="full"><label>Remarks</label><textarea id="tripRemarks"></textarea></div>
-  </div><p class="hint">Amount = Paid Layover Hours × Hourly rate (DHM/h). Defaults from NexA Pay layover hours rate; override per layover here. Payroll shows the monthly sum of layovers included in the payslip. Cash received stays separate and is never duplicated into Layover Allowance.</p>
+  </div><p id="tripAmountHint" class="hint">Amount = Paid Layover Hours × Hourly rate (DHM/h). Defaults from NexA Pay layover hours rate; override per layover here. Payroll shows the monthly sum of layovers included in the payslip. Cash received stays separate and is never duplicated into Layover Allowance. List cards show cash in the cash currency, or the payslip amount in the payslip currency.</p>
   <div class="actions"><button class="secondary" type="button" id="calcTrip">Calculate</button><button class="primary" type="submit">Save layover</button><button class="secondary" type="button" id="clearTrip">Clear</button></div></form></div>
   <div class="section-title">Saved layovers</div><div class="card" id="tripList"></div>
 </section>

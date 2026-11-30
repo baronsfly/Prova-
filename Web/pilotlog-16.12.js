@@ -42,8 +42,8 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.0';
-const BUILD_ID='20261130T020956Z-9287e73'; // stamped by scripts/build.mjs
+const APP_VERSION='18.1';
+const BUILD_ID='20261130T022040Z-9ea42ce'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -1520,7 +1520,8 @@ function tripMoneyConversion(){
   const provisional=!!(amount>0&&!manualMatch&&from!==to&&cached?.provisional);
   const converted=rate>0?amount*rate:null;
   if($('tripCashConverted'))$('tripCashConverted').value=converted===null?'':moneyCurrency(converted,to);
-  if($('tripAllowance'))$('tripAllowance').value=moneyCurrency(c.allowance,'MAD');
+  const payCur=universalConfig().currency||appCurrency();
+  if($('tripAllowance'))$('tripAllowance').value=moneyCurrency(c.allowance,payCur);
   return {...c,cashConverted:converted,cashRate:rate,cashFxDate:rate>0?(manualMatch||from===to?created:cached?.date||''):'',cashFrom:from,cashTo:to,madRate:1,tripStartDate:startDate,cashFxProvisional:provisional,cashFxPending:amount>0&&(!rate||provisional),cashFxManual:!!manualMatch||!!(exact?.manual),error:''};
 }
 let tripFxRefreshBusy=false,tripFxRescan=false;
@@ -1549,11 +1550,13 @@ async function refreshPendingTripFx(){
     return {changed,failed};
   }finally{tripFxRefreshBusy=false;if(tripFxRescan){tripFxRescan=false;queueMicrotask(refreshPendingTripFx)}}
 }
-function resetTrip(){tripFormOverrides={};$('tripForm').reset();$('tripEditId').value='';$('tripLayover').value='0:00';$('tripAllowance').value=moneyCurrency(0,'MAD');if($('tripHourlyRate'))$('tripHourlyRate').value=universalLayoverPreviewRate();if($('tripCashConverted'))$('tripCashConverted').value='';if($('tripCashCurrency'))$('tripCashCurrency').value='USD';if($('tripPayslipInclusion'))$('tripPayslipInclusion').value='included';updateCurrencyUI()}
+function resetTrip(){tripFormOverrides={};$('tripForm').reset();$('tripEditId').value='';$('tripLayover').value='0:00';$('tripAllowance').value=moneyCurrency(0,universalConfig().currency||appCurrency());if($('tripHourlyRate'))$('tripHourlyRate').value=universalLayoverPreviewRate();if($('tripCashConverted'))$('tripCashConverted').value='';if($('tripCashCurrency'))$('tripCashCurrency').value='USD';if($('tripPayslipInclusion'))$('tripPayslipInclusion').value='included';updateCurrencyUI()}
 function updateCurrencyUI(){
-  const cur=appCurrency();
-  if($('tripAllowanceLabel'))$('tripAllowanceLabel').textContent='Amount (DHM)';
+  const cur=appCurrency(),payCur=universalConfig().currency||cur,payCode=currencyOutputCode(payCur);
+  if($('tripHourlyRateLabel'))$('tripHourlyRateLabel').textContent=`Hourly rate (${payCode}/h)`;
+  if($('tripAllowanceLabel'))$('tripAllowanceLabel').textContent=`Amount (${payCode})`;
   if($('tripCashConvertedLabel'))$('tripCashConvertedLabel').textContent=`Cash value in ${currencyOutputCode(cur)}`;
+  if($('tripAmountHint'))$('tripAmountHint').textContent=`Amount = Paid Layover Hours × Hourly rate (${payCode}/h). Defaults from NexA Pay layover hours rate; override per layover here. Payroll shows the monthly sum of layovers included in the payslip. Cash received stays separate and is never duplicated into Layover Allowance. List cards show cash in the cash currency, or the payslip amount in the payslip currency.`;
 }
 function layoverRemunerationForTrip(trip){
   const projection=projectLayovers({config:universalConfig(),trips:[trip]});
@@ -5557,16 +5560,21 @@ function tripDisplayName(t,sourceEntries=null,sourceLookup=null){
   return [dest,ref].filter(Boolean).join(' ');
 }
 function tripDisplayMoney(t){
-  const cur=appCurrency(),payCur=universalConfig().currency||cur,cash=Number(t.cashAmount||0),cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${upper(t.cashCurrency||'')}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
+  const cur=appCurrency(),payCur=universalConfig().currency||cur,cash=Number(t.cashAmount||0),cashCur=upper(t.cashCurrency||''),outside=t.payslipInclusion==='outside'||t.paidOutsidePayslip;
+  const cashPart=(()=>{if(!(cash>0))return'';const base=`Cash ${money(cash)} ${currencyOutputCode(cashCur||cur)}`;if(upper(t.cashFxTo||'')===cur&&Number(t.cashConverted)>=0&&Number(t.cashFxRate)>0)return `${base} ≈ ${moneyCurrency(t.cashConverted,cur)} • ${t.cashFxProvisional?'Provisional FX':'FX'} ${displayDate(t.cashFxDate||t.cashFxTripStartDate||'')}`;return `${base}${t.cashFxDate?` • FX frozen ${displayDate(t.cashFxDate)}`:''}`})();
   const rem=layoverRemunerationForTrip(t);
   const payableMins=rem?.paidHours!=null?Math.round(Number(rem.paidHours)*60):Number(t.layover)||0;
   const rate=tripHourlyRateValue(t);
-  // Money under payable hours = value of those hours at this layover's hourly rate.
+  // Payslip money = hours × this layover's hourly rate (cash zeros payslip allowance).
   const payableMoney=(payableMins/60)*rate;
   const allowance=cash>0?0:payableMoney;
   const conversion=payCur!==cur?monthRate(String(t.start||'').slice(0,7)||monthNow(),payCur,cur,true):null;
   const allowanceText=cash>0?moneyCurrency(0,payCur):moneyCurrency(allowance,payCur)+(conversion?' ≈ '+moneyCurrency(allowance*conversion.rate,cur)+(conversion.provisional?' (provisional)':''):'');
-  return{cashPart,allowanceText,payableMins,payableMoneyText:moneyCurrency(payableMoney,payCur)};
+  // Card money: cash trips show the received currency; otherwise the payslip (or outside-payslip) amount in pay currency — never leftover DHM when cash is EUR/USD/….
+  const payableMoneyText=cash>0
+    ?moneyCurrency(cash,cashCur||cur)
+    :moneyCurrency(payableMoney,payCur)+(outside?' · Outside payslip':'');
+  return{cashPart,allowanceText,payableMins,payableMoneyText,hasCash:cash>0,outside};
 }
 function renderTrips(){
   if(selectedSummary?.dataset.detailKind==='trip')closeDetail();
@@ -5575,10 +5583,12 @@ function renderTrips(){
   tripRowsForView=new Map(ts.map(t=>[t.id,t]));
   tripEntryLookup=sourceLookup;
   tripChargeLabels=new Map(sourceEntries.map(f=>[f.id,tripChargeLabel(f)]));
-  // List card: title + dates on the left; payable hours + money on the right. No third summary row.
+  // List card: title + dates on the left; hours + cash/payslip money on the right. No third summary row.
   $('tripList').innerHTML=ts.length?ts.map(t=>{
     const m=tripDisplayMoney(t);
-    return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${fmt(m.payableMins)}</b><br><span class="small">${esc(m.payableMoneyText)}</span></div></div>`;
+    const metaPrimary=m.hasCash?m.payableMoneyText:fmt(m.payableMins);
+    const metaSecondary=m.hasCash?`Cash received · ${fmt(m.payableMins)}`:m.payableMoneyText;
+    return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${esc(metaPrimary)}</b><br><span class="small">${esc(metaSecondary)}</span></div></div>`;
   }).join(''):'<div class="empty">No layovers yet.</div>';
 }
 function renderReconciliationReview(){
