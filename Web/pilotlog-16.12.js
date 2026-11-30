@@ -3090,24 +3090,40 @@ function refreshPayDistance(){
   const found=resolveDistance({dep:$('dep')?.value,arr:$('arr')?.value,manualNm:$('distanceNm')?.value,table:cfg.routeTable,airports:code=>airportIndex[upper(code)],unit:cfg.distanceUnit});
   out.textContent=found.value==null?'—':`${found.value.toFixed(1)} ${cfg.distanceUnit} · ${found.source}`;
 }
+function sanitizeTripCashHtml(html){
+  // Cash received is the only payroll memo for positioning cash. Strip any legacy
+  // "outside payslip" layover mirror that repeated the same trips.
+  const wrap=document.createElement('div');wrap.innerHTML=String(html||'');
+  let drop=false;
+  [...wrap.childNodes].forEach(node=>{
+    if(node.nodeType===1&&node.tagName==='H3'){
+      const title=String(node.textContent||'').trim().toLowerCase();
+      drop=/outside payslip|layover/.test(title)&&!/cash received|trip cash/.test(title);
+      if(/trip cash/.test(title))node.textContent='Cash received (separate from Layover Allowance)';
+      if(drop)node.remove();
+      return;
+    }
+    if(drop)node.remove();
+  });
+  return wrap.innerHTML;
+}
 function renderTripCashPayment(month){
   const container=$('payTripCash');if(!container)return;
   const frozen=monthExtras(month).validated;
-  if(frozen){container.innerHTML=frozen.tripCashHtml||'';const heading=container.querySelector('h3');if(heading)heading.textContent='Cash received (separate from Layover Allowance)';container.classList.toggle('hidden',!container.querySelector('.stat-row'));return}
-  const target=appCurrency(),payCur=universalConfig().currency||appCurrency();
+  if(frozen){
+    container.innerHTML=sanitizeTripCashHtml(frozen.tripCashHtml||'');
+    const heading=container.querySelector('h3');if(heading)heading.textContent='Cash received (separate from Layover Allowance)';
+    container.classList.toggle('hidden',!container.querySelector('.stat-row'));return;
+  }
+  // One list only: cash trips. Do not also mirror them as payable layover hours / outside payslip rows.
+  const target=appCurrency();
   const trips=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month&&Number(t.cashAmount)>0);
-  const outside=load(TRIPS_KEY).filter(t=>String(t.start||'').slice(0,7)===month&&(t.payslipInclusion==='outside'||t.paidOutsidePayslip));
-  const cashHtml=trips.length?trips.map(t=>{
+  container.classList.toggle('hidden',!trips.length);
+  container.innerHTML=(!trips.length?'':'<h3>Cash received (separate from Layover Allowance)</h3>'+trips.map(t=>{
     const fx=tripFxCache(t,target,upper(t.cashCurrency||''),tripStartDateFromValue(t.start));
     const conversion=fx?`${moneyCurrency(Number(t.cashAmount)*fx.rate,target)} · ${fx.provisional?'Provisional FX':'FX'} ${esc(displayDate(fx.date))}`:'FX pending';
     return `<div class="stat-row"><span>${esc(displayDate(tripStartDateFromValue(t.start)))} · ${esc(t.stations||'Trip')}<br><span class="small">${conversion}</span></span><b>${moneyCurrency(t.cashAmount,t.cashCurrency)}</b></div>`;
-  }).join(''):'<div class="empty">No cash received this month.</div>';
-  const outsideHtml=outside.length?outside.map(t=>{
-    const rem=layoverRemunerationForTrip(t);
-    return `<div class="stat-row"><span>${esc(displayDate(tripStartDateFromValue(t.start)))} · ${esc(t.stations||'Trip')}<br><span class="small">Outside payslip · Payable ${esc(fmt(Math.round((rem?.paidHours||0)*60)))}</span></span><b>${moneyCurrency(rem?.amount||0,payCur)}</b></div>`;
-  }).join(''):'';
-  container.innerHTML=`<h3>Cash received (separate from Layover Allowance)</h3>${cashHtml}${outsideHtml?`<h3>Layovers paid outside payslip</h3>${outsideHtml}`:''}`;
-  container.classList.toggle('hidden',!trips.length&&!outside.length);
+  }).join(''));
 }
 let payrollRenderToken=0;
 async function renderPayroll(){
