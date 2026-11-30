@@ -262,11 +262,6 @@ function tripHourlyRateValue(t=null){
       `const payableMins=Number(t.layover)||0;\n  const rate=tripHourlyRateValue(t);\n  const payableMoney=(payableMins/60)*rate;`
     );
   }
-  // simplify list card if still has a third row pattern — only if old template present
-  if (s.includes('function renderTrips') && !s.includes('payableMoneyText')}</span></div></div>`)) {
-    // leave Mac renderTrips if already customized
-  }
-
   // --- cash received once ---
   if (!s.includes('function sanitizeTripCashHtml')) {
     s = s.replace(
