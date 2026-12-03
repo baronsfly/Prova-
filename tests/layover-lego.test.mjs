@@ -210,3 +210,51 @@ test('PDF rows expose Out of Payroll for excluded trips',()=>{
   assert.equal(rows[0].amount,'');
   assert.ok(rows[0].outOfPayroll);
 });
+
+test('throwing Core helpers do not abort layover quantities',()=>{
+  const settings=normalizeLayoverSettings({
+    enabled:true,paidBy:'hours',rate:25,currency:'MAD',
+    deduct:{credit:true,flight:true,duty:true}
+  });
+  const boom=()=>{throw new Error('HELPER_BOOM')};
+  const q=computeLayoverQuantities({
+    start:'2026-12-21T08:00',end:'2026-12-22T08:00',settings,
+    activities:[{id:'a1',date:'2026-12-21',dutyType:'Flight',dep:'CMN',arr:'TNG',credit:60,totalDuty:90}],
+    helpers:{
+      entryStartMs:()=>Date.parse('2026-12-21T10:00Z'),
+      entryEndMs:()=>Date.parse('2026-12-21T12:00Z'),
+      isFlight:boom,
+      blockStartMs:boom,
+      blockEndMs:boom,
+      dutyStartMs:boom,
+      dutyEndMs:boom,
+      creditMinutes:boom
+    }
+  });
+  assert.ok(q);
+  assert.equal(q.totalDurationMinutes,1440);
+  assert.ok(q.warnings.includes('helperFailed'));
+  // Credit helper boom → activity.credit; duty helper boom → entry window overlap; flight boom → 0
+  assert.equal(q.deductedMinutes,Math.max(60,120));
+  assert.equal(q.totalPayableMinutes,1440-Math.max(60,120));
+});
+
+test('buildRecord survives helper boom via safe deductions',()=>{
+  const engine=createLayoverEngine({
+    settings:()=>({enabled:true,paidBy:'hours',rate:25,currency:'MAD',deduct:{credit:true,flight:true,duty:true}}),
+    currency:()=>'MAD',
+    listIncludedActivities:()=>[{id:'a1',date:'2026-12-21',dutyType:'Flight',credit:30}],
+    entryStartMs:()=>{throw new Error('HELPER_BOOM')},
+    entryEndMs:()=>{throw new Error('HELPER_BOOM')},
+    creditMinutes:()=>{throw new Error('HELPER_BOOM')},
+    isFlight:()=>{throw new Error('HELPER_BOOM')},
+    stamp:row=>row
+  });
+  const trip=engine.buildRecord({
+    id:'t-boom',createdDate:'2026-12-21',base:'CMN',stations:'TNG',
+    start:'2026-12-21T08:00',end:'2026-12-22T08:00'
+  });
+  assert.ok(trip);
+  assert.equal(trip.id,'t-boom');
+  assert.equal(trip.trip,1440);
+});

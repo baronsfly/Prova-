@@ -45,8 +45,8 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.9';
-const BUILD_ID='853b894972447b62-4a8b825'; // stamped by scripts/build.mjs
+const APP_VERSION='18.10';
+const BUILD_ID='45bba00729773273-e874a34'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -3250,39 +3250,43 @@ function renderTripCashPayment(month){
 }
 let payrollRenderToken=0;
 async function renderPayroll(){
-  const token=++payrollRenderToken,month=$('payrollMonth').value||monthNow(),ex=monthExtras(month),frozen=ex.validated||null,displayCur=universalConfig().currency||appCurrency(),cur=payrollConversionCurrency();$('payrollMonth').value=month;displayMonthPicker($('payrollMonth'));updateCurrencyUI();
-  $('validatePayroll').classList.toggle('hidden',!!frozen);$('unlockPayroll').classList.toggle('hidden',!frozen);
-  $('payrollValidationStatus').textContent=frozen?`Frozen ${displayDate(String(frozen.validatedAt).slice(0,10))}`:'';
+  const monthEl=$('payrollMonth');if(!monthEl)return null;
+  const token=++payrollRenderToken,month=monthEl.value||monthNow(),ex=monthExtras(month),frozen=ex.validated||null,displayCur=universalConfig().currency||appCurrency(),cur=payrollConversionCurrency();monthEl.value=month;displayMonthPicker(monthEl);updateCurrencyUI();
+  $('validatePayroll')?.classList.toggle('hidden',!!frozen);$('unlockPayroll')?.classList.toggle('hidden',!frozen);
+  if($('payrollValidationStatus'))$('payrollValidationStatus').textContent=frozen?`Frozen ${displayDate(String(frozen.validatedAt).slice(0,10))}`:'';
   renderTripCashPayment(month);
   const legacy=frozen?.projection&&!frozen.projection.lines;
   const p=legacy?frozen.projection:(frozen?.projection?.lines?frozen.projection:PilotLogEngine.payroll(month));
   $('payMacSummaryWrap')?.classList.add('hidden');
   const payable=(p.lines?Number(p.net)||0:Number(p.total)||0)+Number(p.arrears||0);
-  $('payTotalSource').textContent=moneyCurrency(payable,p.currency||displayCur);$('payTotalMain').textContent='';
+  if($('payTotalSource'))$('payTotalSource').textContent=moneyCurrency(payable,p.currency||displayCur);if($('payTotalMain'))$('payTotalMain').textContent='';
   if(p.lines){
     const visibleLines=payrollDisplayLines(p.lines);
     const rows=visibleLines.map(line=>[line.name,formatPayrollQuantity(line),line.amount]);
     if(p.tax)rows.push(['Tax','',-Math.abs(Number(p.tax)||0),'tax']);
     rows.push(['Adjustments','',p.arrears||0,'arrears']);
-    $('payBreakdown').innerHTML=rows.map(([n,q,v,id],i)=>{
+    if($('payBreakdown'))$('payBreakdown').innerHTML=rows.map(([n,q,v,id],i)=>{
       const amount=!frozen&&id==='arrears'
         ?`<label class="pay-adjustment"><input id="payArrears" aria-label="Adjustments" type="number" step="0.01" value="${Number(v)||0}"></label>`
         :moneyCurrency(v,p.currency||displayCur);
       return `<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${amount}</b></div>`;
     }).join('')+`<p class="hint">Payroll lines are read only (Description | Quantity | Amount). Only Adjustments can be edited here.</p>`+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Freeze the month when the payslip is the final value.</p>`:'');
-  }else{
+  }else if($('payBreakdown')){
     $('payBreakdown').innerHTML=`<div class="pay-breakdown-row"><span class="pay-breakdown-label">Frozen payroll</span><span></span><b>${money(p.total||p.netPayroll||0)}</b></div>`;
   }
   const events=p.dayOffEvents||[];
-  $('payDayOffDetails').innerHTML=events.length?events.map(ev=>`<div class="pay-dayoff-row"><div class="pay-dayoff-main"><b>${esc(displayDate(ev.date))}</b><div class="small">${esc(dayOffEventLabel(ev))}</div></div></div>`).join(''):'<div class="empty">No Day OFF calls in this payroll month.</div>';
-  $('payDayOffDetails').classList.toggle('hidden',!events.length);
+  const dayOff=$('payDayOffDetails');
+  if(dayOff){
+    dayOff.innerHTML=events.length?events.map(ev=>`<div class="pay-dayoff-row"><div class="pay-dayoff-main"><b>${esc(displayDate(ev.date))}</b><div class="small">${esc(dayOffEventLabel(ev))}</div></div></div>`).join(''):'<div class="empty">No Day OFF calls in this payroll month.</div>';
+    dayOff.classList.toggle('hidden',!events.length);
+  }
   let fx=null;
   if(cur){
     try{fx=frozen?.conversionCurrency===cur&&frozen.fx?.rate?frozen.fx:monthRate(month,p.currency||'MAD',cur,true)}catch{fx=null}
     if(token!==payrollRenderToken)return;
-    $('payTotalMain').textContent=fx?.rate?moneyCurrency(payable*fx.rate,cur):'';
+    if($('payTotalMain'))$('payTotalMain').textContent=fx?.rate?moneyCurrency(payable*fx.rate,cur):'';
   }
-  return{projection:p,fx,regime:'universal',currency:p.currency||displayCur,conversionCurrency:cur,tripCashHtml:$('payTripCash').innerHTML};
+  return{projection:p,fx,regime:'universal',currency:p.currency||displayCur,conversionCurrency:cur,tripCashHtml:$('payTripCash')?.innerHTML||''};
 }
 
 /* Expiry / validity tracking */
@@ -5633,19 +5637,33 @@ function tripDisplayMoney(t){
   };
 }
 function renderTrips(){
-  if(selectedSummary?.dataset.detailKind==='trip')closeDetail();
-  updateCurrencyUI();
-  const saved=load(TRIPS_KEY).sort((a,b)=>String(b.start).localeCompare(String(a.start))),sourceEntries=saved.length?PilotLogEngine.operationalTrips():[],ts=PilotLogEngine.savedTrips(saved,sourceEntries),sourceLookup=buildTripEntryLookup(sourceEntries);
-  tripRowsForView=new Map(ts.map(t=>[t.id,t]));
-  tripEntryLookup=sourceLookup;
-  tripChargeLabels=new Map(sourceEntries.map(f=>[f.id,tripChargeLabel(f)]));
-  // Main cards: Name, dates, Total Payable Time, Amount — no "Saved Layovers" label (§01).
-  $('tripList').innerHTML=ts.length?ts.map(t=>{
-    const m=tripDisplayMoney(t);
-    const moneyLine=m.payableMoneyText?`<br><span class="small">${esc(m.payableMoneyText)}</span>`:'';
-    const cashLine=m.cashPart?`<br><span class="small">${esc(m.cashPart)}</span>`:'';
-    return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${esc(m.payableText||fmt(m.payableMins))}</b>${moneyLine}${cashLine}</div></div>`;
-  }).join(''):'<div class="empty">No layovers yet.</div>';
+  try{
+    if(selectedSummary?.dataset.detailKind==='trip')closeDetail();
+    updateCurrencyUI();
+    const list=$('tripList');if(!list)return;
+    const saved=load(TRIPS_KEY).sort((a,b)=>String(b.start).localeCompare(String(a.start))),sourceEntries=saved.length?PilotLogEngine.operationalTrips():[],ts=PilotLogEngine.savedTrips(saved,sourceEntries),sourceLookup=buildTripEntryLookup(sourceEntries);
+    tripRowsForView=new Map(ts.map(t=>[t.id,t]));
+    tripEntryLookup=sourceLookup;
+    tripChargeLabels=new Map(sourceEntries.map(f=>{
+      try{return [f.id,tripChargeLabel(f)]}catch{return [f.id,'']}
+    }));
+    // Main cards: Name, dates, Total Payable Time, Amount — no "Saved Layovers" label (§01).
+    list.innerHTML=ts.length?ts.map(t=>{
+      try{
+        const m=tripDisplayMoney(t);
+        const moneyLine=m.payableMoneyText?`<br><span class="small">${esc(m.payableMoneyText)}</span>`:'';
+        const cashLine=m.cashPart?`<br><span class="small">${esc(m.cashPart)}</span>`:'';
+        return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${esc(m.payableText||fmt(m.payableMins))}</b>${moneyLine}${cashLine}</div></div>`;
+      }catch(error){
+        console.error('renderTrips card failed',t?.id,error);
+        return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t?.id||'')}><div><b>LAYOVER</b><div class="small">Display unavailable</div></div></div>`;
+      }
+    }).join(''):'<div class="empty">No layovers yet.</div>';
+  }catch(error){
+    console.error('renderTrips failed',error);
+    const list=$('tripList');
+    if(list)list.innerHTML='<div class="empty">Layovers unavailable.</div>';
+  }
 }
 function renderReconciliationReview(){
   const box=$('reconciliationReview');if(!box)return;
@@ -6522,8 +6540,10 @@ document.addEventListener('DOMContentLoaded',async()=>{
       if($('tripEditId').value===id&&tripContent()===submittedForm){
         resetTrip();$('tripFormWrap').classList.add('hidden');$('addTripButton').setAttribute('aria-expanded','false');
       }
-      renderTrips();renderPayroll();scheduleAutoSync('trip-save');alert('Layover saved.');
-    }catch(error){alert('Layover save failed: '+error.message)}
+      renderTrips();
+      try{await renderPayroll()}catch(payError){console.error('renderPayroll after trip-save failed',payError);alert('Layover saved, but payroll refresh failed: '+(payError?.message||payError))}
+      scheduleAutoSync('trip-save');alert('Layover saved.');
+    }catch(error){console.error('Layover save failed',error);alert('Layover save failed: '+(error?.message||error))}
     finally{tripSaveActive=false}
   });
   $('screenshotFile').addEventListener('change',async e=>{
@@ -6733,7 +6753,22 @@ document.addEventListener('DOMContentLoaded',async()=>{
     b=e.target.closest('[data-delete-duty]');if(b){if(!confirm('Confirm to delete this duty?'))return;const victim=coreActivityRows().find(d=>d.id===b.dataset.deleteDuty);markCloudDeleted('activities',victim||b.dataset.deleteDuty,{manual:true});removeCoreActivities(d=>d.id===b.dataset.deleteDuty,{manual:true});reconcileAllDuties();renderDuty();await render();scheduleAutoSync('delete-duty');return}
     b=e.target.closest('[data-detail-kind]');if(b){toggleSummary(b);return}
     b=e.target.closest('[data-edit-trip]');if(b){closeDetail();const saved=load(TRIPS_KEY).find(x=>x.id===b.dataset.editTrip),t=tripRowsForView.get(b.dataset.editTrip);if(!t)return;if(isHistoricalLayover(t)){return}$('tripFormWrap').classList.remove('hidden');$('addTripButton').setAttribute('aria-expanded','true');tripForceLive=false;$('tripEditId').value=t.id;$('tripStations').value=t.stations||'';$('tripStart').value=t.start||'';$('tripEnd').value=t.end||'';$('tripCashAmount').value=Number(t.cashAmount||0)||'';$('tripCashCurrency').value=upper(t.cashCurrency||'USD');if($('tripPayslipInclusion'))$('tripPayslipInclusion').value=(t.universalLayover?.payslip==='excluded'||t.payslipInclusion==='outside'||t.paidOutsidePayslip)?'outside':'included';if($('tripNotReceived'))$('tripNotReceived').checked=!!t.notReceived;if($('tripPaidInCash'))$('tripPaidInCash').checked=!!t.paidInCash;if($('tripHoliday'))$('tripHoliday').checked=!!t.holiday;if($('tripOff'))$('tripOff').checked=!!t.off;$('tripRemarks').value=t.remarks||'';tripCalc();tripBaseline=tripContent();$('tripForm').scrollIntoView({behavior:'smooth',block:'start'});return}
-    b=e.target.closest('[data-delete-trip]');if(b){if(!confirm('Confirm to delete this trip?'))return;const rows=load(TRIPS_KEY),victim=rows.find(t=>t.id===b.dataset.deleteTrip);markCloudDeleted('trips',victim||b.dataset.deleteTrip,{manual:true});save(TRIPS_KEY,rows.filter(t=>t.id!==b.dataset.deleteTrip));renderTrips();scheduleAutoSync('delete-trip');return}    b=e.target.closest('[data-roster-action]');if(b){
+    b=e.target.closest('[data-delete-trip]');if(b){
+      if(!confirm('Confirm to delete this trip?'))return;
+      try{
+        const rows=load(TRIPS_KEY),victim=rows.find(t=>t.id===b.dataset.deleteTrip);
+        markCloudDeleted('trips',victim||b.dataset.deleteTrip,{manual:true});
+        save(TRIPS_KEY,rows.filter(t=>t.id!==b.dataset.deleteTrip));
+        await flushFlightStore();
+        renderTrips();
+        scheduleAutoSync('delete-trip');
+      }catch(error){
+        console.error('Layover delete failed',error);
+        alert('Layover delete failed: '+(error?.message||error));
+      }
+      return;
+    }
+    b=e.target.closest('[data-roster-action]');if(b){
       const r=rosterFlightRows().find(x=>x.id===b.dataset.rosterAction);if(!r)return;
       loadEntryToForm(coreActivityRows().find(x=>x.id===r.id)||r,{rosterActivity:true});setEntryReturnContext('rosterView',r.id);
       show('addView');

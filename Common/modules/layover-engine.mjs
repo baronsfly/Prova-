@@ -86,53 +86,67 @@ export function createLayoverEngine({
   }
 
   function includedForWindow(start, end){
-    const rows = typeof listIncludedActivities === 'function' ? listIncludedActivities(start, end) : [];
-    return fromCoreIncludedActivities(rows);
+    try{
+      const rows = typeof listIncludedActivities === 'function' ? listIncludedActivities(start, end) : [];
+      return fromCoreIncludedActivities(rows);
+    }catch(error){
+      console.error('layover includedForWindow failed', error);
+      return [];
+    }
   }
 
   function calculate(start, end, flags = {}, activities = null){
-    const cfg = currentSettings();
-    const acts = activities || includedForWindow(start, end);
-    const quantities = computeLayoverQuantities({
-      start,
-      end,
-      settings: cfg,
-      activities: acts,
-      flags,
-      helpers
-    });
-    if(!quantities) return null;
-    const payrollInput = toPayrollLayoverInput({start, end, ...flags, cashAmount: flags.cashAmount, cashCurrency: flags.cashCurrency}, quantities);
-    const payrollAmount = stubPayrollLayoverAmount(payrollInput, cfg);
-    return {quantities, payrollAmount, settings: cfg, projection: addLayoverProjectionView(quantities, payrollAmount, {currency: cfg.currency})};
+    try{
+      const cfg = currentSettings();
+      const acts = activities || includedForWindow(start, end);
+      const quantities = computeLayoverQuantities({
+        start,
+        end,
+        settings: cfg,
+        activities: acts,
+        flags,
+        helpers
+      });
+      if(!quantities) return null;
+      const payrollInput = toPayrollLayoverInput({start, end, ...flags, cashAmount: flags.cashAmount, cashCurrency: flags.cashCurrency}, quantities);
+      const payrollAmount = stubPayrollLayoverAmount(payrollInput, cfg);
+      return {quantities, payrollAmount, settings: cfg, projection: addLayoverProjectionView(quantities, payrollAmount, {currency: cfg.currency})};
+    }catch(error){
+      console.error('layover calculate failed', error);
+      throw error;
+    }
   }
 
   function buildRecord(input){
-    const cfg = currentSettings();
-    const result = calculate(input.start, input.end, {
-      notReceived: input.notReceived,
-      paidInCash: input.paidInCash,
-      holiday: input.holiday,
-      off: input.off,
-      cashAmount: input.cashAmount,
-      cashCurrency: input.cashCurrency
-    }, input.activities);
-    if(!result) return null;
-    return toPersistedTripRecord({
-      existing: input.existing || null,
-      id: input.id,
-      createdDate: input.createdDate,
-      base: input.base,
-      stations: input.stations,
-      start: input.start,
-      end: input.end,
-      remarks: input.remarks,
-      cashAmount: input.cashAmount,
-      cashCurrency: input.cashCurrency,
-      quantities: result.quantities,
-      payrollAmount: result.payrollAmount,
-      stamp: stamp || ((row) => row)
-    });
+    try{
+      const result = calculate(input.start, input.end, {
+        notReceived: input.notReceived,
+        paidInCash: input.paidInCash,
+        holiday: input.holiday,
+        off: input.off,
+        cashAmount: input.cashAmount,
+        cashCurrency: input.cashCurrency
+      }, input.activities);
+      if(!result) return null;
+      return toPersistedTripRecord({
+        existing: input.existing || null,
+        id: input.id,
+        createdDate: input.createdDate,
+        base: input.base,
+        stations: input.stations,
+        start: input.start,
+        end: input.end,
+        remarks: input.remarks,
+        cashAmount: input.cashAmount,
+        cashCurrency: input.cashCurrency,
+        quantities: result.quantities,
+        payrollAmount: result.payrollAmount,
+        stamp: stamp || ((row) => row)
+      });
+    }catch(error){
+      console.error('layover buildRecord failed', error);
+      throw error;
+    }
   }
 
   function listSaved(){

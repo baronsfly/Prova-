@@ -42,30 +42,45 @@ function overlapMinutes(a0, a1, b0, b1){
   return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0)) / 60000;
 }
 
+/** Call a Core clock/credit helper; on throw treat as missing (zero deduction). */
+function safeHelperCall(fn, activity, warnings, code){
+  if(typeof fn !== 'function') return undefined;
+  try{
+    return fn(activity);
+  }catch{
+    if(Array.isArray(warnings)) warnings.push(code || 'helperFailed');
+    return undefined;
+  }
+}
+
 /**
  * Included activity → deduction minutes for the layover window.
  * Core supplies activities; Layover only reads clocks / credit fields.
+ * Helper throws never abort Save — zero that bucket and record a warning.
  */
 function activityDeductionMinutes(activity, startMs, endMs, deduct, helpers = {}){
-  const out = {credit: 0, flight: 0, duty: 0};
+  const out = {credit: 0, flight: 0, duty: 0, warnings: []};
   if(!activity) return out;
-  const entryStart = helpers.entryStartMs?.(activity);
-  const entryEnd = helpers.entryEndMs?.(activity);
+  const entryStart = safeHelperCall(helpers.entryStartMs, activity, out.warnings, 'helperFailed');
+  const entryEnd = safeHelperCall(helpers.entryEndMs, activity, out.warnings, 'helperFailed');
   const overlaps = Number.isFinite(entryStart) && Number.isFinite(entryEnd)
     ? entryEnd > startMs && entryStart < endMs
     : String(activity.date || '') >= String(helpers.startDate || '') && String(activity.date || '') <= String(helpers.endDate || '');
   if(!overlaps) return out;
 
-  if(deduct.flight && helpers.isFlight?.(activity)){
-    const blockStart = helpers.blockStartMs?.(activity) ?? entryStart;
-    const blockEnd = helpers.blockEndMs?.(activity) ?? entryEnd;
-    if(Number.isFinite(blockStart) && Number.isFinite(blockEnd) && blockEnd > blockStart){
-      out.flight = Math.round(overlapMinutes(startMs, endMs, blockStart, blockEnd));
+  if(deduct.flight){
+    const flight = safeHelperCall(helpers.isFlight, activity, out.warnings, 'helperFailed');
+    if(flight){
+      const blockStart = safeHelperCall(helpers.blockStartMs, activity, out.warnings, 'helperFailed') ?? entryStart;
+      const blockEnd = safeHelperCall(helpers.blockEndMs, activity, out.warnings, 'helperFailed') ?? entryEnd;
+      if(Number.isFinite(blockStart) && Number.isFinite(blockEnd) && blockEnd > blockStart){
+        out.flight = Math.round(overlapMinutes(startMs, endMs, blockStart, blockEnd));
+      }
     }
   }
   if(deduct.duty){
-    const dutyStart = helpers.dutyStartMs?.(activity) ?? entryStart;
-    const dutyEnd = helpers.dutyEndMs?.(activity) ?? entryEnd;
+    const dutyStart = safeHelperCall(helpers.dutyStartMs, activity, out.warnings, 'helperFailed') ?? entryStart;
+    const dutyEnd = safeHelperCall(helpers.dutyEndMs, activity, out.warnings, 'helperFailed') ?? entryEnd;
     if(Number.isFinite(dutyStart) && Number.isFinite(dutyEnd) && dutyEnd > dutyStart){
       out.duty = Math.round(overlapMinutes(startMs, endMs, dutyStart, dutyEnd));
     }else if(Number(activity.totalDuty) > 0){
@@ -73,7 +88,8 @@ function activityDeductionMinutes(activity, startMs, endMs, deduct, helpers = {}
     }
   }
   if(deduct.credit){
-    const credit = Number(helpers.creditMinutes?.(activity) ?? activity.credit ?? 0);
+    const creditRaw = safeHelperCall(helpers.creditMinutes, activity, out.warnings, 'helperFailed');
+    const credit = Number(creditRaw ?? activity.credit ?? 0);
     if(credit > 0) out.credit = Math.round(credit);
   }
   return out;
@@ -85,7 +101,10 @@ function mergeDeductionMinutes(rows){
   let total = 0;
   const perActivity = [];
   for(const row of rows){
-    const best = Math.max(row.credit || 0, row.flight || 0, row.duty || 0);
+    const credit = Number(row.creditMinutes ?? row.credit ?? 0) || 0;
+    const flight = Number(row.flightMinutes ?? row.flight ?? 0) || 0;
+    const duty = Number(row.dutyMinutes ?? row.duty ?? 0) || 0;
+    const best = Math.max(credit, flight, duty);
     if(best > 0){
       total += best;
       perActivity.push({...row, deducted: best});
@@ -158,6 +177,7 @@ export function computeLayoverQuantities({
       startDate,
       endDate
     });
+    if(parts.warnings?.length) warnings.push(...parts.warnings);
     return {
       id: activity.id,
       date: activity.date || '',
