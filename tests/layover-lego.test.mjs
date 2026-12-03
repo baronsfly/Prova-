@@ -258,3 +258,27 @@ test('buildRecord survives helper boom via safe deductions',()=>{
   assert.equal(trip.id,'t-boom');
   assert.equal(trip.trip,1440);
 });
+
+test('buildRecord edit upsert keeps the same trip id',()=>{
+  const engine=createLayoverEngine({
+    settings:()=>({enabled:true,paidBy:'hours',rate:25,currency:'MAD'}),
+    currency:()=>'MAD',
+    listIncludedActivities:()=>[],
+    stamp:row=>row
+  });
+  const existing={
+    id:'trip-edit-1',createdDate:'2026-12-01',base:'CMN',stations:'TNG',
+    start:'2026-12-21T08:00',end:'2026-12-22T08:00',trip:1440,duty:0,layover:1440,remarks:'was'
+  };
+  const updated=engine.buildRecord({
+    existing,id:existing.id,createdDate:'2026-12-99',base:'CMN',stations:'BCN',
+    start:'2026-12-21T09:00',end:'2026-12-22T09:00',remarks:'now',
+    notReceived:true
+  });
+  assert.ok(updated);
+  assert.equal(updated.id,'trip-edit-1');
+  assert.equal(updated.stations,'BCN');
+  assert.equal(updated.remarks,'now');
+  assert.equal(updated.notReceived,true);
+  assert.equal(updated.createdDate,'2026-12-01');
+});

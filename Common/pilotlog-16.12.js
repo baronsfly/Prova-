@@ -1540,6 +1540,39 @@ function tripCalc(){
   return tripPreview;
 }
 function tripStartDateFromValue(v){return String(v||'').slice(0,10)}
+function tripDatetimeLocal(v){
+  const s=String(v||'').trim();
+  if(!s)return '';
+  const m=s.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  return m?m[1]:s.slice(0,16);
+}
+function closeTripForm(){
+  resetTrip();
+  $('tripFormWrap')?.classList.add('hidden');
+  $('addTripButton')?.setAttribute('aria-expanded','false');
+}
+function fillTripFormForEdit(trip){
+  if(!trip)return false;
+  $('tripFormWrap').classList.remove('hidden');
+  $('addTripButton').setAttribute('aria-expanded','true');
+  tripForceLive=false;
+  // Keep the stored trip id — Edit→Save must upsert, never mint a new id.
+  $('tripEditId').value=String(trip.id||'');
+  $('tripStations').value=trip.stations||'';
+  $('tripStart').value=tripDatetimeLocal(trip.start);
+  $('tripEnd').value=tripDatetimeLocal(trip.end);
+  $('tripCashAmount').value=Number(trip.cashAmount||0)||'';
+  $('tripCashCurrency').value=upper(trip.cashCurrency||'USD');
+  if($('tripPayslipInclusion'))$('tripPayslipInclusion').value=(trip.universalLayover?.payslip==='excluded'||trip.payslipInclusion==='outside'||trip.paidOutsidePayslip)?'outside':'included';
+  if($('tripNotReceived'))$('tripNotReceived').checked=!!trip.notReceived;
+  if($('tripPaidInCash'))$('tripPaidInCash').checked=!!trip.paidInCash;
+  if($('tripHoliday'))$('tripHoliday').checked=!!trip.holiday;
+  if($('tripOff'))$('tripOff').checked=!!trip.off;
+  $('tripRemarks').value=trip.remarks||'';
+  tripCalc();
+  tripBaseline=tripContent();
+  return true;
+}
 async function refreshPendingTripFx(){return {changed:false,failed:0}}
 function resetTrip(){
   tripPreview=null;tripForceLive=false;
@@ -3466,7 +3499,8 @@ function setExpiryEditorLocked(locked){
 }
 let expiryBaseline='',tripBaseline='';
 function formContent(id){
-  return JSON.stringify([...$(id).elements].filter(el=>el.id&&el.type!=='button'&&el.type!=='submit'&&el.type!=='file').map(el=>[el.id,el.value]));
+  // Checkboxes/radios must use checked — .value alone misses Not Received / Paid in Cash / Holiday / OFF edits.
+  return JSON.stringify([...$(id).elements].filter(el=>el.id&&el.type!=='button'&&el.type!=='submit'&&el.type!=='file').map(el=>[el.id,(el.type==='checkbox'||el.type==='radio')?!!el.checked:el.value]));
 }
 function expiryContent(){return formContent('expiryForm')+expiryPendingPhotoData}
 function tripContent(){return formContent('tripForm')}
@@ -6507,9 +6541,10 @@ document.addEventListener('DOMContentLoaded',async()=>{
     if(tripSaveActive)return;
     tripSaveActive=true;
     try{
-      const editId=$('tripEditId').value;
-      if(editId&&tripBaseline===tripContent()){resetTrip();return}
-      const rows=load(TRIPS_KEY),id=editId||makeId(),index=rows.findIndex(row=>row.id===id);
+      const editId=String($('tripEditId')?.value||'').trim();
+      // Unchanged edit: close cleanly — never leave a blank Add form with tripEditId cleared.
+      if(editId&&tripBaseline===tripContent()){closeTripForm();return}
+      const rows=load(TRIPS_KEY),id=editId||makeId(),index=rows.findIndex(row=>String(row.id)===String(id));
       const existing=index>=0?rows[index]:null;
       if(existing&&isHistoricalLayover(existing)){
         return;
@@ -6531,14 +6566,15 @@ document.addEventListener('DOMContentLoaded',async()=>{
         off:flags.off
       });
       if(!trip)return alert('Enter a valid Layover start and Layover end.');
+      trip.id=id;
       $('tripEditId').value=id;
       const submittedForm=tripContent();
       if(index>=0)rows[index]=trip;else rows.push(trip);
       save(TRIPS_KEY,rows);
       markCloudEdited('trips',trip,existing?'edit':'create');
       await flushFlightStore();
-      if($('tripEditId').value===id&&tripContent()===submittedForm){
-        resetTrip();$('tripFormWrap').classList.add('hidden');$('addTripButton').setAttribute('aria-expanded','false');
+      if(String($('tripEditId').value)===String(id)&&tripContent()===submittedForm){
+        closeTripForm();
       }
       renderTrips();
       try{await renderPayroll()}catch(payError){console.error('renderPayroll after trip-save failed',payError);alert('Layover saved, but payroll refresh failed: '+(payError?.message||payError))}
@@ -6752,7 +6788,19 @@ document.addEventListener('DOMContentLoaded',async()=>{
     b=e.target.closest('[data-edit-roster-duty]');if(b){openRosterDutyModule(b.dataset.editRosterDuty);return}
     b=e.target.closest('[data-delete-duty]');if(b){if(!confirm('Confirm to delete this duty?'))return;const victim=coreActivityRows().find(d=>d.id===b.dataset.deleteDuty);markCloudDeleted('activities',victim||b.dataset.deleteDuty,{manual:true});removeCoreActivities(d=>d.id===b.dataset.deleteDuty,{manual:true});reconcileAllDuties();renderDuty();await render();scheduleAutoSync('delete-duty');return}
     b=e.target.closest('[data-detail-kind]');if(b){toggleSummary(b);return}
-    b=e.target.closest('[data-edit-trip]');if(b){closeDetail();const saved=load(TRIPS_KEY).find(x=>x.id===b.dataset.editTrip),t=tripRowsForView.get(b.dataset.editTrip);if(!t)return;if(isHistoricalLayover(t)){return}$('tripFormWrap').classList.remove('hidden');$('addTripButton').setAttribute('aria-expanded','true');tripForceLive=false;$('tripEditId').value=t.id;$('tripStations').value=t.stations||'';$('tripStart').value=t.start||'';$('tripEnd').value=t.end||'';$('tripCashAmount').value=Number(t.cashAmount||0)||'';$('tripCashCurrency').value=upper(t.cashCurrency||'USD');if($('tripPayslipInclusion'))$('tripPayslipInclusion').value=(t.universalLayover?.payslip==='excluded'||t.payslipInclusion==='outside'||t.paidOutsidePayslip)?'outside':'included';if($('tripNotReceived'))$('tripNotReceived').checked=!!t.notReceived;if($('tripPaidInCash'))$('tripPaidInCash').checked=!!t.paidInCash;if($('tripHoliday'))$('tripHoliday').checked=!!t.holiday;if($('tripOff'))$('tripOff').checked=!!t.off;$('tripRemarks').value=t.remarks||'';tripCalc();tripBaseline=tripContent();$('tripForm').scrollIntoView({behavior:'smooth',block:'start'});return}
+    b=e.target.closest('[data-edit-trip]');if(b){
+      closeDetail();
+      const editKey=String(b.dataset.editTrip||'');
+      const saved=load(TRIPS_KEY).find(x=>String(x.id)===editKey);
+      const view=tripRowsForView.get(b.dataset.editTrip)||tripRowsForView.get(editKey);
+      const t=saved||view;
+      if(!t)return;
+      if(isHistoricalLayover(t)){return}
+      // Prefer DB row so tripEditId matches the collection key used on Save upsert.
+      fillTripFormForEdit(saved||t);
+      $('tripForm').scrollIntoView({behavior:'smooth',block:'start'});
+      return;
+    }
     b=e.target.closest('[data-delete-trip]');if(b){
       if(!confirm('Confirm to delete this trip?'))return;
       try{
