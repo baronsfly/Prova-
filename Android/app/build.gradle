@@ -52,9 +52,3 @@ try {
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }
-
-def generateNexaAssets = tasks.register('generateNexaAssets', Exec) {
-    workingDir rootProject.projectDir.parentFile
-    commandLine 'node', 'scripts/build.mjs', 'android'
-}
-tasks.named('preBuild').configure { dependsOn generateNexaAssets }
