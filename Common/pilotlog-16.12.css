@@ -575,8 +575,9 @@ button:active,.filebtn:active{transform:translateY(1px)}
    v5.10.0 — Expiry workflow + Payroll cleanup
    ===================================================================== */
 
-/* PAYROLL */
-.payroll-month-field input[type="month"]{
+/* PAYROLL + Roster month selectors (shared chrome) */
+.payroll-month-field input[type="month"],
+.roster-month-row input[type="month"]{
   -webkit-appearance:auto;
   appearance:auto;
   border:0;
@@ -590,8 +591,10 @@ button:active,.filebtn:active{transform:translateY(1px)}
   color:var(--pl-navy);
   padding:16px 8px;
 }
-.payroll-month-field input[type="month"]::-webkit-calendar-picker-indicator{opacity:1;cursor:pointer}
-.payroll-month-field input[type="month"]:focus{
+.payroll-month-field input[type="month"]::-webkit-calendar-picker-indicator,
+.roster-month-row input[type="month"]::-webkit-calendar-picker-indicator{opacity:1;cursor:pointer}
+.payroll-month-field input[type="month"]:focus,
+.roster-month-row input[type="month"]:focus{
   border-color:#8aa9c6;
   box-shadow:none;
   background:rgba(234,242,251,.28);
@@ -897,26 +900,6 @@ button:active,.filebtn:active{transform:translateY(1px)}
    v11.9 — Roster calendar positioning, month selector, block summaries,
            and Payroll result alignment
    ===================================================================== */
-.roster-month-row input[type="month"]{
-  -webkit-appearance:auto;
-  appearance:auto;
-  border:0;
-  border-top:1px solid var(--pl-line-strong);
-  border-bottom:1px solid var(--pl-line-strong);
-  border-radius:0;
-  background:transparent;
-  box-shadow:none;
-  text-align:center;
-  font-weight:760;
-  color:var(--pl-navy);
-  padding:16px 8px;
-}
-.roster-month-row input[type="month"]::-webkit-calendar-picker-indicator{opacity:1;cursor:pointer}
-.roster-month-row input[type="month"]:focus{
-  border-color:#8aa9c6;
-  box-shadow:none;
-  background:rgba(234,242,251,.28);
-}
 .roster-calendar-day{position:relative;padding-top:23px}
 .roster-day-number{position:absolute;top:6px;left:5px;margin:0;line-height:1}
 .roster-day-events{min-height:0}

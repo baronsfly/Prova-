@@ -1,5 +1,7 @@
 // Roster alarm plan. Stored and scheduled outside Core. No business records are written here.
 
+import {stationsMatch} from './acars-flt-log.mjs';
+
 const ICONS={
   Flight:'airplane',
   Simulator:'display',
@@ -65,20 +67,6 @@ function uuidFromSeed(seed){
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;
 }
 
-function samePlace(left,right,lookup){
-  const a=String(left||'').trim().toUpperCase();
-  const b=String(right||'').trim().toUpperCase();
-  if(!a||!b)return false;
-  if(a===b)return true;
-  const ids=code=>{
-    const rec=lookup?.(code);
-    return new Set([code,rec?.iata,rec?.icao].filter(Boolean).map(x=>String(x).toUpperCase()));
-  };
-  const leftIds=ids(a);
-  for(const id of ids(b))if(leftIds.has(id))return true;
-  return false;
-}
-
 function localLabel(epoch,timeZone){
   try{
     return new Intl.DateTimeFormat('en-GB',{timeZone:timeZone||'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(epoch));
@@ -97,7 +85,7 @@ export function planRosterAlarms({rows,month,homeBase,leadMinutes,secondLeadMinu
     if(String(row?.date||'').slice(0,7)!==month)continue;
     const duty=row.dutyType||'Duty';
     if(SKIP.has(duty))continue;
-    const zone=row.dep&&!samePlace(row.dep,home,lookup)?(lookup?.(String(row.dep).toUpperCase())?.tz||homeZone):homeZone;
+    const zone=row.dep&&!stationsMatch(row.dep,home,lookup)?(lookup?.(String(row.dep).toUpperCase())?.tz||homeZone):homeZone;
     const report=zuluToUtc(row.date,row.onDuty||'');
     let fire=null;
     if(manual){

@@ -232,6 +232,68 @@ function inferScreenshotRoute(flightNo){
    .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
   return candidates.length?{dep:upper(candidates[0].dep),arr:upper(candidates[0].arr)}:{dep:'',arr:''};
 }
+function flightParserNote(route,style){
+  if(style==='smart'){
+    return(!route.dep||!route.arr)
+      ?'Smart Cell Scan • complete From/To and clipped times.'
+      :'Smart Cell Scan • complete clipped times.';
+  }
+  return(!route.dep||!route.arr)?'Complete From/To.':'';
+}
+function appendClassifiedCellLines(rows,{date,lines,lineText,style,positioningRe}){
+  const note=style==='smart'?'Smart Cell Scan':undefined;
+  const pushEntries=(dutyType,text,times,extra={})=>rows.push(makeScreenshotRow({
+    target:'entries',date,dutyType,
+    start:times[0]||'',end:times[1]||'',
+    remarks:text,rawText:text,
+    ...extra,
+    ...(note?{parserNote:note}:{})
+  }));
+  for(const line of lines){
+    const text=lineText(line),txt=upper(text),flights=gridLineFlightNos(txt),times=screenshotTimes(txt);
+    if(flights.length){
+      flights.forEach((flightNo,i)=>{
+        const route=inferScreenshotRoute(flightNo);
+        rows.push(makeScreenshotRow({
+          target:'roster',date,dutyType:'Flight',flightNo,
+          dep:route.dep,arr:route.arr,
+          start:times[Math.min(i,times.length-1)]||'',end:'',
+          remarks:text,rawText:text,
+          parserNote:flightParserNote(route,style)
+        }));
+      });
+      continue;
+    }
+    if(positioningRe.test(txt)){
+      const airports=screenshotAirports(txt);
+      pushEntries('Positioning',text,times,{dep:airports[0]||'',arr:airports[1]||''});
+      continue;
+    }
+    if(/\bHSBY\b|\bSTBY\b|STANDBY/.test(txt)){
+      const airports=screenshotAirports(txt);
+      pushEntries('Standby',text,times,{dep:airports[0]||''});
+      continue;
+    }
+    if(/\bSIM\b|SIMULATOR|FSTD|FFS/.test(txt)){
+      const airports=screenshotAirports(txt);
+      pushEntries('Simulator',text,times,{dep:airports[0]||''});
+      continue;
+    }
+    if(/\bGRT\b|\bCRM\b|\bSMS\b|\bSEP\b|\bDGR\b|\bAVSEC\b|FIRST\s*AID|\bUPRT\b|GROUND\s*COURSE|COURSE/.test(txt)){
+      pushEntries('Ground Duty',text,times);
+    }
+  }
+}
+function dedupeScreenshotRows(rows,{withRemarks=false}={}){
+  const seen=new Set();
+  return rows.filter(r=>{
+    const parts=[r.target,r.date,r.dutyType,r.flightNo,r.dep,r.arr,r.start,r.end];
+    if(withRemarks)parts.push(r.remarks);
+    const k=parts.join('|');
+    if(seen.has(k))return false;
+    seen.add(k);return true;
+  });
+}
 function gridCellRows(date,cellWords){
   if(!cellWords.length)return[];
   const lines=screenshotWordLines(cellWords),
@@ -247,64 +309,10 @@ function gridCellRows(date,cellWords){
     })];
   }
 
-  for(const line of lines){
-    const txt=upper(line.text),flights=gridLineFlightNos(txt),times=screenshotTimes(txt);
-
-    if(flights.length){
-      flights.forEach((flightNo,i)=>{
-        const route=inferScreenshotRoute(flightNo);
-        rows.push(makeScreenshotRow({
-          target:'roster',date,dutyType:'Flight',flightNo,
-          dep:route.dep,arr:route.arr,
-          start:times[Math.min(i,times.length-1)]||'',end:'',
-          remarks:line.text,rawText:line.text,
-          parserNote:(!route.dep||!route.arr)?'Complete From/To.':''
-        }));
-      });
-      continue;
-    }
-
-    if(/\bDHP\b|\bDHD\b|DEADHEAD/.test(txt)){
-      const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({
-        target:'entries',date,dutyType:'Positioning',
-        dep:airports[0]||'',arr:airports[1]||'',
-        start:times[0]||'',end:times[1]||'',
-        remarks:line.text,rawText:line.text
-      }));
-      continue;
-    }
-
-    if(/\bHSBY\b|\bSTBY\b|STANDBY/.test(txt)){
-      const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({
-        target:'entries',date,dutyType:'Standby',
-        dep:airports[0]||'',
-        start:times[0]||'',end:times[1]||'',
-        remarks:line.text,rawText:line.text
-      }));
-      continue;
-    }
-
-    if(/\bSIM\b|SIMULATOR|FSTD|FFS/.test(txt)){
-      const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({
-        target:'entries',date,dutyType:'Simulator',
-        dep:airports[0]||'',
-        start:times[0]||'',end:times[1]||'',
-        remarks:line.text,rawText:line.text
-      }));
-      continue;
-    }
-
-    if(/\bGRT\b|\bCRM\b|\bSMS\b|\bSEP\b|\bDGR\b|\bAVSEC\b|FIRST\s*AID|\bUPRT\b|GROUND\s*COURSE|COURSE/.test(txt)){
-      rows.push(makeScreenshotRow({
-        target:'entries',date,dutyType:'Ground Duty',
-        start:times[0]||'',end:times[1]||'',
-        remarks:line.text,rawText:line.text
-      }));
-    }
-  }
+  appendClassifiedCellLines(rows,{
+    date,lines,lineText:l=>l.text,style:'grid',
+    positioningRe:/\bDHP\b|\bDHD\b|DEADHEAD/
+  });
 
   // If we understood at least one activity, keep the original OCR in Remarks
   // of those rows. Missing fields will be highlighted in Review.
@@ -332,12 +340,7 @@ function parseCrewScheduleGrid(layout,text){
   rows.forEach((row,rowIndex)=>row.headers.forEach((h,i)=>{
     out.push(...gridCellRows(h.date,crewScheduleCellWords(words,row,rowIndex,rows,i,footerY)));
   }));
-  const seen=new Set();
-  return out.filter(r=>{
-    const k=[r.target,r.date,r.dutyType,r.flightNo,r.dep,r.arr,r.start,r.end].join('|');
-    if(seen.has(k))return false;
-    seen.add(k);return true;
-  });
+  return dedupeScreenshotRows(out);
 }
 function crewScheduleUnparsedRows(layout,text){
   const words=screenshotBlockWords(layout?.blocks||[]);
@@ -405,38 +408,10 @@ function gridCellTextRows(date,text){
     return[makeScreenshotRow({target:'duty',date,dutyType:'Day Off',remarks:raw.slice(0,220),rawText:raw,parserNote:'Smart Cell Scan'})];
   }
 
-  for(const line of lines){
-    const txt=upper(line),flightNos=gridLineFlightNos(txt),times=screenshotTimes(txt);
-    if(flightNos.length){
-      flightNos.forEach((flightNo,i)=>{
-        const route=inferScreenshotRoute(flightNo);
-        rows.push(makeScreenshotRow({
-          target:'roster',date,dutyType:'Flight',flightNo,dep:route.dep,arr:route.arr,
-          start:times[Math.min(i,times.length-1)]||'',end:'',remarks:line,rawText:line,
-          parserNote:(!route.dep||!route.arr)?'Smart Cell Scan • complete From/To and clipped times.':'Smart Cell Scan • complete clipped times.'
-        }));
-      });
-      continue;
-    }
-    if(/\bDHD\b|DEADHEAD/.test(txt)){
-      const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Positioning',dep:airports[0]||'',arr:airports[1]||'',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
-      continue;
-    }
-    if(/\bHSBY\b|\bSTBY\b|STANDBY/.test(txt)){
-      const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Standby',dep:airports[0]||'',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
-      continue;
-    }
-    if(/\bSIM\b|SIMULATOR|\bFSTD\b|\bFFS\b/.test(txt)){
-      const airports=screenshotAirports(txt);
-      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Simulator',dep:airports[0]||'',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
-      continue;
-    }
-    if(/\bGRT\b|\bCRM\b|\bSMS\b|\bSEP\b|\bDGR\b|\bAVSEC\b|FIRST\s*AID|\bUPRT\b|GROUND\s*COURSE|COURSE/.test(txt)){
-      rows.push(makeScreenshotRow({target:'entries',date,dutyType:'Ground Duty',start:times[0]||'',end:times[1]||'',remarks:line,rawText:line,parserNote:'Smart Cell Scan'}));
-    }
-  }
+  appendClassifiedCellLines(rows,{
+    date,lines,lineText:l=>l,style:'smart',
+    positioningRe:/\bDHD\b|DEADHEAD/
+  });
 
   if(rows.length)return rows;
   if(smartCellUsefulText(raw)){
@@ -447,11 +422,7 @@ function gridCellTextRows(date,text){
 function parseSmartCrewScheduleCells(cells){
   const out=[];
   (cells||[]).forEach(cell=>out.push(...gridCellTextRows(cell.date,cell.text)));
-  const seen=new Set();
-  return out.filter(r=>{
-    const k=[r.target,r.date,r.dutyType,r.flightNo,r.dep,r.arr,r.start,r.end,r.remarks].join('|');
-    if(seen.has(k))return false;seen.add(k);return true;
-  });
+  return dedupeScreenshotRows(out,{withRemarks:true});
 }
-return {normalizeScreenshotDate,normalizeOcrTime,classifyScreenshotDuty,screenshotFlightNumbers,screenshotRoutes,screenshotTimes,screenshotAirports,ocrDateMatches,screenshotMissingFields,screenshotRowReady,makeScreenshotRow,screenshotReviewSummaryData,screenshotBlockWords,screenshotWordLines,crewScheduleYear,crewScheduleDefaultMonth,cleanOcrToken,crewScheduleDateHeaders,clusterCrewHeaderRows,crewScheduleFooterY,crewScheduleCellWords,gridLineFlightNos,inferScreenshotRoute,gridCellRows,parseCrewScheduleGrid,crewScheduleUnparsedRows,crewScheduleCellRects,smartCellUsefulText,gridCellTextRows,parseSmartCrewScheduleCells};
+return {normalizeScreenshotDate,normalizeOcrTime,classifyScreenshotDuty,screenshotFlightNumbers,screenshotRoutes,screenshotTimes,screenshotAirports,ocrDateMatches,screenshotMissingFields,screenshotRowReady,makeScreenshotRow,screenshotReviewSummaryData,screenshotBlockWords,screenshotWordLines,crewScheduleYear,crewScheduleDefaultMonth,cleanOcrToken,crewScheduleDateHeaders,clusterCrewHeaderRows,crewScheduleFooterY,crewScheduleCellWords,gridLineFlightNos,inferScreenshotRoute,gridCellRows,parseCrewScheduleGrid,crewScheduleUnparsedRows,crewScheduleCellRects,smartCellUsefulText,gridCellTextRows,parseSmartCrewScheduleCells,dedupeScreenshotRows};
 }

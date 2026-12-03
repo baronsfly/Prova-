@@ -45,7 +45,7 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.14';
+const APP_VERSION='18.15';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -2202,6 +2202,7 @@ function gridLineFlightNos(line){return screenshotGrid.gridLineFlightNos(line)}
 function inferScreenshotRoute(flightNo){return screenshotGrid.inferScreenshotRoute(flightNo)}
 function gridCellRows(date,cellWords){return screenshotGrid.gridCellRows(date,cellWords)}
 function parseCrewScheduleGrid(layout,text){return screenshotGrid.parseCrewScheduleGrid(layout,text)}
+function dedupeScreenshotRows(rows,options){return screenshotGrid.dedupeScreenshotRows(rows,options)}
 
 
 function crewScheduleUnparsedRows(layout,text){return screenshotGrid.crewScheduleUnparsedRows(layout,text)}
@@ -2340,12 +2341,7 @@ function parseScreenshotText(text){
   }
 
   // Remove exact duplicate review rows.
-  const seen=new Set();
-  return rows.filter(r=>{
-    const k=[r.target,r.date,r.dutyType,r.flightNo,r.dep,r.arr,r.start,r.end].join('|');
-    if(seen.has(k))return false;
-    seen.add(k);return true;
-  });
+  return dedupeScreenshotRows(rows);
 }
 function renderScreenshotReview(){
   const wrap=$('screenshotReviewWrap'),body=$('screenshotReviewBody'),summary=$('screenshotReviewSummary');
@@ -4941,13 +4937,16 @@ function activityDetails(row,kind,id){
     '<div class="list-actions">'+detailButton(kind,id,row.locked?'View / edit':'Edit')+
     (kind==='edit-flight'&&!row.locked?detailButton('delete-flight',id,'Delete','danger'):'')+'</div>';
 }
-function toggleSummary(button){
-  const same=button===selectedSummary;
+function closeTransientPanels(){
   closeDetail();
   if(flightOwner)closeFlightPanel();
   $('tripFormWrap').classList.add('hidden');
   $('addTripButton').setAttribute('aria-expanded','false');
   $('expiryEditorWrap').classList.add('hidden');
+}
+function toggleSummary(button){
+  const same=button===selectedSummary;
+  closeTransientPanels();
   if(same)return;
   const {detailKind:kind,detailId:id}=button.dataset;
   let html;
@@ -4983,11 +4982,7 @@ function show(id,options={}){
     placeFlightPanel(entryReturnContext?.view||flightOwner);
     return;
   }
-  closeDetail();
-  if(flightOwner)closeFlightPanel();
-  $('tripFormWrap').classList.add('hidden');
-  $('addTripButton').setAttribute('aria-expanded','false');
-  $('expiryEditorWrap').classList.add('hidden');
+  closeTransientPanels();
 
   if(!$('addView').classList.contains('hidden')&&id!=='addView'&&formUserEdited)saveEntryDraft();
 
