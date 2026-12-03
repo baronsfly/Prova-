@@ -1,10 +1,11 @@
 {
   "name": "nexa-desktop",
   "productName": "NexA",
-  "version": "18.6",
+  "version": "18.7",
   "private": true,
-  "main": "main.js",
+  "main": "desktop-entry.js",
   "scripts": {
+    "prestart": "node ../scripts/build.mjs web",
     "start": "electron ."
   },
   "devDependencies": {

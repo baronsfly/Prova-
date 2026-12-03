@@ -1,0 +1,35 @@
+{
+  "workspaces": {
+    ".": {
+      "entry": [
+        "Common/pilotlog-16.12.js",
+        "Common/sw-16.12.js",
+        "Common/src/native.js",
+        "scripts/*.mjs",
+        "tests/*.mjs",
+        "quality/*.mjs",
+        "quality/dependencies.cjs"
+      ],
+      "project": [
+        "Common/**/*.{mjs,js}",
+        "!Common/vendor/**",
+        "scripts/*.mjs",
+        "tests/*.mjs",
+        "quality/*.{cjs,mjs}"
+      ],
+      "ignoreDependencies": [
+        "dependency-cruiser",
+        "jscpd"
+      ]
+    },
+    "Desktop": {
+      "entry": [
+        "desktop-entry.js",
+        "preload.js"
+      ],
+      "project": [
+        "*.js"
+      ]
+    }
+  }
+}

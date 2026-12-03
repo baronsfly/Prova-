@@ -1,0 +1,194 @@
+/**
+ * Layover LEGO facade — one write path, one calc engine, one final quantity value.
+ * Screens are read-only consumers; Payroll supplies money via stub/adapter.
+ */
+
+import {normalizeLayoverSettings, layoverFormVisibility, applyLayoverSettingsToPayrollConfig} from './layover-settings.mjs';
+import {computeLayoverQuantities, formatPayableText, formatDurationText} from './layover-quantities.mjs';
+import {
+  TRIPS_COLLECTION_KEY,
+  HISTORICAL_LAYOVER_READONLY_THROUGH,
+  isHistoricalLayover,
+  toPayrollLayoverInput,
+  stubPayrollLayoverAmount,
+  toPersistedTripRecord,
+  fromCoreIncludedActivities
+} from './layover-contracts.mjs';
+import {
+  mainLayoverCard,
+  detailsLayoverView,
+  includedEntriesView,
+  pdfLayoverRows,
+  addLayoverProjectionView
+} from './layover-views.mjs';
+
+export {
+  normalizeLayoverSettings,
+  layoverFormVisibility,
+  applyLayoverSettingsToPayrollConfig,
+  computeLayoverQuantities,
+  formatPayableText,
+  formatDurationText,
+  TRIPS_COLLECTION_KEY,
+  HISTORICAL_LAYOVER_READONLY_THROUGH,
+  isHistoricalLayover,
+  toPayrollLayoverInput,
+  stubPayrollLayoverAmount,
+  toPersistedTripRecord,
+  fromCoreIncludedActivities,
+  mainLayoverCard,
+  detailsLayoverView,
+  includedEntriesView,
+  pdfLayoverRows,
+  addLayoverProjectionView
+};
+
+/**
+ * Wire-time factory used by the app shell.
+ * helpers provide Core clocks; settings/currency/readTrips come from DB.
+ */
+export function createLayoverEngine({
+  settings,
+  currency,
+  readTrips,
+  listIncludedActivities,
+  entryStartMs,
+  entryEndMs,
+  blockStartMs,
+  blockEndMs,
+  dutyStartMs,
+  dutyEndMs,
+  creditMinutes,
+  isFlight,
+  stamp
+} = {}){
+  const helpers = {
+    entryStartMs,
+    entryEndMs,
+    blockStartMs,
+    blockEndMs,
+    dutyStartMs,
+    dutyEndMs,
+    creditMinutes,
+    isFlight
+  };
+
+  function currentSettings(){
+    return normalizeLayoverSettings(typeof settings === 'function' ? settings() : settings, {
+      currency: typeof currency === 'function' ? currency() : currency
+    });
+  }
+
+  function includedForWindow(start, end){
+    const rows = typeof listIncludedActivities === 'function' ? listIncludedActivities(start, end) : [];
+    return fromCoreIncludedActivities(rows);
+  }
+
+  function calculate(start, end, flags = {}, activities = null){
+    const cfg = currentSettings();
+    const acts = activities || includedForWindow(start, end);
+    const quantities = computeLayoverQuantities({
+      start,
+      end,
+      settings: cfg,
+      activities: acts,
+      flags,
+      helpers
+    });
+    if(!quantities) return null;
+    const payrollInput = toPayrollLayoverInput({start, end, ...flags, cashAmount: flags.cashAmount, cashCurrency: flags.cashCurrency}, quantities);
+    const payrollAmount = stubPayrollLayoverAmount(payrollInput, cfg);
+    return {quantities, payrollAmount, settings: cfg, projection: addLayoverProjectionView(quantities, payrollAmount, {currency: cfg.currency})};
+  }
+
+  function buildRecord(input){
+    const cfg = currentSettings();
+    const result = calculate(input.start, input.end, {
+      notReceived: input.notReceived,
+      paidInCash: input.paidInCash,
+      holiday: input.holiday,
+      off: input.off,
+      cashAmount: input.cashAmount,
+      cashCurrency: input.cashCurrency
+    }, input.activities);
+    if(!result) return null;
+    return toPersistedTripRecord({
+      existing: input.existing || null,
+      id: input.id,
+      createdDate: input.createdDate,
+      base: input.base,
+      stations: input.stations,
+      start: input.start,
+      end: input.end,
+      remarks: input.remarks,
+      cashAmount: input.cashAmount,
+      cashCurrency: input.cashCurrency,
+      quantities: result.quantities,
+      payrollAmount: result.payrollAmount,
+      stamp: stamp || ((row) => row)
+    });
+  }
+
+  function listSaved(){
+    const trips = typeof readTrips === 'function' ? readTrips() : [];
+    return (trips || []).slice().sort((a, b) => String(b.start).localeCompare(String(a.start)));
+  }
+
+  function mainCards(nameOf){
+    return listSaved().map(trip => mainLayoverCard(trip, {
+      name: typeof nameOf === 'function' ? nameOf(trip) : trip.stations,
+      currency: currentSettings().currency
+    }));
+  }
+
+  return {
+    currentSettings,
+    formVisibility: () => layoverFormVisibility(currentSettings()),
+    calculate,
+    buildRecord,
+    listSaved,
+    mainCards,
+    details: (trip, name) => detailsLayoverView(trip, {name, currency: currentSettings().currency}),
+    included: (entries, quantities) => includedEntriesView(entries, quantities),
+    pdfRows: (trips) => pdfLayoverRows(trips, {currency: currentSettings().currency}),
+    isHistorical: isHistoricalLayover,
+    // Compatibility names used while MAIN is rewired
+    calculateTripMetrics(start, end, flags){
+      const result = calculate(start, end, flags && typeof flags === 'object' ? flags : {});
+      if(!result) return null;
+      const q = result.quantities;
+      const money = result.payrollAmount;
+      return {
+        engine: 'layover-lego',
+        start,
+        end,
+        trip: q.totalDurationMinutes,
+        tripMinutes: q.totalDurationMinutes,
+        duty: q.deductedMinutes,
+        deductedMinutes: q.deductedMinutes,
+        layover: q.totalPayableMinutes,
+        paidLayoverMinutes: q.totalPayableMinutes,
+        payableUnit: q.payableUnit,
+        payableQuantity: q.payableQuantity,
+        components: result.projection.rows?.filter(r => r.label === 'Total Payable Time' || r.label === 'Calculated Amount').map(r => ({
+          key: r.label,
+          label: r.label,
+          quantityText: r.value,
+          gross: r.money ? Number(String(r.money).split(' ')[0]) : null
+        })) || [],
+        grossTotal: money?.amount ?? null,
+        currency: money?.currency || currentSettings().currency,
+        warnings: q.warnings,
+        allowance: money?.amount || 0,
+        quantities: q,
+        payrollAmount: money
+      };
+    },
+    calculateSavedTripProjection(trip){
+      return trip ? {...trip} : null;
+    },
+    calculateSavedTripProjections(trips){
+      return (trips || listSaved()).map(t => ({...t})).filter(Boolean);
+    }
+  };
+}

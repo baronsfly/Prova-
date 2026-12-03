@@ -90,14 +90,17 @@ export function defaultUniversalConfig(){
       enabled:false,
       rate:'',
       taxPct:'',
-      deductions:{flightTime:true,dutyTime:false,otherActivities:false},
+      utcOffsetHours:0,
+      enablePaidInCash:false,
+      enableNotReceived:false,
+      holidayAllowance:{enabled:false,amount:''},
+      deductions:{flightTime:true,dutyTime:false,positioning:false,credit:false,otherActivities:false},
       components:{
         layoverHours:layoverComponent({enabled:true}),
-        totalTripHours:layoverComponent(),
         offDaysAway:layoverComponent(),
         workingDaysAway:layoverComponent(),
-        tripDays:layoverComponent(),
-        nights:layoverComponent(),
+        tripDays:layoverComponent({basis:'calendar'}),
+        nights:layoverComponent({start:'00:01',end:'05:00'}),
         perTrip:layoverComponent()
       }
     },
@@ -205,9 +208,22 @@ export function normalizeConfig(raw){
   const layoverSrc=src.layover||{};
   const layover=mergeBox(base.layover,layoverSrc);
   layover.deductions=mergeBox(base.layover.deductions,layoverSrc.deductions);
+  layover.holidayAllowance=mergeBox(base.layover.holidayAllowance,layoverSrc.holidayAllowance);
+  layover.utcOffsetHours=Number.isFinite(Number(layoverSrc.utcOffsetHours))?Math.max(-12,Math.min(12,Math.trunc(Number(layoverSrc.utcOffsetHours)))):0;
+  layover.enablePaidInCash=layoverSrc.enablePaidInCash===true;
+  layover.enableNotReceived=layoverSrc.enableNotReceived===true;
   layover.components={};
   for(const key of Object.keys(base.layover.components)){
     layover.components[key]=mergeBox(base.layover.components[key],layoverSrc.components?.[key]);
+  }
+  const oldTotal=layoverSrc.components?.totalTripHours;
+  const paid=layoverSrc.components?.layoverHours;
+  if(oldTotal?.enabled&&(!paid?.enabled||paid.rate==null||paid.rate==='')){
+    layover.components.layoverHours=mergeBox(base.layover.components.layoverHours,oldTotal);
+    layover.deductions={...layover.deductions,flightTime:false,dutyTime:false,positioning:false,credit:false};
+  }
+  if(!['hours24','calendar'].includes(String(layover.components.tripDays.basis||''))){
+    layover.components.tripDays.basis='calendar';
   }
   // Legacy single rate → layoverHours component when components absent.
   if((layoverSrc.rate!=null&&layoverSrc.rate!=='')&&!layoverSrc.components){
@@ -599,98 +615,58 @@ function pushModeLines(lines,prefix,name,modes,facts,opts={}){
 }
 
 /**
- * Independent Layovers motor.
- * Core/Trips → this function → {totalPaidHours,totalEconomicAllowance,trips}.
- * Payroll must consume the result; it must not re-apply rate × hours.
+ * Payroll reader for the layover motor.
+ * The motor writes universalLayover once. This function sums that stored result.
+ * It does not calculate hours and it does not multiply hours by rates.
  */
-export function projectLayovers({config,trips=[],entries=[]}){
+export function projectLayovers({config,trips=[]}){
   const cfg=normalizeConfig(config);
-  const components=cfg.layover.components||{};
-  const deductions=cfg.layover.deductions||{};
+  const payCur=cfg.currency||'MAD';
   const detail=[];
   let totalPaidHours=0,totalEconomic=0,totalTax=0;
   let outsidePaidHours=0,outsideEconomic=0;
   for(const trip of trips||[]){
-    const tripHours=Number(trip.trip||0)/60;
-    const dutyHours=Number(trip.duty||0)/60;
-    const flightHours=Number(trip.flightMinutes!=null?trip.flightMinutes:(trip.flight||0))/60;
-    const outside=tripPayslipOutside(trip);
-    // Prefer recorded layover minutes (Core). Otherwise trip − selected deductions; flight inside duty is not double-counted.
-    let paid;
-    if(Number(trip.layover||0)>0){
-      paid=Number(trip.layover)/60;
-    }else{
-      let deducted=0;
-      if(deductions.dutyTime)deducted+=dutyHours;
-      else if(deductions.flightTime)deducted+=flightHours;
-      paid=Math.max(0,tripHours-deducted);
-    }
-    const daysAway=Math.max(1,Math.ceil(tripHours/24)||1);
-    const nights=Math.floor(Number(trip.layover||0)/1440);
-    const offDays=Number(trip.offDaysAway||0);
-    const workingDays=Number(trip.workingDaysAway!=null?trip.workingDaysAway:daysAway);
-    const daily=[];
-    if(Array.isArray(trip.dailyBreakdown)&&trip.dailyBreakdown.length){
-      for(const row of trip.dailyBreakdown){
-        daily.push({
-          date:row.date,
-          totalTime:Number(row.totalTime)||0,
-          deduction:Number(row.deduction)||0,
-          paidHours:Number(row.paidHours)||0
-        });
-      }
-      paid=daily.reduce((n,row)=>n+Number(row.paidHours||0),0);
-    }else{
-      daily.push({date:String(trip.start||'').slice(0,10),totalTime:tripHours,deduction:Math.max(0,tripHours-paid),paidHours:paid});
-    }
-    const moneyParts=[];
-    const addComp=(key,label,qty)=>{
-      const box=components[key];
-      if(!box?.enabled)return;
-      const amount=roundMoney(qty*numberOrZero(box.rate));
-      const taxPct=numberOrZero(box.taxPct);
-      const tax=roundMoney(amount*taxPct/100);
-      moneyParts.push({id:key,name:label,quantity:qty,amount,taxPct,tax});
-    };
-    addComp('layoverHours','Layover Hours',paid);
-    addComp('totalTripHours','Total Trip Hours',tripHours);
-    addComp('offDaysAway','OFF Days Away from Base',offDays);
-    addComp('workingDaysAway','Working Days Away from Base',workingDays);
-    addComp('tripDays','Trip Days',daysAway);
-    addComp('nights','Nights',nights);
-    addComp('perTrip','Per Trip',1);
-    const tripAmount=roundMoney(moneyParts.reduce((s,p)=>s+p.amount,0));
-    const tripTax=roundMoney(moneyParts.reduce((s,p)=>s+p.tax,0));
-    // Cash received is tracked separately and never added here (no duplication).
+    const snap=trip?.universalLayover;
+    const outside=tripPayslipOutside(trip)||snap?.payslip==='excluded';
     const cashAmount=roundMoney(Number(trip.cashAmount)||0);
-    if(outside){
-      outsidePaidHours+=paid;
-      outsideEconomic+=tripAmount;
+    const snapCur=String(snap?.currency||trip.allowanceCurrency||payCur).toUpperCase();
+    const sameCurrency=snapCur===payCur||(snapCur==='DHM'&&payCur==='MAD')||(snapCur==='MAD'&&payCur==='DHM');
+    let paid=0,totalHours=Number(trip.trip||0)/60,tripAmount=0,tripTax=0,moneyParts=[],daily=[];
+    if(snap&&Array.isArray(snap.components)){
+      paid=Number(snap.paidLayoverMinutes||0)/60;
+      totalHours=Number(snap.tripMinutes??trip.trip??0)/60;
+      moneyParts=snap.components.map(item=>{
+        const amount=roundMoney(Number(item.gross)||0);
+        const taxPct=Number(item.taxPct)||0;
+        const tax=roundMoney(amount*taxPct/100);
+        return {id:item.key,name:item.label,quantity:Number(item.quantity)||0,amount,taxPct,tax};
+      });
+      tripAmount=roundMoney(moneyParts.reduce((sum,part)=>sum+part.amount,0));
+      tripTax=roundMoney(moneyParts.reduce((sum,part)=>sum+part.tax,0));
+      daily=(snap.daily||[]).map(row=>({
+        date:row.date,
+        totalTime:Number(row.totalMinutes||0)/60,
+        deduction:Number(row.deductionMinutes||0)/60,
+        paidHours:Number(row.paidMinutes||0)/60
+      }));
     }else{
-      totalPaidHours+=paid;
-      totalEconomic+=tripAmount;
-      totalTax+=tripTax;
+      paid=Number(trip.cashAmount||0)>0?0:Number(trip.layover||0)/60;
+      tripAmount=roundMoney(Number(trip.allowance)||0);
+      if(tripAmount)moneyParts=[{id:'stored',name:'Layover',quantity:paid,amount:tripAmount,taxPct:0,tax:0}];
+      daily=[{date:String(trip.start||'').slice(0,10),totalTime:totalHours,deduction:Math.max(0,totalHours-paid),paidHours:paid}];
     }
+    if(sameCurrency&&outside){outsidePaidHours+=paid;outsideEconomic+=tripAmount}
+    else if(sameCurrency){totalPaidHours+=paid;totalEconomic+=tripAmount;totalTax+=tripTax}
     detail.push({
-      id:trip.id,
-      start:trip.start,
-      end:trip.end,
-      stations:trip.stations,
-      flights:trip.flights||[],
-      duties:trip.duties||[],
-      daily,
-      totalHours:tripHours,
-      paidHours:paid,
-      components:moneyParts,
-      amount:tripAmount,
-      tax:tripTax,
-      payslipInclusion:outside?'outside':'included',
-      cashAmount,
-      cashCurrency:trip.cashCurrency||''
+      id:trip.id,start:trip.start,end:trip.end,stations:trip.stations,
+      flights:trip.flights||[],duties:trip.duties||[],daily,totalHours,paidHours:paid,
+      components:moneyParts,amount:tripAmount,tax:tripTax,
+      payslipInclusion:outside?'outside':'included',cashAmount,cashCurrency:trip.cashCurrency||'',
+      legacy:!snap,sameCurrency
     });
   }
   return {
-    currency:cfg.currency||'MAD',
+    currency:payCur,
     totalPaidHours:roundMoney(totalPaidHours),
     totalEconomicAllowance:roundMoney(totalEconomic),
     tax:roundMoney(totalTax),
@@ -1173,6 +1149,11 @@ function pdfActivityRow(day,detail,qty,amount){
   return `${pdfPad(day,12)}${pdfPad(detail,28)}${pdfPad(qty,10,'right')}  ${pdfPad(amount,16,'right')}`;
 }
 
+/** Layover PDF: Name/start | Total Time | Amount | Out of Payroll (§06). */
+function pdfLayoverActivityRow(day,detail,qty,amount,outOfPayroll=''){
+  return `${pdfPad(day,10)}${pdfPad(detail,22)}${pdfPad(qty,8,'right')} ${pdfPad(amount,14,'right')} ${pdfPad(outOfPayroll,16,'right')}`;
+}
+
 const PDF_SECTION_FILL={
   flight:[0.82,0.90,0.98],
   sim:[0.92,0.88,0.96],
@@ -1209,22 +1190,27 @@ export function payrollCheckPdf(result){
     const qtyLabel=opts.qtyLabel||'Hours';
     const fill=PDF_SECTION_FILL[key]||PDF_SECTION_FILL.summary;
     const headFill=fill.map(c=>Math.max(0,c-0.06));
+    const layoverCols=!!opts.layoverCols;
     pushTitle(title,headFill);
-    pushTitle(pdfActivityRow('Day','Detail',qtyLabel,'Amount'),headFill);
+    pushTitle(layoverCols
+      ?pdfLayoverActivityRow('Start','Name','Time','Amount','Out of Payroll')
+      :pdfActivityRow('Day','Detail',qtyLabel,'Amount'),headFill);
     let subMoney=0,subHours=0,i=0;
     for(const item of items){
       const hours=Number(item.hours)||0;
       const amount=Number(item.amount)||0;
       subHours+=hours;
       subMoney+=amount;
-      pushData(pdfActivityRow(
-        String(item.day||'').slice(0,10),
-        item.detail||'',
-        item.qty!=null?String(item.qty):(hours?fmtHours(hours):''),
-        amount?pdfMoney(amount,currency):(item.amountLabel||'')
-      ),i++%2?fill:fill.map(c=>Math.min(1,c+0.03)));
+      const qty=item.qty!=null?String(item.qty):(hours?fmtHours(hours):'');
+      const money=amount?pdfMoney(amount,currency):(item.amountLabel||'');
+      pushData(layoverCols
+        ?pdfLayoverActivityRow(String(item.day||'').slice(0,10),item.detail||'',qty,money,item.outOfPayroll||'')
+        :pdfActivityRow(String(item.day||'').slice(0,10),item.detail||'',qty,money)
+      ,i++%2?fill:fill.map(c=>Math.min(1,c+0.03)));
     }
-    pushTitle(pdfActivityRow('','Subtotal '+title,subHours?fmtHours(subHours):'',subMoney?pdfMoney(subMoney,currency):''),headFill);
+    pushTitle(layoverCols
+      ?pdfLayoverActivityRow('','Subtotal '+title,subHours?fmtHours(subHours):'',subMoney?pdfMoney(subMoney,currency):'','')
+      :pdfActivityRow('','Subtotal '+title,subHours?fmtHours(subHours):'',subMoney?pdfMoney(subMoney,currency):''),headFill);
     pushBlank();
     grandTotal+=subMoney;
   };
@@ -1267,27 +1253,43 @@ export function payrollCheckPdf(result){
     amount:Number(p.amount)||0
   })));
 
-  // Layover
+  // Layover — Amount in payroll; outside / cash → Out of Payroll column (articulation §06).
   const layover=result?.layoverProjection||result?.lines?.find(l=>l.id==='layover')?.layover;
   const layoverEnabled=cfg?!!cfg.layover?.enabled:!!(layover?.enabled||layover?.trips?.length);
   const layoverItems=[];
   if(layoverEnabled){
     for(const trip of layover?.trips||[]){
-      if(trip.payslipInclusion==='outside')continue;
       const day=String(trip.start||'').slice(0,10);
       const place=trip.stations||'Layover';
+      const outside=trip.payslipInclusion==='outside';
       const parts=(trip.components||[]).filter(part=>Number(part.amount)>0);
+      const cash=Number(trip.cashAmount)||0;
+      if(outside){
+        const outParts=[];
+        if(Number(trip.amount)>0)outParts.push(`${Number(trip.amount).toFixed(2)}`);
+        if(cash>0)outParts.push(`${cash.toFixed(2)} ${String(trip.cashCurrency||'').toUpperCase()}`.trim());
+        layoverItems.push({
+          day,detail:place,hours:Number(trip.paidHours)||0,
+          amount:0,
+          qty:Number(trip.paidHours)?fmtHours(Number(trip.paidHours)): '',
+          outOfPayroll:outParts.join(' · ')
+        });
+        continue;
+      }
       if(parts.length){
         for(const part of parts){
-          const hours=/Hours|hours/.test(String(part.id||part.name||''))?Number(part.quantity)||0:0;
-          layoverItems.push({day,detail:`${place} · ${part.name}`,hours,amount:Number(part.amount)||0,qty:hours?fmtHours(hours):String(part.quantity??'')});
+          const hours=/Hours|hours|hours|days|nights/i.test(String(part.id||part.name||''))?Number(part.quantity)||0:0;
+          layoverItems.push({day,detail:`${place} · ${part.name}`,hours,amount:Number(part.amount)||0,qty:hours?fmtHours(hours):String(part.quantity??''),outOfPayroll:''});
         }
       }else if(Number(trip.amount)>0||Number(trip.paidHours)>0){
-        layoverItems.push({day,detail:place,hours:Number(trip.paidHours)||0,amount:Number(trip.amount)||0});
+        layoverItems.push({day,detail:place,hours:Number(trip.paidHours)||0,amount:Number(trip.amount)||0,outOfPayroll:''});
+      }
+      if(cash>0&&!outside){
+        // Cash with Paid in Cash off stays a separate Payroll memo, not Out of Payroll.
       }
     }
   }
-  pushSection('layover','Layover',layoverItems);
+  pushSection('layover','Layover',layoverItems,{layoverCols:true});
 
   // Extra payments — money lines not already represented above (fixed/time/layover/SIM amount).
   const claimed=new Set(['fixed-salary','time','layover','activities-aggregate']);
