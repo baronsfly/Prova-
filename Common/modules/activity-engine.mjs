@@ -1,95 +1,27 @@
+/**
+ * M03 Activity Engine — operational metrics + replaceable Credit policy facade.
+ * Astronomical Night Time (nightMinsForEntry / resolvedNightMins) is NOT Morocco Night Credit.
+ * Pay rules (Morocco premium, training credit, positioning cash) live in activity-credit-policy.mjs.
+ */
+
+import {createActivityCreditPolicy,CREDIT_POLICY_KINDS} from './activity-credit-policy.mjs';
+
+export {createActivityCreditPolicy,CREDIT_POLICY_KINDS};
+
 export function createActivityEngine({
   upper,getAirportIndex,zuluDate,tzParts,appSettings,mins,isFlight,dayEntries,scheduleBlockMins,
   timeSpanMins,isSim,isStby,isPositioning,entryTimeOverride,entryFieldIsSource,entryHasTimeValue,
   numericTime,entryBlockMins,controlledDuty,dutyLastId,controlledDutyMinutes,requiresManualDutyControl,
   nightRouteMinutes,endZuluDate,timeGroupSettings,timeGroupKeys,entryManualField,entryFieldSource,
   isManualFlight,knownMulticrewAircraft,entryRoleIsPic,userIsSimTrainer,paySettings,activityRule,
-  canonicalDutyType,logtenTimeColumns
+  canonicalDutyType,logtenTimeColumns,creditPolicy=null,creditPolicyOptions=null
 }){
-  const MOROCCO_IATA=new Set(['CMN','RAK','FEZ','TNG','RBA','OUD','AGA','NDR','ESU','OZZ','ERH','EUN','TTU','UAR','BEM']);
-  function isMoroccoCode(code){
-    code=upper(code);
-    if(MOROCCO_IATA.has(code))return true;
-    const a=getAirportIndex()?.[code];
-    return !!(a&&(upper(a.country)==='MA'||a.tz==='Africa/Casablanca'||upper(a.icao||'').startsWith('GM')));
-  }
-  function moroccoLocalScheduledMinute(f){
-    if(!f?.date||!f?.schedOut||!isMoroccoCode(f.dep))return null;
-    const d=zuluDate(f.date,f.schedOut);
-    if(!d)return null;
-    return tzParts(d,'Africa/Casablanca');
-  }
-  function qualifiesMoroccoNightCredit(f){
-    if(!isFlight(f)||!f.schedOut||!isMoroccoCode(f.dep))return false;
-    const m=moroccoLocalScheduledMinute(f);
-    if(m===null)return false;
-    const st=appSettings(),start=mins(st.nightStart||'18:00'),end=mins(st.nightEnd||'05:00');
-    if(start===null||end===null||start===end)return false;
-    return start<end?m>=start&&m<end:m>=start||m<end;
-  }
-  function moroccoNightTrigger(f){
-    return qualifiesMoroccoNightCredit(f);
-  }
-  function sameFlightIdentity(a,b){
-    return (a?.id&&b?.id&&a.id===b.id) ||
-      (upper(a?.flightNo||'')===upper(b?.flightNo||'') &&
-       upper(a?.dep||'')===upper(b?.dep||'') &&
-       upper(a?.arr||'')===upper(b?.arr||'') &&
-       String(a?.schedOut||'')===String(b?.schedOut||''));
-  }
-  function sectorClockMins(f){
-    const raw=f?.schedOut||f?.out||'';
-    const m=mins(raw);
-    return m==null?0:m;
-  }
-  // Same-date overnight turns (e.g. FEZ 21:00 → BRU 01:30) must not sort the
-  // return before the outbound just because 01:30 < 21:00 on the clock.
-  function sortFlightsForNightPremium(flights){
-    const timed=flights.map(f=>({f,t:sectorClockMins(f),day:String(f.date||'')}));
-    const byDay=new Map();
-    for(const row of timed){
-      if(!byDay.has(row.day))byDay.set(row.day,[]);
-      byDay.get(row.day).push(row);
-    }
-    const dutyRel=new WeakMap();
-    for(const rows of byDay.values()){
-      const hasLate=rows.some(r=>r.t>=18*60),hasEarly=rows.some(r=>r.t<6*60);
-      const wrapped=hasLate&&hasEarly;
-      for(const row of rows)dutyRel.set(row.f,wrapped&&row.t<6*60?row.t+1440:row.t);
-    }
-    return [...flights].sort((a,b)=>{
-      const day=String(a.date||'').localeCompare(String(b.date||''));
-      if(day)return day;
-      const ta=dutyRel.get(a)??sectorClockMins(a),tb=dutyRel.get(b)??sectorClockMins(b);
-      if(ta!==tb)return ta-tb;
-      return String(a.id||'').localeCompare(String(b.id||''));
-    });
-  }
-  function dutyGetsMoroccoNightPremium(f,allEntries=null){
-    if(!isFlight(f)||!f.date)return false;
-    if(isMoroccoCode(f.dep))return moroccoNightTrigger(f);
-    const source=Array.isArray(allEntries)?allEntries:dayEntries(f.date);
-    const blockId=String(f.aerolineBlockId||'');
-    const flights=(source||[]).filter(isFlight).filter(x=>{
-      if(x.date===f.date)return true;
-      // Return sectors dated next Zulu day still inherit Morocco night from the
-      // outbound in the same AeroLINE duty block.
-      return !!(blockId&&String(x.aerolineBlockId||'')===blockId);
-    }).map(x=>({...x}));
-    if(!flights.some(x=>sameFlightIdentity(x,f)))flights.push({...f});
-    const ordered=sortFlightsForNightPremium(flights);
-    const idx=ordered.findIndex(x=>sameFlightIdentity(x,f));
-    if(idx<=0)return false;
-    const previous=ordered[idx-1];
-    return isMoroccoCode(previous.dep)&&moroccoNightTrigger(previous);
-  }
-  function flightCreditMins(f,allEntries=null){
-    const base=scheduleBlockMins(f);
-    if(!(base>0))return 0;
-    const rounded=Math.ceil(base/30)*30;
-    const premium=Math.max(0,Number(appSettings().nightPremiumPct??50));
-    return dutyGetsMoroccoNightPremium(f,allEntries)?Math.round(rounded*(1+premium/100)):rounded;
-  }
+  const policy=creditPolicy||createActivityCreditPolicy({
+    upper,getAirportIndex,zuluDate,tzParts,appSettings,mins,isFlight,dayEntries,scheduleBlockMins,
+    isPositioning,entryTimeOverride,entryFieldIsSource,entryHasTimeValue,numericTime,
+    userIsSimTrainer,paySettings,activityRule
+  },creditPolicyOptions||{});
+
   function entryScheduleTotalMins(entry){return entry?.schedOut&&entry?.schedIn?timeSpanMins(entry.schedOut,entry.schedIn):0}
   function resolvedSimulatorTimeMins(entry){
     if(!isSim(entry))return 0;
@@ -107,6 +39,7 @@ export function createActivityEngine({
     if(isPositioning(entry)&&entry?.schedOut&&entry?.schedIn)return timeSpanMins(entry.schedOut,entry.schedIn);
     return entryHasTimeValue(entry,'totalDuty')?numericTime(entry.totalDuty):0;
   }
+  /** Astronomical night along the route — independent of Morocco Night Credit. */
   function nightMinsForEntry(entry){
     if(!entry?.date||!entry?.out||!entry?.in)return 0;
     const index=getAirportIndex(),dep=index[upper(entry.dep)],arr=index[upper(entry.arr)];if(!dep||!arr)return 0;
@@ -136,7 +69,7 @@ export function createActivityEngine({
       case'dualReceived':return isFlight(entry)?block:0;
       case'groundInstruction':return 0;
       case'stbyTime':return isStby(entry)&&entry?.onDuty&&entry?.offDuty?timeSpanMins(entry.onDuty,entry.offDuty):0;
-      case'credit':return creditMinsForEntry(entry,allEntries);
+      case'credit':return policy.creditMinsForEntry(entry,allEntries);
       case'totalDuty':return entryDutyMins(entry);
       default:return 0;
     }
@@ -155,34 +88,31 @@ export function createActivityEngine({
     if(entryHasTimeValue(entry,key))return numericTime(entry[key]);
     return 0;
   }
-  function creditMinsForEntry(f,allEntries=null){
-    const rule=activityRule(f);
-    if(entryTimeOverride(f,'credit')&&entryHasTimeValue(f,'credit'))return numericTime(f.credit);
-    if(entryFieldIsSource(f,'credit')&&entryHasTimeValue(f,'credit'))return numericTime(f.credit);
-    if(rule.credit==='flight-schedule')return flightCreditMins({...f,dutyType:'Flight'},allEntries);
-    if(rule.credit==='editable-sim'){
-      if(f?.creditImported===true&&entryHasTimeValue(f,'credit'))return numericTime(f.credit);
-      if(userIsSimTrainer(f))return 300;
-      return 0;
-    }
-    if(rule.credit==='editable-ground'){
-      if(entryHasTimeValue(f,'credit'))return numericTime(f.credit);
-      const trainer=upper(f?.aerolineTrainerType||f?.trainerType||'');
-      if(trainer==='TNE')return 0;
-      if(trainer==='GI'||trainer==='SOD'||upper(f.courseType)==='SOD')return Math.round(paySettings().groundCredit*60);
-      return 0;
-    }
-    if(rule.credit==='zero')return 0;
-    return entryHasTimeValue(f,'credit')?numericTime(f.credit):0;
-  }
   function calculateActivityMetrics(f,allEntries=null){
     const dutyType=canonicalDutyType(f?.dutyType||'Flight'),flight=dutyType==='Flight',sim=dutyType==='Simulator';
     const schedBlock=entryScheduleTotalMins(f),block=entryBlockMins(f);
     const flightMins=flight&&f?.off&&f?.on?timeSpanMins(f.off,f.on):0;
     const simulatorTime=sim?resolvedSimulatorTimeMins(f):0;
     const totalDuty=entryDutyMins(f);
-    const credit=creditMinsForEntry({...f,dutyType,schedBlock,simulatorTime},allEntries);
+    const credit=policy.creditMinsForEntry({...f,dutyType,schedBlock,simulatorTime},allEntries);
     return{dutyType,schedBlock,block,airTime:flightMins,simulatorTime,totalDuty,credit};
   }
-  return {isMoroccoCode,qualifiesMoroccoNightCredit,flightCreditMins,dutyGetsMoroccoNightPremium,entryScheduleTotalMins,entryDutyMins,calculatedTimeGroupValue,timeGroupFinalValue,creditMinsForEntry,calculateActivityMetrics};
+
+  return {
+    creditPolicy:policy,
+    isMoroccoCode:policy.isMoroccoCode,
+    qualifiesMoroccoNightCredit:policy.qualifiesMoroccoNightCredit,
+    flightCreditMins:policy.flightCreditMins,
+    dutyGetsMoroccoNightPremium:policy.dutyGetsMoroccoNightPremium,
+    creditMinsForEntry:policy.creditMinsForEntry,
+    positioningCashEligible:policy.positioningCashEligible,
+    entryScheduleTotalMins,
+    resolvedSimulatorTimeMins,
+    entryDutyMins,
+    nightMinsForEntry,
+    resolvedNightMins,
+    calculatedTimeGroupValue,
+    timeGroupFinalValue,
+    calculateActivityMetrics
+  };
 }
