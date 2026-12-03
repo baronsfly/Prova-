@@ -961,6 +961,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     simCredits:facts.simCredits||[],
     positioningCredits:facts.positioningCredits||[],
     groundCredits:facts.groundCredits||[],
+    officeCredits:facts.officeCredits||[],
     dayOffRows:facts.dayOffRows||[],
     creditDetails,
     guaranteed,
@@ -1135,9 +1136,9 @@ function buildPdfPages(rows,maxLines=40){
 
 /** PDF text row. `fill` is [r,g,b] 0–1; legacy boolean shade → light grey. */
 function pdfRow(text,opts=false){
-  if(opts===true||opts===false)return {text:String(text??''),fill:opts?[0.90,0.93,0.96]:null};
+  if(opts===true||opts===false)return {text:String(text??''),fill:opts?[0.90,0.93,0.96]:null,bold:false};
   const fill=Array.isArray(opts?.fill)?opts.fill:(opts?.shade?[0.90,0.93,0.96]:null);
-  return {text:String(text??''),fill};
+  return {text:String(text??''),fill,bold:!!opts?.bold};
 }
 
 function pdfFillCmd(fill,left,y,width,rowH){
@@ -1149,9 +1150,16 @@ function pdfActivityRow(day,detail,qty,amount){
   return `${pdfPad(day,12)}${pdfPad(detail,28)}${pdfPad(qty,10,'right')}  ${pdfPad(amount,16,'right')}`;
 }
 
-/** Layover PDF: Name/start | Total Time | Amount | Out of Payroll (§06). */
+/** Layover PDF: Start/Name | Time | Amount | Out of Payroll (§06). Cash amounts use (). */
 function pdfLayoverActivityRow(day,detail,qty,amount,outOfPayroll=''){
-  return `${pdfPad(day,10)}${pdfPad(detail,22)}${pdfPad(qty,8,'right')} ${pdfPad(amount,14,'right')} ${pdfPad(outOfPayroll,16,'right')}`;
+  return `${pdfPad(day,11)}${pdfPad(detail,22)}${pdfPad(qty,8,'right')} ${pdfPad(amount,14,'right')} ${pdfPad(outOfPayroll,16,'right')}`;
+}
+
+function pdfCashParen(value,currency=''){
+  const n=Number(value)||0;
+  if(!n)return '';
+  const body=n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  return `(${currency?`${body} ${currency}`:body})`;
 }
 
 const PDF_SECTION_FILL={
@@ -1161,8 +1169,15 @@ const PDF_SECTION_FILL={
   layover:[0.98,0.93,0.84],
   extra:[0.88,0.95,0.86],
   dayoff:[0.97,0.88,0.88],
+  training:[0.92,0.88,0.96],
   summary:[0.93,0.93,0.93]
 };
+
+function pdfSortByDay(a,b){
+  const d=String(a.day||a.date||'').localeCompare(String(b.day||b.date||''));
+  if(d)return d;
+  return String(a.detail||'').localeCompare(String(b.detail||''));
+}
 
 export function payrollCheckPdf(result){
   const currency=result?.currency||'MAD';
@@ -1170,8 +1185,8 @@ export function payrollCheckPdf(result){
   const lines=result?.lines||[];
   const rows=[];
   const pushBlank=()=>rows.push(pdfRow(''));
-  const pushTitle=(text,fill=null)=>rows.push(pdfRow(text,{fill}));
-  const pushData=(text,fill)=>rows.push(pdfRow(text,{fill}));
+  const pushTitle=(text,fill=null,bold=false)=>rows.push(pdfRow(text,{fill,bold}));
+  const pushData=(text,fill,bold=false)=>rows.push(pdfRow(text,{fill,bold}));
 
   pushTitle(`Payroll check  ${result?.viewMonth||''}`);
   pushTitle(result?.frozen?'Status: Frozen month':'Status: Open month');
@@ -1184,76 +1199,147 @@ export function payrollCheckPdf(result){
     return roundMoney(Number(line?.amount)||0);
   };
 
-  let grandTotal=0;
-  const pushSection=(key,title,items,opts={})=>{
-    if(!items.length)return;
-    const qtyLabel=opts.qtyLabel||'Hours';
-    const fill=PDF_SECTION_FILL[key]||PDF_SECTION_FILL.summary;
-    const headFill=fill.map(c=>Math.max(0,c-0.06));
-    const layoverCols=!!opts.layoverCols;
-    pushTitle(title,headFill);
-    pushTitle(layoverCols
-      ?pdfLayoverActivityRow('Start','Name','Time','Amount','Out of Payroll')
-      :pdfActivityRow('Day','Detail',qtyLabel,'Amount'),headFill);
-    let subMoney=0,subHours=0,i=0;
-    for(const item of items){
-      const hours=Number(item.hours)||0;
-      const amount=Number(item.amount)||0;
-      subHours+=hours;
-      subMoney+=amount;
-      const qty=item.qty!=null?String(item.qty):(hours?fmtHours(hours):'');
-      const money=amount?pdfMoney(amount,currency):(item.amountLabel||'');
-      pushData(layoverCols
-        ?pdfLayoverActivityRow(String(item.day||'').slice(0,10),item.detail||'',qty,money,item.outOfPayroll||'')
-        :pdfActivityRow(String(item.day||'').slice(0,10),item.detail||'',qty,money)
-      ,i++%2?fill:fill.map(c=>Math.min(1,c+0.03)));
-    }
-    pushTitle(layoverCols
-      ?pdfLayoverActivityRow('','Subtotal '+title,subHours?fmtHours(subHours):'',subMoney?pdfMoney(subMoney,currency):'','')
-      :pdfActivityRow('','Subtotal '+title,subHours?fmtHours(subHours):'',subMoney?pdfMoney(subMoney,currency):''),headFill);
-    pushBlank();
-    grandTotal+=subMoney;
-  };
+  const officePaid=cfg?modeContributes(cfg.additionalVariable?.office)||!!cfg.profile?.functions?.office:true;
+  const simPaid=cfg?modeContributes(cfg.trainingVariable?.simulatorTraining)||!!cfg.profile?.functions?.training:true;
+  const groundPaid=cfg?modeContributes(cfg.trainingVariable?.groundCourse):true;
+  const timeBox=cfg?.variable?.time;
+  const runningCreditMoney=!!(timeBox?.enabled&&timeBox.basis==='creditHours');
 
-  // Flight — flights only (never SIM/positioning credit rows).
-  const flights=(result?.flightCredits||[]).filter(f=>{
+  // 1) Chronological mixed block: flights + paid sim/office/ground + positioning (user credit only).
+  const mixed=[];
+  for(const f of result?.flightCredits||[]){
     const duty=String(f.dutyType||f.flightNo||'');
-    return !/^(Simulator|SIM|Positioning|Ground|Day\s*Off)/i.test(duty)&&f.kind!=='sim'&&f.kind!=='positioning';
-  });
-  const timeMoney=moneyOf('time');
-  pushSection('flight','Flight',flights.map((f,idx,all)=>({
-    day:f.date||'',
-    detail:`${f.flightNo||'Flight'} ${f.dep||''}${f.arr?'→'+f.arr:''}`.trim(),
-    hours:Number(f.creditHours)||0,
-    // Monthly Time pay stays one amount (not invented per sector) — attach to last flight row.
-    amount:idx===all.length-1?timeMoney:0
-  })));
-
-  // Simulator — credit hours (e.g. 5:00 trainer credit), labeled Credit — not wall session time.
-  const sims=result?.simCredits||[];
-  const simAmountTotal=moneyOf(l=>String(l.id||'').startsWith('training-simulatorTraining-amount'));
-  const simCreditTotal=sims.reduce((n,s)=>n+(Number(s.creditHours??s.hours)||0),0);
-  let simMoneyAssigned=0;
-  pushSection('sim','Simulator',sims.map((s,idx,all)=>{
-    const hours=Number(s.creditHours??s.hours)||0;
-    let amount=0;
-    if(simAmountTotal&&simCreditTotal>0){
-      amount=idx===all.length-1?roundMoney(simAmountTotal-simMoneyAssigned):roundMoney(simAmountTotal*(hours/simCreditTotal));
-      simMoneyAssigned+=amount;
+    if(/^(Simulator|SIM|Positioning|Ground|Day\s*Off)/i.test(duty)||f.kind==='sim'||f.kind==='positioning')continue;
+    const dirtyDate=String(f.dirtyDate||'').slice(0,10);
+    mixed.push({
+      day:f.date||'',
+      detail:`${f.flightNo||'Flight'} ${f.dep||''}${f.arr?'→'+f.arr:''}`.trim()+(dirtyDate?'*':''),
+      hours:Number(f.creditHours)||0,
+      dirtyDate,
+      kind:'flight'
+    });
+  }
+  if(officePaid){
+    for(const o of result?.officeCredits||[]){
+      const dirtyDate=String(o.dirtyDate||'').slice(0,10);
+      const hours=Number(o.creditHours??o.hours)||0;
+      mixed.push({
+        day:o.date||'',
+        detail:`Office ${o.place||o.dep||''}`.trim()+(dirtyDate?'*':''),
+        hours,
+        dirtyDate,
+        kind:'office'
+      });
     }
-    return {day:s.date||'',detail:s.city||s.place||s.label||'SIM',hours,amount};
-  }),{qtyLabel:'Credit'});
+  }
+  if(simPaid){
+    for(const s of result?.simCredits||[]){
+      const dirtyDate=String(s.dirtyDate||'').slice(0,10);
+      mixed.push({
+        day:s.date||'',
+        detail:`SIM ${s.city||s.place||s.label||''}`.trim()+(dirtyDate?'*':''),
+        hours:Number(s.creditHours??s.hours)||0,
+        dirtyDate,
+        kind:'sim'
+      });
+    }
+  }
+  if(groundPaid){
+    for(const g of result?.groundCredits||[]){
+      const dirtyDate=String(g.dirtyDate||'').slice(0,10);
+      mixed.push({
+        day:g.date||'',
+        detail:`${g.courseType||g.label||'Ground'} ${g.place||g.dep||''}`.trim()+(dirtyDate?'*':''),
+        hours:Number(g.creditHours??g.hours)||0,
+        dirtyDate,
+        kind:'ground'
+      });
+    }
+  }
+  for(const p of result?.positioningCredits||[]){
+    const dirtyDate=String(p.dirtyDate||'').slice(0,10);
+    // Positioning: user-entered credit hours only — never wall-clock schedule.
+    mixed.push({
+      day:p.date||'',
+      detail:`POS ${p.dep||''}${p.arr?'→'+p.arr:''}`.trim()+(dirtyDate?'*':''),
+      hours:Number(p.creditHours)||0,
+      dirtyDate,
+      kind:'positioning'
+    });
+  }
+  mixed.sort(pdfSortByDay);
 
-  // Positioning
-  const positioning=result?.positioningCredits||[];
-  pushSection('positioning','Positioning',positioning.map(p=>({
-    day:p.date||'',
-    detail:`${p.dep||''}${p.arr?'→'+p.arr:''}`.trim()||'Positioning',
-    hours:Number(p.hours??p.creditHours)||0,
-    amount:Number(p.amount)||0
-  })));
+  const dirtyDates=[];
+  const dirtySeen=new Set();
+  for(const item of mixed){
+    if(!item.dirtyDate||dirtySeen.has(item.dirtyDate))continue;
+    dirtySeen.add(item.dirtyDate);
+    dirtyDates.push(item.dirtyDate);
+  }
 
-  // Layover — Amount in payroll; outside / cash → Out of Payroll column (articulation §06).
+  if(mixed.length){
+    const fill=PDF_SECTION_FILL.flight;
+    const headFill=fill.map(c=>Math.max(0,c-0.06));
+    pushTitle('Activities',headFill);
+    pushTitle(pdfActivityRow('Day','Detail','Qty','Amount'),headFill);
+    let runHours=0,i=0;
+    for(const item of mixed){
+      const hours=Number(item.hours)||0;
+      runHours+=hours;
+      const runMoney=runningCreditMoney?tierMoney(runHours,timeBox).amount:0;
+      pushData(
+        pdfActivityRow(String(item.day||'').slice(0,10),item.detail||'',hours?fmtHours(hours):'',runMoney?pdfMoney(runMoney,currency):''),
+        i++%2?fill:fill.map(c=>Math.min(1,c+0.03))
+      );
+    }
+    // Flight/Activities subtotal: bold hours; amount removed (TOGLIERE).
+    pushTitle(pdfActivityRow('','Subtotal Activities',runHours?fmtHours(runHours):'',''),headFill,true);
+    pushBlank();
+  }
+
+  // 2) Dirty Extra — calendar date(s) dirty falls on.
+  if(dirtyDates.length){
+    const fill=PDF_SECTION_FILL.extra;
+    const headFill=fill.map(c=>Math.max(0,c-0.06));
+    pushTitle('Extra',headFill);
+    pushTitle(pdfActivityRow('Day','Detail','Qty','Amount'),headFill);
+    dirtyDates.sort().forEach((date,idx)=>{
+      pushData(pdfActivityRow(date,'Dirty','',''),idx%2?fill:fill.map(c=>Math.min(1,c+0.03)));
+    });
+    pushBlank();
+  }
+
+  // 3) Training table — Sim credit hours on the right; ground course indemnity on the right.
+  // Session rows already appear in Activities chronology; this section is the Training summary.
+  const sims=result?.simCredits||[];
+  const grounds=result?.groundCredits||[];
+  const simCreditTotal=sims.reduce((n,s)=>n+(Number(s.creditHours??s.hours)||0),0);
+  const simAmountTotal=moneyOf(l=>String(l.id||'').startsWith('training-simulatorTraining-amount'));
+  const groundAmountTotal=moneyOf(l=>String(l.id||'').startsWith('training-groundCourse-amount'));
+  if(sims.length||grounds.length||simAmountTotal||groundAmountTotal){
+    const fill=PDF_SECTION_FILL.training;
+    const headFill=fill.map(c=>Math.max(0,c-0.06));
+    pushTitle('Training',headFill);
+    pushTitle(pdfActivityRow('Day','Detail','Credit','Amount'),headFill);
+    let i=0;
+    if(sims.length||simCreditTotal||simAmountTotal){
+      pushData(
+        pdfActivityRow('','Simulator Training',simCreditTotal?fmtHours(simCreditTotal):'',simAmountTotal?pdfMoney(simAmountTotal,currency):''),
+        i++%2?fill:fill.map(c=>Math.min(1,c+0.03))
+      );
+    }
+    if(grounds.length||groundAmountTotal){
+      // Ground indemnity on the right; if no indemnity, show credit hours only.
+      const groundHours=grounds.reduce((n,g)=>n+(Number(g.creditHours??g.hours)||0),0);
+      pushData(
+        pdfActivityRow('','Ground Training',groundAmountTotal?'':(groundHours?fmtHours(groundHours):''),groundAmountTotal?pdfMoney(groundAmountTotal,currency):''),
+        i++%2?fill:fill.map(c=>Math.min(1,c+0.03))
+      );
+    }
+    pushBlank();
+  }
+
+  // 4) Layover — hours right | money right; cash in parentheses.
   const layover=result?.layoverProjection||result?.lines?.find(l=>l.id==='layover')?.layover;
   const layoverEnabled=cfg?!!cfg.layover?.enabled:!!(layover?.enabled||layover?.trips?.length);
   const layoverItems=[];
@@ -1264,108 +1350,137 @@ export function payrollCheckPdf(result){
       const outside=trip.payslipInclusion==='outside';
       const parts=(trip.components||[]).filter(part=>Number(part.amount)>0);
       const cash=Number(trip.cashAmount)||0;
+      const cashCur=String(trip.cashCurrency||currency||'').toUpperCase();
       if(outside){
         const outParts=[];
         if(Number(trip.amount)>0)outParts.push(`${Number(trip.amount).toFixed(2)}`);
-        if(cash>0)outParts.push(`${cash.toFixed(2)} ${String(trip.cashCurrency||'').toUpperCase()}`.trim());
+        if(cash>0)outParts.push(pdfCashParen(cash,cashCur));
         layoverItems.push({
           day,detail:place,hours:Number(trip.paidHours)||0,
           amount:0,
-          qty:Number(trip.paidHours)?fmtHours(Number(trip.paidHours)): '',
+          qty:Number(trip.paidHours)?fmtHours(Number(trip.paidHours)):'',
           outOfPayroll:outParts.join(' · ')
         });
         continue;
       }
       if(parts.length){
         for(const part of parts){
-          const hours=/Hours|hours|hours|days|nights/i.test(String(part.id||part.name||''))?Number(part.quantity)||0:0;
-          layoverItems.push({day,detail:`${place} · ${part.name}`,hours,amount:Number(part.amount)||0,qty:hours?fmtHours(hours):String(part.quantity??''),outOfPayroll:''});
+          const hours=/Hours|hours|days|nights/i.test(String(part.id||part.name||''))?Number(part.quantity)||0:0;
+          layoverItems.push({
+            day,
+            detail:`${place} · ${part.name}`,
+            hours,
+            amount:Number(part.amount)||0,
+            qty:hours?fmtHours(hours):String(part.quantity??''),
+            outOfPayroll:''
+          });
         }
       }else if(Number(trip.amount)>0||Number(trip.paidHours)>0){
         layoverItems.push({day,detail:place,hours:Number(trip.paidHours)||0,amount:Number(trip.amount)||0,outOfPayroll:''});
       }
       if(cash>0&&!outside){
-        // Cash with Paid in Cash off stays a separate Payroll memo, not Out of Payroll.
+        layoverItems.push({
+          day,detail:`${place} · Cash`,hours:0,amount:0,
+          qty:'',
+          amountLabel:pdfCashParen(cash,cashCur),
+          outOfPayroll:''
+        });
       }
     }
   }
-  pushSection('layover','Layover',layoverItems,{layoverCols:true});
+  if(layoverItems.length){
+    const fill=PDF_SECTION_FILL.layover;
+    const headFill=fill.map(c=>Math.max(0,c-0.06));
+    pushTitle('Layover',headFill);
+    pushTitle(pdfLayoverActivityRow('Start','Name','Time','Amount','Out of Payroll'),headFill);
+    let subMoney=0,subHours=0,i=0;
+    for(const item of layoverItems){
+      const hours=Number(item.hours)||0;
+      const amount=Number(item.amount)||0;
+      subHours+=hours;
+      subMoney+=amount;
+      const qty=item.qty!=null?String(item.qty):(hours?fmtHours(hours):'');
+      const money=amount?pdfMoney(amount,currency):(item.amountLabel||'');
+      pushData(
+        pdfLayoverActivityRow(String(item.day||'').slice(0,10),item.detail||'',qty,money,item.outOfPayroll||''),
+        i++%2?fill:fill.map(c=>Math.min(1,c+0.03))
+      );
+    }
+    pushTitle(pdfLayoverActivityRow('','Subtotal Layover',subHours?fmtHours(subHours):'',subMoney?pdfMoney(subMoney,currency):'',''),headFill);
+    pushBlank();
+  }
 
-  // Extra payments — money lines not already represented above (fixed/time/layover/SIM amount).
-  const claimed=new Set(['fixed-salary','time','layover','activities-aggregate']);
-  const extraItems=[];
-  for(const line of lines){
-    const id=String(line.id||'');
-    if(claimed.has(id))continue;
-    if(id.startsWith('training-simulatorTraining'))continue;
-    if(id.startsWith('call-'))continue; // Day OFF section
-    if(line.kind==='credit'&&!(Number(line.amount)>0))continue;
-    if(!(Number(line.amount)>0))continue;
-    // Ground / office / night / holiday / airport / distance / sector / …
-    extraItems.push({
-      day:line.date||result?.viewMonth||'',
-      detail:line.name||id,
-      hours:line.quantityFormat==='duration'?Number(line.quantity)||0:0,
-      qty:formatPayrollLineQuantity(line),
-      amount:Number(line.amount)||0
-    });
-  }
-  // Ground course hours detail (session list) when present and not already money-only.
-  for(const g of result?.groundCredits||[]){
-    if(extraItems.some(x=>x.detail.includes(g.courseType||g.label||'')&&String(x.day).slice(0,10)===String(g.date||'').slice(0,10)))continue;
-    const hasGroundMoney=extraItems.some(x=>/Ground/i.test(x.detail));
-    if(hasGroundMoney)continue;
-    extraItems.push({
-      day:g.date||'',
-      detail:g.courseType||g.label||'Ground',
-      hours:Number(g.hours??g.creditHours)||0,
-      amount:0
-    });
-  }
-  // Guaranteed Extra row only when Guaranteed Credit is on — never re-list full month CH as "earned".
-  const guaranteedOn=!!cfg?.guaranteed?.enabled&&!!(cfg.guaranteed.dutyRig||cfg.guaranteed.tripRig||cfg.guaranteed.dailyMinimum);
-  if(guaranteedOn&&result?.guaranteed&&result.guaranteed.chosen&&result.guaranteed.chosen!=='earned'&&Number(result.guaranteed.minutes||0)>0){
-    extraItems.push({day:result?.viewMonth||'',detail:`Guaranteed (${result.guaranteed.chosen})`,hours:(Number(result.guaranteed.minutes)||0)/60,amount:0});
-  }
-  for(const detail of result?.creditDetails||[]){
-    extraItems.push({day:result?.viewMonth||'',detail:`${detail.name||detail.id} (extra CH)`,hours:Number(detail.hours)||0,amount:0});
-  }
-  pushSection('extra','Extra payments',extraItems);
-
-  // Day OFF — call-from-day-off / day-off rows with day + amount when paid.
+  // 5) Off / Dirty extras.
+  const offExtraItems=[];
   const callMoney=moneyOf(l=>String(l.id||'').startsWith('call-')&&Number(l.amount)>0);
   const dayOffSource=result?.dayOffRows||[];
-  const dayOffItems=dayOffSource.map((row,idx,all)=>{
-    const hours=Number(row.hours)||0;
+  for(const [idx,row] of dayOffSource.entries()){
     let amount=Number(row.amount)||0;
-    if(!amount&&callMoney&&all.length){
-      amount=idx===all.length-1?roundMoney(callMoney-all.slice(0,-1).reduce((n)=>n+roundMoney(callMoney/all.length),0)):roundMoney(callMoney/all.length);
+    if(!amount&&callMoney&&dayOffSource.length){
+      amount=idx===dayOffSource.length-1
+        ?roundMoney(callMoney-dayOffSource.slice(0,-1).reduce((n)=>n+roundMoney(callMoney/dayOffSource.length),0))
+        :roundMoney(callMoney/dayOffSource.length);
     }
-    return {day:row.date||row.day||'',detail:row.label||row.detail||'Day OFF',hours,amount};
-  });
-  // If call money exists but no detail rows, still show one Day OFF line.
-  if(!dayOffItems.length&&callMoney){
-    dayOffItems.push({day:result?.viewMonth||'',detail:'Call from Day Off',hours:0,amount:callMoney});
+    offExtraItems.push({
+      day:row.date||row.day||'',
+      detail:row.label||row.detail||'Day OFF',
+      qty:String(row.date||row.day||'').slice(0,10),
+      hours:Number(row.hours)||0,
+      amount
+    });
   }
-  pushSection('dayoff','Day OFF',dayOffItems);
-
-  // Fixed + payroll totals
-  const fixedMoney=moneyOf('fixed-salary');
-  if(fixedMoney){
-    pushTitle('Fixed salary',PDF_SECTION_FILL.summary);
-    pushData(pdfActivityRow('','Fixed Salary','',pdfMoney(fixedMoney,currency)),PDF_SECTION_FILL.summary);
+  if(!dayOffSource.length&&callMoney){
+    offExtraItems.push({day:result?.viewMonth||'',detail:'Call from Day Off',qty:'',hours:0,amount:callMoney});
+  }
+  for(const date of dirtyDates){
+    offExtraItems.push({day:date,detail:'Dirty',qty:date,hours:0,amount:0});
+  }
+  // Guaranteed Extra only when Guaranteed Credit is on — never re-list full month CH as "earned".
+  const guaranteedOn=!!cfg?.guaranteed?.enabled&&!!(cfg.guaranteed.dutyRig||cfg.guaranteed.tripRig||cfg.guaranteed.dailyMinimum);
+  if(guaranteedOn&&result?.guaranteed&&result.guaranteed.chosen&&result.guaranteed.chosen!=='earned'&&Number(result.guaranteed.minutes||0)>0){
+    offExtraItems.push({day:result?.viewMonth||'',detail:`Guaranteed (${result.guaranteed.chosen})`,qty:fmtHours((Number(result.guaranteed.minutes)||0)/60),hours:(Number(result.guaranteed.minutes)||0)/60,amount:0});
+  }
+  if(offExtraItems.length){
+    const fill=PDF_SECTION_FILL.dayoff;
+    const headFill=fill.map(c=>Math.max(0,c-0.06));
+    pushTitle('Off / Dirty extras',headFill);
+    pushTitle(pdfActivityRow('Day','Detail','Qty','Amount'),headFill);
+    let i=0;
+    for(const item of offExtraItems){
+      const qty=item.qty!=null&&item.qty!==''?String(item.qty):(item.hours?fmtHours(item.hours):'');
+      const money=Number(item.amount)?pdfMoney(item.amount,currency):'';
+      pushData(pdfActivityRow(String(item.day||'').slice(0,10),item.detail||'',qty,money),i++%2?fill:fill.map(c=>Math.min(1,c+0.03)));
+    }
     pushBlank();
-    grandTotal+=fixedMoney;
   }
 
-  pushTitle(pdfActivityRow('','GRAND TOTAL','',pdfMoney(grandTotal||result?.gross,currency)),PDF_SECTION_FILL.summary);
-  pushTitle(pdfActivityRow('','Gross','',pdfMoney(result?.gross,currency)),PDF_SECTION_FILL.summary);
-  pushTitle(pdfActivityRow('','Tax','',pdfMoney(result?.tax,currency)),PDF_SECTION_FILL.summary);
-  pushTitle(pdfActivityRow('',result?.netIsEstimate?'Estimated Net':'Net','',pdfMoney(result?.net,currency)),PDF_SECTION_FILL.summary);
+  // 6) Footer: voce-per-voce from Payroll Settings selections only (projection lines) + final sum.
+  const footerLines=payrollDisplayLines(lines).filter(line=>{
+    if(line.disabledReason)return false;
+    if(line.kind==='credit'&&!(Number(line.amount)>0))return false;
+    return Number(line.amount)>0||formatPayrollLineQuantity(line);
+  });
+  if(footerLines.length||Number(result?.gross)>0){
+    const fill=PDF_SECTION_FILL.summary;
+    const headFill=fill.map(c=>Math.max(0,c-0.06));
+    pushTitle('Totals',headFill);
+    pushTitle(pdfPayrollRow('Description','Qty','Amount'),headFill);
+    for(const [idx,line] of footerLines.entries()){
+      pushData(
+        pdfPayrollRow(line.name||line.id||'',formatPayrollLineQuantity(line),Number(line.amount)?pdfMoney(line.amount,currency):''),
+        idx%2?fill:fill.map(c=>Math.min(1,c+0.03))
+      );
+    }
+    pushTitle(pdfPayrollRow('TOTAL','',pdfMoney(result?.gross??footerLines.reduce((n,l)=>n+(Number(l.amount)||0),0),currency)),headFill,true);
+    pushTitle(pdfPayrollRow('Tax','',pdfMoney(result?.tax,currency)),fill);
+    pushTitle(pdfPayrollRow(result?.netIsEstimate?'Estimated Net':'Net','',pdfMoney(result?.net,currency)),fill);
+    pushBlank();
+  }
   for(const note of result?.notes||[])pushTitle(`Note: ${note}`);
 
   const pages=buildPdfPages(rows);
-  const fontId=3+pages.length*2;
+  const fontRegularId=3+pages.length*2;
+  const fontBoldId=fontRegularId+1;
   const pageIds=[];
   const objects=['1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj'];
   let nextId=3;
@@ -1377,7 +1492,8 @@ export function payrollCheckPdf(result){
     for(const row of pageRows){
       const fillCmd=pdfFillCmd(row.fill,left,y,width,rowH);
       if(fillCmd)parts.push(fillCmd);
-      parts.push('0 0 0 rg','BT','/F1 9 Tf',`${left} ${y} Td`,`(${pdfEscape(row.text)}) Tj`,'ET');
+      const font=row.bold?`/F2 9 Tf`:`/F1 9 Tf`;
+      parts.push('0 0 0 rg','BT',font,`${left} ${y} Td`,`(${pdfEscape(row.text)}) Tj`,'ET');
       y-=leading;
     }
     const stream=`${parts.join('\n')}\n`;
@@ -1385,11 +1501,12 @@ export function payrollCheckPdf(result){
     const pageId=nextId++;
     pageIds.push(pageId);
     pageBodies.push(`${contentId} 0 obj << /Length ${stream.length} >> stream\n${stream}endstream endobj`);
-    pageBodies.push(`${pageId} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${contentId} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >> endobj`);
+    pageBodies.push(`${pageId} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${contentId} 0 R /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> >> endobj`);
   }
   objects.push(`2 0 obj << /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map(id=>`${id} 0 R`).join(' ')}] >> endobj`);
   objects.push(...pageBodies);
-  objects.push(`${fontId} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj`);
+  objects.push(`${fontRegularId} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj`);
+  objects.push(`${fontBoldId} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >> endobj`);
   let pdf='%PDF-1.4\n',offsets=[0];
   for(const object of objects){offsets.push(pdf.length);pdf+=object+'\n'}
   const xref=pdf.length;

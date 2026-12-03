@@ -45,7 +45,7 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.16';
+const APP_VERSION='18.17';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -2782,22 +2782,41 @@ function monthFacts(month){
     if(entryHasTimeValue(f,'simulatorTime'))return numericTime(f.simulatorTime)||0;
     return scheduleBlockMins(f)||entryDutyMins(f)||0;
   };
+  // Dirty = arrival/end calendar day after activity date (layout only; no new pay rule).
+  function payrollNextIsoDay(date){
+    const d=new Date(String(date||'').slice(0,10)+'T12:00:00Z');
+    if(!Number.isFinite(d.getTime()))return '';
+    d.setUTCDate(d.getUTCDate()+1);
+    return d.toISOString().slice(0,10);
+  }
+  function payrollDirtyCalendarDate(f){
+    const day=String(f?.date||'').slice(0,10);
+    const arrival=String(f?.aerolineArrivalDate||'').slice(0,10);
+    if(day&&arrival&&arrival!==day)return arrival;
+    const startT=f?.out||f?.off||f?.schedOut||f?.onDuty||'';
+    const endT=f?.in||f?.on||f?.schedIn||f?.offDuty||'';
+    if(day&&startT&&endT&&String(endT)<String(startT))return payrollNextIsoDay(day);
+    return '';
+  }
   // Flight table = flights only (SIM/pos never appear as Flight credit rows).
   const flightCredits=creditFs.filter(isFlight).map(f=>({
     date:f.date||'',flightNo:f.flightNo||'',dep:f.dep||'',arr:f.arr||'',
-    creditHours:creditMinsForEntry(f,creditFs)/60,dutyType:'Flight',id:f.id
+    creditHours:creditMinsForEntry(f,creditFs)/60,dutyType:'Flight',id:f.id,
+    dirtyDate:payrollDirtyCalendarDate(f),
+    out:f.out||f.schedOut||'',in:f.in||f.schedIn||''
   }));
   const positioningCredits=creditFs.filter(isPositioning).map(f=>{
-    const credit=creditMinsForEntry(f,creditFs),sched=scheduleBlockMins(f)||entryDutyMins(f)||0;
-    return {date:f.date||'',dep:f.dep||'',arr:f.arr||'',hours:(sched||credit)/60,creditHours:credit/60,dutyType:'Positioning',id:f.id};
+    const credit=creditMinsForEntry(f,creditFs);
+    return {date:f.date||'',dep:f.dep||'',arr:f.arr||'',hours:credit/60,creditHours:credit/60,dutyType:'Positioning',id:f.id,dirtyDate:payrollDirtyCalendarDate(f)};
   });
   // SIM PDF/list credit = roster credit (editable-sim, typically 5:00) — not wall session time.
   const simCredits=simTrainerEntries.map(f=>{
     const creditHours=creditMinsForEntry(f,creditFs)/60;
     const sessionHours=simSessionMins(f)/60;
-    return {date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',creditHours,hours:creditHours,sessionHours,id:f.id};
+    return {date:f.date||'',city:f.dep||f.arr||'',place:f.dep||f.arr||'',label:f.reg||f.type||'SIM',creditHours,hours:creditHours,sessionHours,id:f.id,dirtyDate:payrollDirtyCalendarDate(f)};
   });
-  const groundCredits=groundEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',courseType:f.courseType||'Ground',label:f.courseType||'Ground',hours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,creditHours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,id:f.id}));
+  const groundCredits=groundEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',courseType:f.courseType||'Ground',label:f.courseType||'Ground',hours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,creditHours:creditMinsForEntry(f,creditFs)/60,id:f.id,dirtyDate:payrollDirtyCalendarDate(f)}));
+  const officeCredits=officeEntries.map(f=>({date:f.date||'',place:f.dep||'',dep:f.dep||'',label:'Office',hours:(Number(f.totalDuty)||entryDutyMins(f)||0)/60,creditHours:creditMinsForEntry(f,creditFs)/60,id:f.id,dirtyDate:payrollDirtyCalendarDate(f)}));
   // Operational CH already inside Roster TOT CREDIT (monthCreditMins) for duties that trainingVariable may also emit as bonus CH.
   const simEmbeddedMins=creditFs.filter(isSim).reduce((n,f)=>n+(Number(creditMinsForEntry(f,creditFs))||0),0);
   const groundEmbeddedMins=groundDutyEntries.filter(f=>groundDutySubtype(f)==='Ground Training').reduce((n,f)=>n+(Number(creditMinsForEntry(f,creditFs))||0),0);
@@ -2888,6 +2907,7 @@ function monthFacts(month){
     positioningCredits,
     simCredits,
     groundCredits,
+    officeCredits,
     dayOffRows,
     trips:enrichedTrips,
     layoverProjection
@@ -6763,6 +6783,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
       simCredits:src.simCredits||factBag.simCredits,
       positioningCredits:src.positioningCredits||factBag.positioningCredits,
       groundCredits:src.groundCredits||factBag.groundCredits,
+      officeCredits:src.officeCredits||factBag.officeCredits,
       dayOffRows:src.dayOffRows||factBag.dayOffRows,
       guaranteed:src.guaranteed||factBag.guaranteed,
       layoverProjection:src.layoverProjection||factBag.layoverProjection

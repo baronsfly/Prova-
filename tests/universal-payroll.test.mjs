@@ -352,52 +352,62 @@ test('PDF omits Guaranteed earned when Guaranteed Credit is off',()=>{
   assert.doesNotMatch(pdf,/Guaranteed/);
 });
 
-test('payroll check PDF splits activity sections with SIM hours not credit',()=>{
+test('payroll check PDF chronological layout with SIM credit not wall time',()=>{
   const cfg=config({
     profile:{functions:{training:true}},
     variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}},
     trainingVariable:{simulatorTraining:{enabled:true,amount:{enabled:true,basis:'perSession',rate:200},creditHours:{enabled:true,basis:'perSession',coefficient:5}},groundCourse:{enabled:true,amount:{enabled:true,basis:'perHour',rate:50}}},
     layover:{enabled:true,components:{layoverHours:{enabled:true,rate:40},nights:{enabled:true,rate:100}}}
   });
-  const layover=projectLayovers({config:cfg,trips:[{id:'t1',start:'2026-11-01T08:00',end:'2026-11-03T18:00',stations:'CMN-MAD',payslipInclusion:'included',universalLayover:motorLayover({paidHours:50,parts:[['paidLayoverHours','Layover Hours',50,40],['nights','Nights',2,100]]})}]});
+  const layover=projectLayovers({config:cfg,trips:[{id:'t1',start:'2026-11-01T08:00',end:'2026-11-03T18:00',stations:'CMN-MAD',payslipInclusion:'included',cashAmount:300,cashCurrency:'USD',universalLayover:motorLayover({paidHours:50,parts:[['paidLayoverHours','Layover Hours',50,40],['nights','Nights',2,100]]})}]});
   const pdf=payrollCheckPdf({
-    viewMonth:'2026-11',currency:'MAD',gross:10,tax:0,net:10,frozen:true,bonusCreditHours:1.5,config:cfg,
+    viewMonth:'2026-11',currency:'MAD',gross:510,tax:0,net:510,frozen:true,bonusCreditHours:1.5,config:cfg,
     lines:[
       {id:'fixed-salary',name:'Fixed Salary',amount:10,tax:0},
       {id:'time',name:'Credit Hours',quantity:90.75,quantityFormat:'duration',amount:100,tax:0},
       {id:'training-simulatorTraining-amount',name:'Simulator Training',amount:200,tax:0},
       {id:'training-groundCourse-amount',name:'Ground Training',amount:150,tax:0},
-      {id:'night-amount',name:'Night Flight',amount:50,tax:0}
+      {id:'night-amount',name:'Night Flight',amount:50,tax:0},
+      {id:'layover',name:'Layover Allowance',amount:0,tax:0}
     ],
     creditDetails:[{id:'night-credit',name:'Night Flight',hours:1.5,basis:'actualNightHours'}],
     flightCredits:[
       {date:'2026-11-02',flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25,dutyType:'Flight'},
-      {date:'2026-11-02',flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60,dutyType:'Flight'}
+      {date:'2026-11-02',flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60,dutyType:'Flight',dirtyDate:'2026-11-03'}
     ],
     simCredits:[{date:'2026-11-05',city:'CMN',creditHours:5,hours:5,sessionHours:4}],
-    positioningCredits:[{date:'2026-11-04',dep:'CMN',arr:'ORY',hours:1.5}],
-    groundCredits:[{date:'2026-11-06',place:'CMN',courseType:'CRM',hours:3}],
+    positioningCredits:[{date:'2026-11-04',dep:'CMN',arr:'ORY',creditHours:1.5,hours:3}],
+    groundCredits:[{date:'2026-11-06',place:'CMN',courseType:'CRM',hours:3,creditHours:3}],
+    officeCredits:[{date:'2026-11-03',place:'CMN',creditHours:4,hours:4}],
     dayOffRows:[{date:'2026-11-10',label:'Call CMN → ORY',hours:0}],
     layoverProjection:layover
   });
   assert.match(pdf,/Payroll check/);
   assert.match(pdf,/2026-11/);
   assert.match(pdf,/MAC457/);
-  assert.match(pdf,/Flight/);
-  assert.match(pdf,/Simulator/);
+  assert.match(pdf,/Activities/);
+  assert.match(pdf,/MAC458[^\n]*\*/); // dirty producer asterisk
+  assert.match(pdf,/SIM CMN/);
   assert.match(pdf,/2026-11-05/);
   assert.match(pdf,/05:00/); // SIM credit hours (not wall 04:00)
-  assert.match(pdf,/Detail\s+Credit\s+Amount/); // SIM column is Credit, not Hours
-  assert.match(pdf,/2026-11-05  CMN\s+05:00/);
   assert.doesNotMatch(pdf,/2026-11-05[^\n]*04:00/);
-  assert.match(pdf,/Positioning/);
+  assert.match(pdf,/POS CMN→ORY/);
+  assert.match(pdf,/01:30/); // positioning user credit, not wall 03:00
+  assert.doesNotMatch(pdf,/2026-11-04[^\n]*03:00/);
+  assert.match(pdf,/Training/);
+  assert.match(pdf,/Simulator Training/);
+  assert.match(pdf,/Ground Training/);
   assert.match(pdf,/Layover/);
-  assert.match(pdf,/Extra payments/);
-  assert.match(pdf,/Day OFF/);
-  assert.match(pdf,/GRAND TOTAL/);
-  assert.match(pdf,/Subtotal/);
-  assert.match(pdf,/0\.82 0\.90 0\.98 rg/); // flight row color
-  assert.match(pdf,/0\.86 0\.82 0\.90 rg/); // SIM section header tint
+  assert.match(pdf,/\\\(300\.00 USD\\\)/); // cash in parentheses (PDF-escaped)
+  assert.match(pdf,/Extra/);
+  assert.match(pdf,/Dirty/);
+  assert.match(pdf,/2026-11-03/); // dirty calendar date
+  assert.match(pdf,/Off \/ Dirty extras/);
+  assert.match(pdf,/Totals/);
+  assert.match(pdf,/TOTAL/);
+  assert.match(pdf,/Subtotal Activities/);
+  assert.match(pdf,/Courier-Bold/); // bold subtotal hours
+  assert.match(pdf,/0\.82 0\.90 0\.98 rg/); // activities row color
   assert.match(pdf,/Courier/);
   assert.match(pdf,/^%PDF-1\.4/);
 });
