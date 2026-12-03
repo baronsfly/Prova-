@@ -8,13 +8,16 @@ import {computeLayoverQuantities, formatPayableText, formatDurationText} from '.
 import {
   TRIPS_COLLECTION_KEY,
   HISTORICAL_LAYOVER_READONLY_THROUGH,
+  HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH,
   isHistoricalLayover,
+  isFrozenLayoverAmount,
   toPayrollLayoverInput,
   stubPayrollLayoverAmount,
   toPersistedTripRecord,
   fromCoreIncludedActivities
 } from './layover-contracts.mjs';
 import {
+  resolveLayoverDisplay,
   mainLayoverCard,
   detailsLayoverView,
   includedEntriesView,
@@ -31,11 +34,14 @@ export {
   formatDurationText,
   TRIPS_COLLECTION_KEY,
   HISTORICAL_LAYOVER_READONLY_THROUGH,
+  HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH,
   isHistoricalLayover,
+  isFrozenLayoverAmount,
   toPayrollLayoverInput,
   stubPayrollLayoverAmount,
   toPersistedTripRecord,
   fromCoreIncludedActivities,
+  resolveLayoverDisplay,
   mainLayoverCard,
   detailsLayoverView,
   includedEntriesView,
@@ -135,9 +141,11 @@ export function createLayoverEngine({
   }
 
   function mainCards(nameOf){
+    const cfg = currentSettings();
     return listSaved().map(trip => mainLayoverCard(trip, {
       name: typeof nameOf === 'function' ? nameOf(trip) : trip.stations,
-      currency: currentSettings().currency
+      currency: cfg.currency,
+      rate: cfg.rate
     }));
   }
 
@@ -148,9 +156,15 @@ export function createLayoverEngine({
     buildRecord,
     listSaved,
     mainCards,
-    details: (trip, name) => detailsLayoverView(trip, {name, currency: currentSettings().currency}),
+    details: (trip, name) => {
+      const cfg = currentSettings();
+      return detailsLayoverView(trip, {name, currency: cfg.currency, rate: cfg.rate});
+    },
     included: (entries, quantities) => includedEntriesView(entries, quantities),
-    pdfRows: (trips) => pdfLayoverRows(trips, {currency: currentSettings().currency}),
+    pdfRows: (trips) => {
+      const cfg = currentSettings();
+      return pdfLayoverRows(trips, {currency: cfg.currency, rate: cfg.rate});
+    },
     isHistorical: isHistoricalLayover,
     // Compatibility names used while MAIN is rewired
     calculateTripMetrics(start, end, flags){

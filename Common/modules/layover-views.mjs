@@ -1,6 +1,7 @@
 /**
  * Read-only view models (§01 Main, §03 Details, §04 Included, §06 PDF).
  * Screens never feed other modules — they only read from DB / engine outputs.
+ * Display adapter recovers 16.12 carriers when new LEGO fields are empty/0 (no DB write).
  */
 
 import {formatDurationText, formatPayableText} from './layover-quantities.mjs';
@@ -19,49 +20,126 @@ function moneyText(amount, currency){
   return `${n.toFixed(2)} ${String(currency || '').toUpperCase()}`.trim();
 }
 
+function positiveNumber(value){
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function sumComponentGross(components){
+  if(!Array.isArray(components) || !components.length) return 0;
+  return components.reduce((sum, row) => sum + positiveNumber(row?.gross), 0);
+}
+
+/**
+ * Pure display resolve: new non-zero wins; else 16.12 carriers
+ * (overrides, universalLayover, trip−duty, rate×hours). Never writes DB.
+ */
+export function resolveLayoverDisplay(trip = {}, opts = {}){
+  const q = trip?.layoverQuantities || null;
+  const snap = trip?.universalLayover || null;
+  const overrides = trip?.tripOverrides || null;
+
+  const qPayableMins = positiveNumber(q?.totalPayableMinutes);
+  const qQty = positiveNumber(q?.payableQuantity);
+  const qNonHours = !!(q && q.payableUnit && q.payableUnit !== 'hours' && qQty > 0);
+  const hasNewPayable = !!(q && (qPayableMins > 0 || qNonHours));
+
+  let payableMins = 0;
+  let payableText = '';
+  if(hasNewPayable){
+    payableText = formatPayableText(q);
+    payableMins = qPayableMins || (q.payableUnit === 'hours' ? Math.round(qQty * 60) : 0);
+  }else{
+    const storedLay = positiveNumber(trip?.layover);
+    if(storedLay > 0){
+      payableMins = storedLay;
+    }else{
+      const overrideLay = positiveNumber(overrides?.layover);
+      const snapLay = positiveNumber(snap?.paidLayoverMinutes);
+      const tripMins = Number(trip?.trip);
+      const dutyMins = Number(trip?.duty);
+      const recovered = Number.isFinite(tripMins) && Number.isFinite(dutyMins)
+        ? Math.max(0, tripMins - dutyMins)
+        : 0;
+      payableMins = overrideLay || snapLay || recovered || 0;
+    }
+    payableText = formatDurationText(payableMins);
+  }
+
+  const durationMins = positiveNumber(q?.totalDurationMinutes)
+    || positiveNumber(trip?.trip)
+    || positiveNumber(snap?.tripMinutes)
+    || 0;
+
+  let amountValue = positiveNumber(trip?.allowance);
+  let currency = String(trip?.allowanceCurrency || opts.currency || '').toUpperCase();
+  if(!amountValue){
+    amountValue = positiveNumber(overrides?.allowance)
+      || positiveNumber(snap?.grossTotal)
+      || sumComponentGross(snap?.components);
+    if(!amountValue){
+      const rate = positiveNumber(trip?.hourlyRate) || positiveNumber(opts.rate);
+      if(rate > 0 && payableMins > 0){
+        amountValue = Math.round((payableMins / 60) * rate * 100) / 100;
+      }
+    }
+    if(!currency){
+      currency = String(snap?.currency || opts.currency || '').toUpperCase();
+    }
+  }
+
+  return {
+    payableMins,
+    payableText,
+    durationMins,
+    durationText: formatDurationText(durationMins),
+    amountValue,
+    amountText: moneyText(amountValue, currency),
+    currency,
+    cashText: positiveNumber(trip?.cashAmount) > 0
+      ? moneyText(trip.cashAmount, trip.cashCurrency)
+      : '',
+    amountFrozen: isHistoricalLayover(trip)
+  };
+}
+
 /** §01 Main card row */
 export function mainLayoverCard(trip, opts = {}){
   const name = opts.name || trip.stations || 'LAYOVER';
-  const payableMins = Number(trip.layover ?? trip.layoverQuantities?.totalPayableMinutes ?? trip.trip ?? 0) || 0;
-  const payableText = trip.layoverQuantities
-    ? formatPayableText(trip.layoverQuantities)
-    : formatDurationText(payableMins);
-  const amount = moneyText(trip.allowance, trip.allowanceCurrency || opts.currency);
-  const cash = Number(trip.cashAmount) > 0
-    ? moneyText(trip.cashAmount, trip.cashCurrency)
-    : '';
+  const display = resolveLayoverDisplay(trip, opts);
   return {
     id: trip.id,
     name,
     monthYear: monthYearFromStart(trip.start),
     start: trip.start,
     end: trip.end,
-    totalPayableTime: payableText,
-    amount,
-    cash,
-    readOnly: isHistoricalLayover(trip)
+    totalPayableTime: display.payableText,
+    amount: display.amountText,
+    cash: display.cashText,
+    payableMins: display.payableMins,
+    amountValue: display.amountValue,
+    amountFrozen: display.amountFrozen,
+    // Compat: callers that still read readOnly mean amount-freeze window (no UI badge).
+    readOnly: display.amountFrozen
   };
 }
 
 /** §03 Details */
 export function detailsLayoverView(trip, opts = {}){
-  const q = trip.layoverQuantities;
-  const duration = formatDurationText(q?.totalDurationMinutes ?? trip.trip ?? 0);
-  const payable = q ? formatPayableText(q) : formatDurationText(trip.layover ?? 0);
-  const amount = moneyText(trip.allowance, trip.allowanceCurrency || opts.currency);
-  const cash = Number(trip.cashAmount) > 0 ? moneyText(trip.cashAmount, trip.cashCurrency) : '';
+  const display = resolveLayoverDisplay(trip, opts);
   return {
     id: trip.id,
     name: opts.name || trip.stations || 'LAYOVER',
     start: trip.start,
     end: trip.end,
-    totalDuration: duration,
-    totalPayableTime: payable,
-    amount,
-    cashReceived: cash,
+    totalDuration: display.durationText,
+    totalPayableTime: display.payableText,
+    amount: display.amountText,
+    cashReceived: display.cashText,
     remarks: trip.remarks || '',
-    readOnly: isHistoricalLayover(trip),
-    canEdit: !isHistoricalLayover(trip),
+    amountFrozen: display.amountFrozen,
+    readOnly: display.amountFrozen,
+    canEdit: !display.amountFrozen,
     canDelete: true
   };
 }
@@ -98,24 +176,22 @@ export function includedEntriesView(entries = [], quantities = null){
 /** §06 PDF Layover columns + Out of Payroll */
 export function pdfLayoverRows(trips = [], opts = {}){
   return (trips || []).map(trip => {
-    const q = trip.layoverQuantities;
-    const payable = q ? formatPayableText(q) : formatDurationText(trip.layover ?? 0);
+    const display = resolveLayoverDisplay(trip, opts);
     const inPayroll = !(trip.notReceived || trip.paidInCash || trip.payslipInclusion === 'outside' || trip.paidOutsidePayslip || trip.universalLayover?.payslip === 'excluded');
-    const amount = inPayroll ? moneyText(trip.allowance, trip.allowanceCurrency || opts.currency) : '';
+    const amount = inPayroll ? display.amountText : '';
     let outOfPayroll = '';
     if(!inPayroll){
       const parts = [];
-      const calc = moneyText(trip.allowance, trip.allowanceCurrency || opts.currency);
-      if(calc) parts.push(calc);
-      if(Number(trip.cashAmount) > 0) parts.push(moneyText(trip.cashAmount, trip.cashCurrency));
+      if(display.amountText) parts.push(display.amountText);
+      if(display.cashText) parts.push(display.cashText);
       outOfPayroll = parts.join(' · ');
-    }else if(trip.paidInCash && Number(trip.cashAmount) > 0){
-      outOfPayroll = moneyText(trip.cashAmount, trip.cashCurrency);
+    }else if(trip.paidInCash && display.cashText){
+      outOfPayroll = display.cashText;
     }
     return {
       name: trip.stations || 'Layover',
       startDate: String(trip.start || '').slice(0, 10),
-      totalTime: payable,
+      totalTime: display.payableText,
       amount,
       outOfPayroll
     };

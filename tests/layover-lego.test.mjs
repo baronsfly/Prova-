@@ -6,6 +6,8 @@ import {
   normalizeLayoverSettings,
   layoverFormVisibility,
   isHistoricalLayover,
+  resolveLayoverDisplay,
+  mainLayoverCard,
   stubPayrollLayoverAmount,
   toPayrollLayoverInput,
   toPersistedTripRecord,
@@ -18,10 +20,57 @@ test('legacy trip-projection createTripProjection is disabled',()=>{
   assert.throws(()=>createTripProjection(),/LEGACY_LAYOVER_DISABLED/);
 });
 
-test('historical layovers through 15/12/2026 are read-only',()=>{
-  assert.equal(isHistoricalLayover({start:'2026-12-15T10:00'}),true);
-  assert.equal(isHistoricalLayover({start:'2026-12-16T00:00'}),false);
-  assert.equal(isHistoricalLayover('2026-12-14'),true);
+test('layover amounts frozen through 30/11/2026 inclusive',()=>{
+  assert.equal(isHistoricalLayover({start:'2026-11-30T10:00'}),true);
+  assert.equal(isHistoricalLayover({start:'2026-12-01T00:00'}),false);
+  assert.equal(isHistoricalLayover('2026-11-29'),true);
+  assert.equal(isHistoricalLayover({start:'2026-12-15T10:00'}),false);
+});
+
+test('main card display falls back to 16.12 carriers when new fields are 0',()=>{
+  const trip={
+    id:'legacy1',
+    start:'2026-11-10T08:00',
+    end:'2026-11-11T08:00',
+    stations:'TNG',
+    layover:0,
+    allowance:0,
+    trip:1440,
+    duty:120,
+    tripOverrides:{layover:600},
+    universalLayover:{paidLayoverMinutes:600,grossTotal:250,currency:'MAD'},
+    hourlyRate:25
+  };
+  const display=resolveLayoverDisplay(trip,{currency:'MAD',rate:25});
+  assert.equal(display.payableMins,600);
+  assert.equal(display.payableText,'10:00');
+  assert.equal(display.amountValue,250);
+  assert.match(display.amountText,/250\.00 MAD/);
+  const card=mainLayoverCard(trip,{currency:'MAD',rate:25});
+  assert.equal(card.totalPayableTime,'10:00');
+  assert.match(card.amount,/250\.00 MAD/);
+  assert.equal(card.amountFrozen,true);
+});
+
+test('new non-zero layoverQuantities win over legacy carriers',()=>{
+  const trip={
+    start:'2026-12-05T08:00',
+    layover:0,
+    allowance:0,
+    tripOverrides:{layover:100},
+    universalLayover:{paidLayoverMinutes:100,grossTotal:50,currency:'MAD'},
+    layoverQuantities:{payableUnit:'hours',totalPayableMinutes:720,payableQuantity:12,totalDurationMinutes:720}
+  };
+  const display=resolveLayoverDisplay(trip,{currency:'EUR',rate:40});
+  assert.equal(display.payableMins,720);
+  assert.equal(display.payableText,'12:00');
+  // allowance 0 → money falls back to universalLayover.grossTotal before rate×hours
+  assert.equal(display.amountValue,50);
+  const rateOnly=resolveLayoverDisplay({
+    start:'2026-12-05T08:00',layover:0,allowance:0,trip:720,duty:0,hourlyRate:40
+  },{rate:40});
+  assert.equal(rateOnly.payableMins,720);
+  assert.equal(rateOnly.amountValue,480);
 });
 
 test('hours mode: 24h trip with no deductions → 24:00 payable',()=>{
