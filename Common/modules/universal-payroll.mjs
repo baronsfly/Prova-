@@ -27,16 +27,16 @@ export const TRAINING_ACTIVITIES=[
   {id:'groundCourse',label:'Ground Training'}
 ];
 
-export const GROUND_DUTY_PAY=[
+const GROUND_DUTY_PAY=[
   {id:'groundTraining',label:'Ground Training',trainingKey:'groundCourse'},
   {id:'officeDuty',label:'Office Duty',additionalKey:'office'},
   {id:'management',label:'Management',additionalKey:'management'},
   {id:'otherDuty',label:'Other Duty',additionalKey:'otherDuty'}
 ];
 
-export const REMUNERATION_BASES=['perHour','perSector','perSession','perDay','perDuty'];
-export const NIGHT_HOUR_BASES=['actualNightHours','scheduledNightHours','nightCreditHours'];
-export const AIRPORT_BASES=['takeoff','landing','sector'];
+const REMUNERATION_BASES=['perHour','perSector','perSession','perDay','perDuty'];
+const NIGHT_HOUR_BASES=['actualNightHours','scheduledNightHours','nightCreditHours'];
+const AIRPORT_BASES=['takeoff','landing','sector'];
 
 function moneyBox(){return {enabled:false,amount:'',taxPct:''}}
 function emptyTier(){return {from:0,to:'',rate:'',taxPct:'',unlimited:false}}
@@ -260,14 +260,14 @@ export function offsetMonth(month,offset){
   return d.toISOString().slice(0,7);
 }
 
-export function haversineNm(a,b){
+function haversineNm(a,b){
   const R=3440.065,rad=n=>n*Math.PI/180;
   const dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon);
   const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
   return 2*R*Math.asin(Math.min(1,Math.sqrt(h)));
 }
 
-export function routeKey(dep,arr){return `${String(dep||'').toUpperCase()}-${String(arr||'').toUpperCase()}`}
+function routeKey(dep,arr){return `${String(dep||'').toUpperCase()}-${String(arr||'').toUpperCase()}`}
 
 function fromNm(nm,unit){return String(unit||'NM').toUpperCase()==='KM'?nm*1.852:nm}
 
@@ -1053,7 +1053,7 @@ export function mergeNexapayImport(current,imported,privacy={}){
   return inc;
 }
 
-export function payrollCheckLines(result){
+function payrollCheckLines(result){
   const lines=(result?.lines||[]).map(line=>`${line.name}: ${Number(line.amount).toFixed(2)} ${result.currency}`);
   lines.push(`Gross: ${Number(result?.gross||0).toFixed(2)} ${result?.currency||''}`);
   lines.push(`Tax: ${Number(result?.tax||0).toFixed(2)} ${result?.currency||''}`);

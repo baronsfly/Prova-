@@ -6,12 +6,12 @@
 
 import {normalizeLayoverSettings, emptyLayoverSettings} from './layover-settings.mjs';
 
-export function emptyLayoverAllowance(){
+function emptyLayoverAllowance(){
   return emptyLayoverSettings();
 }
 
 /** @deprecated Use normalizeLayoverSettings from layover-engine / layover-settings. */
-export function normalizeLayoverAllowance(value){
+function normalizeLayoverAllowance(value){
   return normalizeLayoverSettings(value);
 }
 

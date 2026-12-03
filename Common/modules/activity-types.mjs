@@ -17,7 +17,7 @@ export const GROUND_DUTY_SUBTYPES=Object.freeze([
   'Other Duty'
 ]);
 
-export const ABSENCE_TYPES=Object.freeze([
+const ABSENCE_TYPES=Object.freeze([
   'Day Off',
   'Sick Leave',
   'Annual Leave',

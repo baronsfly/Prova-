@@ -3,11 +3,9 @@
  * Layover ↔ Payroll (amounts), Persistence/Sync (trips key), Core (included activities).
  */
 
-export const TRIPS_COLLECTION_KEY = 'pilotlog7_trips_v1';
+/** Persistence trips key (Main `TRIPS_KEY`): pilotlog7_trips_v1 — single collection name. */
 /** Imported Layover amounts frozen through 30/11/2026 inclusive; December uses new Layover. */
-export const HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH = '2026-11-30';
-/** @deprecated alias — amount freeze window (not a UI “Read only” badge). */
-export const HISTORICAL_LAYOVER_READONLY_THROUGH = HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH;
+const HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH = '2026-11-30';
 
 /** True when trip start is on/before 30/11/2026 — amounts stay frozen (display from stored/16.12 carriers). */
 export function isHistoricalLayover(tripOrStart){
@@ -15,8 +13,6 @@ export function isHistoricalLayover(tripOrStart){
   const day = String(start || '').slice(0, 10);
   return !!day && day <= HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH;
 }
-
-export const isFrozenLayoverAmount = isHistoricalLayover;
 
 /**
  * OUT → Payroll: quantities + flags only. Payroll owns money.

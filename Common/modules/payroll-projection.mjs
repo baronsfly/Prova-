@@ -1,6 +1,6 @@
 export function tierPay(hours,st){hours=Math.max(0,Number(hours)||0);const a=Number(st.t1Max)||0,b=Math.max(a,Number(st.t2Max)||a),c=Math.max(b,Number(st.t3Max)||b);let left=hours,total=0,h=Math.min(left,a);total+=h*Number(st.t1Rate||0);left-=h;h=Math.min(Math.max(0,left),b-a);total+=h*Number(st.t2Rate||0);left-=h;h=Math.min(Math.max(0,left),c-b);total+=h*Number(st.t3Rate||0);left-=h;if(left>0)total+=left*Number(st.t4Rate||0);return total}
-export function seniorityPct(st,month){if(!st.joinDate)return 0;const start=new Date(`${st.joinDate}T00:00:00Z`),[y,m]=month.split('-').map(Number),end=new Date(Date.UTC(y,m,0,23,59,59));const years=(end-start)/(365.2425*86400000);if(years>=25&&st.seniority25!=null)return Number(st.seniority25);if(years>=5&&years<=12&&st.seniority5!=null)return Number(st.seniority5);return years>12?Number(st.seniority12||0):years>2?Number(st.seniority2||0):0}
-export function fixedSalaryAmount(st,seniority){return Number(st.base||0)+Number(st.allowance||0)+Number(st.transport||0)+seniority+Number(st.pos||0)+Number(st.telephone||0)+Number(st.uniform||0)+Number(st.meal||0)+Number(st.deduction||0)}
+function seniorityPct(st,month){if(!st.joinDate)return 0;const start=new Date(`${st.joinDate}T00:00:00Z`),[y,m]=month.split('-').map(Number),end=new Date(Date.UTC(y,m,0,23,59,59));const years=(end-start)/(365.2425*86400000);if(years>=25&&st.seniority25!=null)return Number(st.seniority25);if(years>=5&&years<=12&&st.seniority5!=null)return Number(st.seniority5);return years>12?Number(st.seniority12||0):years>2?Number(st.seniority2||0):0}
+function fixedSalaryAmount(st,seniority){return Number(st.base||0)+Number(st.allowance||0)+Number(st.transport||0)+seniority+Number(st.pos||0)+Number(st.telephone||0)+Number(st.uniform||0)+Number(st.meal||0)+Number(st.deduction||0)}
 export function projectPayroll({st,rosterPrimary,fs,creditFs,tripResults,extras,dayOffEvents,month},rules){
   const {creditMinsForEntry,instructionSectorForPayroll,isSim,userIsSimTrainer,isFlight}=rules;
   // creditFs must be the Roster TOT CREDIT population. fs remains the operational payroll set for training / sim / day-off lines.
@@ -61,7 +61,7 @@ function macTaxFromGross(taxableGross,cimrBase,dependents=0){
   const ir=macIrFromRni(netTaxable,dependents);
   return{cnss,amo,health,cimr,contributions,professionalExpense,netTaxable,ir};
 }
-export function macPayrollProjection(p,dependents){
+function macPayrollProjection(p,dependents){
   const st=p.st;
   // Confirmed/observed non-taxable categories in the supplied MAC payslips:
   // transport, telephone, uniform/salissure, meal and layover/DHD allowance.

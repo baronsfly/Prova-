@@ -3,8 +3,8 @@
  * Times/units only live in Layover; rates/currency are Settings inputs for Payroll.
  */
 
-export const LAYOVER_PAID_BY = Object.freeze(['hours', 'days', 'nights']);
-export const LAYOVER_DAY_BASIS = Object.freeze(['hours24', 'calendar']);
+const LAYOVER_PAID_BY = Object.freeze(['hours', 'days', 'nights']);
+const LAYOVER_DAY_BASIS = Object.freeze(['hours24', 'calendar']);
 
 export function emptyLayoverSettings(){
   return {

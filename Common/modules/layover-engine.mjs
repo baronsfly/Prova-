@@ -6,11 +6,7 @@
 import {normalizeLayoverSettings, layoverFormVisibility, applyLayoverSettingsToPayrollConfig} from './layover-settings.mjs';
 import {computeLayoverQuantities, formatPayableText, formatDurationText} from './layover-quantities.mjs';
 import {
-  TRIPS_COLLECTION_KEY,
-  HISTORICAL_LAYOVER_READONLY_THROUGH,
-  HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH,
   isHistoricalLayover,
-  isFrozenLayoverAmount,
   toPayrollLayoverInput,
   stubPayrollLayoverAmount,
   toPersistedTripRecord,
@@ -32,21 +28,15 @@ export {
   computeLayoverQuantities,
   formatPayableText,
   formatDurationText,
-  TRIPS_COLLECTION_KEY,
-  HISTORICAL_LAYOVER_READONLY_THROUGH,
-  HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH,
   isHistoricalLayover,
-  isFrozenLayoverAmount,
   toPayrollLayoverInput,
   stubPayrollLayoverAmount,
   toPersistedTripRecord,
-  fromCoreIncludedActivities,
   resolveLayoverDisplay,
   mainLayoverCard,
   detailsLayoverView,
   includedEntriesView,
-  pdfLayoverRows,
-  addLayoverProjectionView
+  pdfLayoverRows
 };
 
 /**

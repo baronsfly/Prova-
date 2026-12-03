@@ -1,5 +1,5 @@
 import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,canonicalDutyType} from './activity-types.mjs';
-export {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,ABSENCE_TYPES,DUTY_TYPE_ALIASES,canonicalDutyType,inferGroundDutyType,migrateActivityFields,isAbsenceType} from './activity-types.mjs';
+export {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,DUTY_TYPE_ALIASES,canonicalDutyType,inferGroundDutyType,migrateActivityFields,isAbsenceType} from './activity-types.mjs';
 
 export const ACTIVITY_RULES=Object.freeze({
   Flight:Object.freeze({editor:'flight',credit:'flight-schedule',trip:'duty',totals:'flight',rosterEditLocked:false}),
@@ -14,7 +14,7 @@ export const ACTIVITY_RULES=Object.freeze({
   'Day Off':Object.freeze({editor:'entry',credit:'zero',trip:'zero',totals:'other',rosterEditLocked:true})
 });
 
-export const DEFAULT_ACTIVITY_META=Object.freeze({
+const DEFAULT_ACTIVITY_META=Object.freeze({
   Flight:Object.freeze({label:'Flight',code:'FLT',color:'#2563eb'}),
   Simulator:Object.freeze({label:'Simulator',code:'SIM',color:'#7c3aed'}),
   Standby:Object.freeze({label:'Standby',code:'STBY',color:'#ea580c'}),
@@ -26,7 +26,7 @@ export const DEFAULT_ACTIVITY_META=Object.freeze({
   'Other Leave':Object.freeze({label:'Other Leave',code:'OL',color:'#64748b'})
 });
 
-export const DEFAULT_GROUND_SUBTYPE_META=Object.freeze({
+const DEFAULT_GROUND_SUBTYPE_META=Object.freeze({
   'Ground Training':Object.freeze({label:'Ground Training',code:'GRT',color:'#475569'}),
   'Office Duty':Object.freeze({label:'Office Duty',code:'OFC',color:'#334155'}),
   Management:Object.freeze({label:'Management',code:'MGT',color:'#1e293b'}),

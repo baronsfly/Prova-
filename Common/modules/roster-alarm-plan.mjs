@@ -17,7 +17,7 @@ const ICONS={
 };
 const SKIP=new Set(['Day Off','Day OFF','Sick Leave','Annual Leave','Other Leave']);
 
-export function dutyAlarmIcon(dutyType){return ICONS[dutyType]||'bell'}
+function dutyAlarmIcon(dutyType){return ICONS[dutyType]||'bell'}
 
 export function rosterAlarmSignature(rows,month){
   return (rows||[])

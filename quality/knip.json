@@ -24,7 +24,6 @@
     },
     "Desktop": {
       "entry": [
-        "desktop-entry.js",
         "preload.js"
       ],
       "project": [
