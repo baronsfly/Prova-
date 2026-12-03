@@ -6,3 +6,20 @@ Android/.gradle/
 Android/build/
 Android/app/build/
 *.log
+
+QualityReports/
+test-results/
+
+/.nexa-build-pending
+
+# Regenerable shared assets. Keep native Cordova bridge files.
+/Web/
+/IOS/App/App/public/*
+!/IOS/App/App/public/cordova.js
+!/IOS/App/App/public/cordova_plugins.js
+/Android/app/src/main/assets/public/*
+!/Android/app/src/main/assets/public/cordova.js
+!/Android/app/src/main/assets/public/cordova_plugins.js
+.nexa-stage-*/
+# Local rollback archives (never commit)
+/Checkpoints/

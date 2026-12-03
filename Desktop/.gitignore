@@ -1,1 +1,4 @@
 node_modules
+.roster-portal.json
+.roster-portal.json.tmp
+.roster-load.log

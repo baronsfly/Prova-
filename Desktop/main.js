@@ -1,7 +1,23 @@
-const {app, BrowserWindow, shell} = require('electron');
+const {app, BrowserWindow, dialog, shell} = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const {ipcMain, safeStorage} = require('electron');
+let localOrigin;
+ipcMain.handle('nexa:local-data-key', (event, create) => {
+  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+      new URL(event.senderFrame.url).origin !== localOrigin) throw Error('Unknown local window.');
+  if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' &&
+      safeStorage.getSelectedStorageBackend() === 'basic_text')) throw Error('Secure key storage unavailable.');
+  const target = path.join(app.getPath('userData'), 'local-data-key-v1');
+  if (!fs.existsSync(target) && create === true) {
+    const secret = require('node:crypto').randomBytes(32).toString('base64');
+    fs.writeFileSync(target + '.pending', safeStorage.encryptString(secret), {mode:0o600});
+    fs.renameSync(target + '.pending', target);
+  }
+  return safeStorage.decryptString(fs.readFileSync(target));
+});
 
 const webRoot = path.resolve(__dirname, '../Web');
 const types = {
@@ -35,7 +51,32 @@ function fileInWeb(urlPath) {
   return file;
 }
 
-function startServer() {
+function storagePort(profile) {
+  const marker = path.join(profile, 'storage-port');
+  if (fs.existsSync(marker)) {
+    const port = Number(fs.readFileSync(marker, 'utf8'));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid local storage port.');
+    return port;
+  }
+  const folder = path.join(profile, 'IndexedDB');
+  const ports = fs.existsSync(folder) ? fs.readdirSync(folder)
+    .map(name => /^http_127\.0\.0\.1_(\d+)\.indexeddb\.leveldb$/.exec(name))
+    .filter(Boolean).map(match => Number(match[1])) : [];
+  if (ports.length > 1) {
+    const cancelId = ports.length;
+    const choice = dialog.showMessageBoxSync({
+      type: 'question', title: 'NexA local storage',
+      message: 'Choose the previous local archive to reopen.',
+      detail: 'Each port identifies a separate archive from an earlier launch. All archives are retained.',
+      buttons: [...ports.map(port => 'Port ' + port), 'Cancel'], cancelId, defaultId: cancelId
+    });
+    if (choice === cancelId) throw Error('Archive selection cancelled.');
+    return ports[choice];
+  }
+  return ports[0] || 0;
+}
+
+function startServer(port) {
   const server = http.createServer((req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405).end();
@@ -58,7 +99,7 @@ function startServer() {
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve(server));
+    server.listen(port, '127.0.0.1', () => resolve(server));
   });
 }
 
@@ -110,14 +151,24 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
-  const server = await startServer();
+  const profile = app.getPath('sessionData');
+  const server = await startServer(storagePort(profile));
   const {port} = server.address();
+  const marker = path.join(profile, 'storage-port');
+  if (!fs.existsSync(marker)) {
+    fs.writeFileSync(marker + '.tmp', String(port), {mode: 0o600});
+    fs.renameSync(marker + '.tmp', marker);
+  }
   const origin = `http://127.0.0.1:${port}`;
   app.on('before-quit', () => server.close());
+  localOrigin = origin;
   await createWindow(origin);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(origin);
   });
+}).catch(error => {
+  dialog.showErrorBox('NexA local storage', error.message);
+  app.quit();
 });
 
 app.on('window-all-closed', () => {

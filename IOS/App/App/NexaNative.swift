@@ -1,4 +1,5 @@
 import UIKit
+import Security
 import Capacitor
 import Vision
 import SwiftUI
@@ -20,12 +21,43 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "NexaNativePlugin"
     public let jsName = "NexaNative"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "localDataKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recognizeFltLog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scheduleRosterAlarms", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "rosterAlarmStatus", returnType: CAPPluginReturnPromise)
     ]
     private let alarmIdsKey = "nexa.rosterAlarmIds"
     private var camera: AcarsCamera?
+
+    @objc func localDataKey(_ call: CAPPluginCall) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "NexA.Universal.LocalStorage",
+            kSecAttrAccount as String: "database-v1"
+        ]
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        var status = SecItemCopyMatching(lookup as CFDictionary, &item)
+        if status == errSecItemNotFound && call.getBool("create") == true {
+            var bytes = [UInt8](repeating: 0, count: 32)
+            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+                call.reject("Secure randomness unavailable."); return
+            }
+            var entry = query
+            entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            entry[kSecValueData as String] = Data(bytes)
+            status = SecItemAdd(entry as CFDictionary, nil)
+            guard status == errSecSuccess || status == errSecDuplicateItem else {
+                call.reject("Device key storage unavailable."); return
+            }
+            status = SecItemCopyMatching(lookup as CFDictionary, &item)
+        }
+        guard status == errSecSuccess, let key = item as? Data, key.count == 32 else {
+            call.reject("Device key unavailable."); return
+        }
+        call.resolve(["key": key.base64EncodedString()])
+    }
 
     @objc func recognizeFltLog(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [self] in
@@ -117,9 +149,23 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject(error.localizedDescription)
                 return
             }
-            let lines = (request.results as? [VNRecognizedTextObservation])?
-                .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
-                .compactMap { $0.topCandidates(1).first?.string } ?? []
+            let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
+            let sorted = observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+            var rows: [[VNRecognizedTextObservation]] = []
+            for observation in sorted {
+                let box = observation.boundingBox
+                if let anchor = rows.last?.first?.boundingBox,
+                   abs(anchor.midY - box.midY) <= min(anchor.height, box.height) * 0.65 {
+                    rows[rows.count - 1].append(observation)
+                } else {
+                    rows.append([observation])
+                }
+            }
+            let lines = rows.map { row in
+                row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
+                    .compactMap { $0.topCandidates(1).first?.string }
+                    .joined(separator: " ")
+            }
             call.resolve(["text": lines.joined(separator: "\n")])
         }
         request.recognitionLevel = .accurate
