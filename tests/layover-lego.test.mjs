@@ -111,6 +111,21 @@ test('not received zeros amount but keeps payable time visible',()=>{
   const money=stubPayrollLayoverAmount(toPayrollLayoverInput({},q),settings);
   assert.equal(money.amount,0);
   assert.equal(money.inPayroll,false);
+  const display=resolveLayoverDisplay({
+    start:'2026-12-18T10:00',notReceived:true,layover:1440,allowance:0,
+    universalLayover:{paidLayoverMinutes:1440,grossTotal:600,currency:'MAD'},
+    hourlyRate:25,layoverQuantities:q
+  },{rate:25,currency:'MAD'});
+  assert.equal(display.payableMins,1440);
+  assert.equal(display.amountValue,0);
+  assert.equal(display.amountText,'');
+  const pdf=pdfLayoverRows([{
+    stations:'TNG',start:'2026-12-18T10:00',notReceived:true,layover:1440,allowance:0,
+    layoverQuantities:q,universalLayover:{grossTotal:600,currency:'MAD',payslip:'excluded'}
+  }],{rate:25});
+  assert.equal(pdf[0].totalTime,'24:00');
+  assert.equal(pdf[0].amount,'');
+  assert.equal(pdf[0].outOfPayroll,'');
 });
 
 test('paid in cash excludes calculated amount from payroll',()=>{

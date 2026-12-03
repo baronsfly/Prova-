@@ -71,21 +71,26 @@ export function resolveLayoverDisplay(trip = {}, opts = {}){
     || positiveNumber(snap?.tripMinutes)
     || 0;
 
-  let amountValue = positiveNumber(trip?.allowance);
+  // §02 Not Received: zeros Calculated Amount; time stays visible; nothing to Payroll.
+  const notReceived = !!(trip?.notReceived || q?.notReceived);
+  let amountValue = 0;
   let currency = String(trip?.allowanceCurrency || opts.currency || '').toUpperCase();
-  if(!amountValue){
-    amountValue = positiveNumber(overrides?.allowance)
-      || positiveNumber(snap?.grossTotal)
-      || sumComponentGross(snap?.components);
+  if(!notReceived){
+    amountValue = positiveNumber(trip?.allowance);
     if(!amountValue){
-      const rate = positiveNumber(trip?.hourlyRate) || positiveNumber(opts.rate);
-      if(rate > 0 && payableMins > 0){
-        amountValue = Math.round((payableMins / 60) * rate * 100) / 100;
+      amountValue = positiveNumber(overrides?.allowance)
+        || positiveNumber(snap?.grossTotal)
+        || sumComponentGross(snap?.components);
+      if(!amountValue){
+        const rate = positiveNumber(trip?.hourlyRate) || positiveNumber(opts.rate);
+        if(rate > 0 && payableMins > 0){
+          amountValue = Math.round((payableMins / 60) * rate * 100) / 100;
+        }
       }
     }
-    if(!currency){
-      currency = String(snap?.currency || opts.currency || '').toUpperCase();
-    }
+  }
+  if(!currency){
+    currency = String(snap?.currency || opts.currency || '').toUpperCase();
   }
 
   return {
@@ -99,6 +104,7 @@ export function resolveLayoverDisplay(trip = {}, opts = {}){
     cashText: positiveNumber(trip?.cashAmount) > 0
       ? moneyText(trip.cashAmount, trip.cashCurrency)
       : '',
+    notReceived,
     amountFrozen: isHistoricalLayover(trip)
   };
 }
@@ -177,15 +183,20 @@ export function includedEntriesView(entries = [], quantities = null){
 export function pdfLayoverRows(trips = [], opts = {}){
   return (trips || []).map(trip => {
     const display = resolveLayoverDisplay(trip, opts);
-    const inPayroll = !(trip.notReceived || trip.paidInCash || trip.payslipInclusion === 'outside' || trip.paidOutsidePayslip || trip.universalLayover?.payslip === 'excluded');
+    const notReceived = display.notReceived || !!trip.notReceived;
+    const paidInCash = !!trip.paidInCash;
+    const inPayroll = !(notReceived || paidInCash || trip.payslipInclusion === 'outside' || trip.paidOutsidePayslip || trip.universalLayover?.payslip === 'excluded');
     const amount = inPayroll ? display.amountText : '';
     let outOfPayroll = '';
-    if(!inPayroll){
+    if(notReceived){
+      // Calculated Amount stays zero; cash (if any) may still appear Out of Payroll.
+      if(display.cashText) outOfPayroll = display.cashText;
+    }else if(!inPayroll){
       const parts = [];
       if(display.amountText) parts.push(display.amountText);
       if(display.cashText) parts.push(display.cashText);
       outOfPayroll = parts.join(' · ');
-    }else if(trip.paidInCash && display.cashText){
+    }else if(paidInCash && display.cashText){
       outOfPayroll = display.cashText;
     }
     return {
