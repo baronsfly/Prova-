@@ -5,7 +5,8 @@
  */
 
 import {formatDurationText, formatPayableText} from './layover-quantities.mjs';
-import {isHistoricalLayover} from './layover-contracts.mjs';
+import {isHistoricalLayover, toPayrollLayoverInput} from './layover-contracts.mjs';
+import {projectPayrollLayoverAmount} from './universal-payroll.mjs';
 
 function monthYearFromStart(start){
   const d = new Date(String(start || '').includes('T') && !/[Z+-]\d{2}:?\d{2}$/.test(start) ? `${start}Z` : start);
@@ -32,7 +33,7 @@ function sumComponentGross(components){
 
 /**
  * Pure display resolve: new non-zero wins; else 16.12 carriers
- * (overrides, universalLayover, trip−duty, rate×hours). Never writes DB.
+ * (overrides, universalLayover, M08 live projector, trip−duty, rate×hours). Never writes DB.
  */
 export function resolveLayoverDisplay(trip = {}, opts = {}){
   const q = trip?.layoverQuantities || null;
@@ -81,11 +82,19 @@ export function resolveLayoverDisplay(trip = {}, opts = {}){
       amountValue = positiveNumber(overrides?.allowance)
         || positiveNumber(snap?.grossTotal)
         || sumComponentGross(snap?.components);
-      if(!amountValue){
-        const rate = positiveNumber(trip?.hourlyRate) || positiveNumber(opts.rate);
-        if(rate > 0 && payableMins > 0){
-          amountValue = Math.round((payableMins / 60) * rate * 100) / 100;
-        }
+    }
+    if(!amountValue && opts.payrollConfig){
+      const live = projectPayrollLayoverAmount({
+        config: opts.payrollConfig,
+        input: toPayrollLayoverInput(trip, q || trip?.layoverQuantities || null)
+      });
+      amountValue = positiveNumber(live.amount);
+      if(!currency) currency = String(live.currency || opts.currency || '').toUpperCase();
+    }
+    if(!amountValue){
+      const rate = positiveNumber(trip?.hourlyRate) || positiveNumber(opts.rate);
+      if(rate > 0 && payableMins > 0){
+        amountValue = Math.round((payableMins / 60) * rate * 100) / 100;
       }
     }
   }

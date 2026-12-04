@@ -8,10 +8,10 @@ import {computeLayoverQuantities, formatPayableText, formatDurationText} from '.
 import {
   isHistoricalLayover,
   toPayrollLayoverInput,
-  stubPayrollLayoverAmount,
   toPersistedTripRecord,
   fromCoreIncludedActivities
 } from './layover-contracts.mjs';
+import {projectPayrollLayoverAmount} from './universal-payroll.mjs';
 import {
   resolveLayoverDisplay,
   mainLayoverCard,
@@ -30,7 +30,6 @@ export {
   formatDurationText,
   isHistoricalLayover,
   toPayrollLayoverInput,
-  stubPayrollLayoverAmount,
   toPersistedTripRecord,
   resolveLayoverDisplay,
   mainLayoverCard,
@@ -38,6 +37,14 @@ export {
   includedEntriesView,
   pdfLayoverRows
 };
+
+export function stubPayrollLayoverAmount(payrollInput, settings){
+  const cfg=normalizeLayoverSettings(settings, {currency: settings?.currency});
+  return projectPayrollLayoverAmount({
+    config: {currency: cfg.currency, layover: applyLayoverSettingsToPayrollConfig({currency: cfg.currency}, cfg).layover},
+    input: payrollInput
+  });
+}
 
 /**
  * Wire-time factory used by the app shell.
@@ -99,7 +106,7 @@ export function createLayoverEngine({
       });
       if(!quantities) return null;
       const payrollInput = toPayrollLayoverInput({start, end, ...flags, cashAmount: flags.cashAmount, cashCurrency: flags.cashCurrency}, quantities);
-      const payrollAmount = stubPayrollLayoverAmount(payrollInput, cfg);
+      const payrollAmount = projectPayrollLayoverAmount({config: {currency: cfg.currency, layover: applyLayoverSettingsToPayrollConfig({currency: cfg.currency}, cfg).layover}, input: payrollInput});
       return {quantities, payrollAmount, settings: cfg, projection: addLayoverProjectionView(quantities, payrollAmount, {currency: cfg.currency})};
     }catch(error){
       console.error('layover calculate failed', error);
@@ -132,7 +139,6 @@ export function createLayoverEngine({
         cashCurrency: input.cashCurrency,
         creditMins: input.creditMins,
         quantities: result.quantities,
-        payrollAmount: result.payrollAmount,
         stamp: stamp || ((row) => row)
       });
     }catch(error){

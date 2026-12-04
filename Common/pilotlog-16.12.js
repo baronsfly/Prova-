@@ -72,7 +72,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.30';
+const APP_VERSION='18.31';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -1564,7 +1564,7 @@ function tripCalc(){
   const start=$('tripStart')?.value||'',end=$('tripEnd')?.value||'';
   const existing=$('tripEditId')?.value?load(TRIPS_KEY).find(t=>t.id===$('tripEditId').value):null;
   if(existing&&isHistoricalLayover(existing)){
-    const display=resolveLayoverDisplay(existing,{currency:universalConfig().currency||appCurrency(),rate:engineLayoverConfig().rate});
+    const display=resolveLayoverDisplay(existing,{currency:universalConfig().currency||appCurrency(),rate:engineLayoverConfig().rate,payrollConfig:universalConfig()});
     tripPreview=existing.universalLayover||null;
     renderTripProjection({
       tripMinutes:display.durationMins||Number(existing.trip)||0,
@@ -1580,8 +1580,9 @@ function tripCalc(){
   }
   ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripCreditHours','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=false});
   if(existing&&!tripForceLive&&existing.start===start&&existing.end===end){
-    tripPreview=existing.universalLayover||null;
-    renderTripProjection({...(existing.universalLayover||{}),tripMinutes:Number(existing.trip)||0,layover:Number(existing.layover)||0,allowance:Number(existing.allowance)||0,currency:existing.allowanceCurrency||appCurrency(),quantities:existing.layoverQuantities||null});
+    const live=layoverRemunerationForTrip(existing);
+    tripPreview=live;
+    renderTripProjection(live);
     return tripPreview;
   }
   if(!start||!end){tripPreview=null;renderTripProjection(null);return null}
@@ -5711,7 +5712,7 @@ function tripIncludedEntries(t,sourceEntries=null,sourceLookup=null){
 }
 function tripInspectorHtml(t){
   const entries=tripIncludedEntries(t,[],tripEntryLookup);
-  const details=detailsLayoverView(t,{name:tripDisplayName(t,null,tripEntryLookup),currency:universalConfig().currency||appCurrency(),rate:engineLayoverConfig().rate});
+  const details=detailsLayoverView(t,{name:tripDisplayName(t,null,tripEntryLookup),currency:universalConfig().currency||appCurrency(),rate:engineLayoverConfig().rate,payrollConfig:universalConfig()});
   const included=includedEntriesView(entries,t.layoverQuantities||t.universalLayover);
   const rows=included.map(f=>{
     const deduct=f.deductions.map(d=>`<div class="small">${esc(d.label)} ${esc(d.text)}</div>`).join('');
@@ -5760,7 +5761,8 @@ function tripDisplayMoney(t){
   const card=mainLayoverCard(t,{
     name:tripDisplayName(t),
     currency:universalConfig().currency||appCurrency(),
-    rate:engineLayoverConfig().rate
+    rate:engineLayoverConfig().rate,
+    payrollConfig:universalConfig()
   });
   const outside=t.notReceived||t.paidInCash||t.payslipInclusion==='outside'||t.paidOutsidePayslip||t.universalLayover?.payslip==='excluded';
   return {

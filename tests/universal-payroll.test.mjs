@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   defaultUniversalConfig,fixedComponents,guaranteedCreditMinutes,nexapayDocument,payrollCheckPdf,payrollDisplayLines,
-  projectUniversalPayroll,projectLayovers,readNexapay,mergeNexapayImport,rememberRoute,resolveDistance,
+  projectUniversalPayroll,projectLayovers,projectPayrollLayoverAmount,readNexapay,mergeNexapayImport,rememberRoute,resolveDistance,
   scaleAmountFromTiers,timeQuantityFromFacts,normalizeConfig,syncProgressiveTiersFromUpTo,payBasisPartForDuty,sumPayBasisParts
 } from '../Common/modules/universal-payroll.mjs';
 
@@ -156,6 +156,33 @@ test('SIM quantities never leak into Ground Training or Office Duty',()=>{
   assert.equal(result.lines.find(l=>l.id==='training-simulatorTraining-amount').amount,600);
   // Office perSession must be 0 — never simCount
   assert.equal(result.lines.find(l=>l.id==='additional-office-amount').amount,0);
+});
+
+test('M08 projects layover money from trip quantities without stored economics',()=>{
+  const cfg=config({
+    layover:{
+      enabled:true,
+      holidayAllowance:{enabled:true,amount:150},
+      components:{
+        layoverHours:{enabled:true,rate:30,taxPct:10},
+        offDaysAway:{enabled:true,rate:500,taxPct:0},
+        perTrip:{enabled:true,rate:200,taxPct:0}
+      }
+    }
+  });
+  const trip={
+    id:'live',start:'2026-12-01T08:00',end:'2026-12-02T08:00',
+    layoverQuantities:{totalDurationMinutes:1440,totalPayableMinutes:1440,payableUnit:'hours',payableQuantity:24,sendPayableToPayroll:true},
+    holiday:true,off:true
+  };
+  const projected=projectLayovers({config:cfg,trips:[trip]});
+  assert.equal(projected.totalPaidHours,24);
+  assert.equal(projected.totalEconomicAllowance,1570);
+  assert.equal(projected.tax,72);
+  assert.deepEqual(projected.trips[0].components.map(part=>part.id),['layoverHours','offDaysAway','holidayAllowance','perTrip']);
+  const direct=projectPayrollLayoverAmount({config:cfg,input:{payableUnit:'hours',payableQuantity:24,totalPayableMinutes:1440,sendPayableToPayroll:true,holiday:true,off:true}});
+  assert.equal(direct.amount,1570);
+  assert.equal(direct.tax,72);
 });
 
 test('layover outside payslip is excluded from payroll monthly sum',()=>{

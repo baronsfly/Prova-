@@ -40,54 +40,6 @@ export function toPayrollLayoverInput(trip, quantities){
 }
 
 /**
- * Payroll boundary stub: multiply quantities by Settings rates.
- * Keeps money out of the Layover quantity engine. Replace later with full Payroll LEGO.
- */
-export function stubPayrollLayoverAmount(payrollInput, settings){
-  const input = payrollInput || {};
-  const rate = settings?.rate == null || settings.rate === '' ? null : Number(settings.rate);
-  const currency = String(settings?.currency || '').toUpperCase() || 'MAD';
-  if(input.notReceived){
-    return {amount: 0, currency, outOfPayrollAmount: 0, outOfPayrollCurrency: currency, inPayroll: false, source: 'stub-not-received'};
-  }
-  let allowance = 0;
-  if(input.sendPayableToPayroll && Number.isFinite(rate)){
-    allowance = Math.round(Number(input.payableQuantity) * rate * 100) / 100;
-  }
-  if(input.holiday && settings?.holidayAllowance?.enabled && Number.isFinite(Number(settings.holidayAllowance.amount))){
-    allowance = Math.round((allowance + Number(settings.holidayAllowance.amount)) * 100) / 100;
-  }
-  if(input.off && settings?.offAllowance?.enabled && Number.isFinite(Number(settings.offAllowance.amount))){
-    allowance = Math.round((allowance + Number(settings.offAllowance.amount)) * 100) / 100;
-  }
-  if(settings?.paidPerTrip?.enabled && Number.isFinite(Number(settings.paidPerTrip.amount)) && input.sendPayableToPayroll){
-    allowance = Math.round((allowance + Number(settings.paidPerTrip.amount)) * 100) / 100;
-  }
-  const cash = Number(input.cashAmount) || 0;
-  if(input.paidInCash){
-    return {
-      amount: 0,
-      currency,
-      outOfPayrollAmount: Math.round((allowance + cash) * 100) / 100,
-      outOfPayrollCurrency: cash ? String(input.cashCurrency || currency).toUpperCase() : currency,
-      inPayroll: false,
-      source: 'stub-paid-in-cash'
-    };
-  }
-  return {
-    amount: allowance,
-    currency,
-    outOfPayrollAmount: cash > 0 && !input.paidInCash ? 0 : 0,
-    // Cash with Paid in Cash off → Payroll (articulation); cash amount itself is separate line
-    cashToPayroll: cash > 0 && !input.paidInCash,
-    cashAmount: cash,
-    cashCurrency: String(input.cashCurrency || '').toUpperCase(),
-    inPayroll: allowance > 0,
-    source: 'stub-payroll-boundary'
-  };
-}
-
-/**
  * Persistence contract: 16.12 field names on pilotlog7_trips_v1.
  */
 export function toPersistedTripRecord({
@@ -103,34 +55,17 @@ export function toPersistedTripRecord({
   cashCurrency = '',
   creditMins = null,
   quantities,
-  payrollAmount,
   stamp = (row) => row
 } = {}){
   const q = quantities;
-  const money = payrollAmount || {amount: 0, currency: ''};
   const payslipOutside = !!(q?.notReceived || q?.paidInCash || !q?.sendPayableToPayroll && (q?.notReceived || q?.paidInCash));
   const payslipInclusion = (q?.notReceived || q?.paidInCash) ? 'outside' : 'included';
 
-  // Compat snapshot for Payroll readers that still expect universalLayover shape —
-  // quantities only in components; gross filled by Payroll stub, not Layover formulas.
   const quantityText = q?.payableUnit === 'hours'
     ? `${Math.floor((q.totalPayableMinutes || 0) / 60)}:${String((q.totalPayableMinutes || 0) % 60).padStart(2, '0')}`
     : q?.payableUnit === 'days'
       ? `${q.payableQuantity} ${q.payableQuantity === 1 ? 'Day' : 'Days'}`
       : `${q.payableQuantity} ${q.payableQuantity === 1 ? 'Night' : 'Nights'}`;
-
-  const components = [];
-  if(q && Number(q.payableQuantity) > 0){
-    components.push({
-      key: q.payableUnit,
-      label: q.payableUnit === 'hours' ? 'Total Payable Time' : q.payableUnit === 'days' ? 'Paid Days' : 'Nights',
-      quantity: q.payableQuantity,
-      quantityText,
-      rate: null,
-      taxPct: null,
-      gross: money.amount == null ? null : Number(money.amount)
-    });
-  }
 
   const snap = q ? {
     engine: 'layover-lego',
@@ -139,9 +74,7 @@ export function toPersistedTripRecord({
     paidLayoverMinutes: q.totalPayableMinutes,
     payableUnit: q.payableUnit,
     payableQuantity: q.payableQuantity,
-    components,
-    grossTotal: money.amount == null ? null : Number(money.amount),
-    currency: money.currency || '',
+    quantityText,
     payslip: payslipInclusion === 'outside' ? 'excluded' : 'included',
     warnings: q.warnings || [],
     included: q.included || []
@@ -158,8 +91,8 @@ export function toPersistedTripRecord({
     trip: q?.tripMinutes ?? existing?.trip ?? 0,
     duty: q?.dutyMinutes ?? existing?.duty ?? 0,
     layover: q?.layoverMinutes ?? existing?.layover ?? 0,
-    allowance: money.amount == null ? Number(existing?.allowance || 0) : Number(money.amount) || 0,
-    allowanceCurrency: money.currency || existing?.allowanceCurrency || '',
+    allowance: 0,
+    allowanceCurrency: '',
     universalLayover: snap,
     layoverQuantities: q || existing?.layoverQuantities || null,
     payslipInclusion,

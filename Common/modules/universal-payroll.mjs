@@ -577,6 +577,95 @@ function tripPayslipOutside(trip){
   return raw==='outside'||raw==='paid_outside'||raw==='paid-outside'||raw==='excluded';
 }
 
+function payrollLayoverInputFromTrip(trip){
+  const q=trip?.layoverQuantities||null;
+  return {
+    tripId:trip?.id||'',
+    name:trip?.stations||'',
+    start:trip?.start||q?.start||'',
+    end:trip?.end||q?.end||'',
+    totalDurationMinutes:Number(q?.totalDurationMinutes??trip?.trip??0)||0,
+    totalPayableMinutes:Number(q?.totalPayableMinutes??trip?.layover??0)||0,
+    payableUnit:q?.payableUnit||'hours',
+    payableQuantity:Number(q?.payableQuantity??(Number(q?.totalPayableMinutes||trip?.layover||0)/60))||0,
+    sendPayableToPayroll:q? q.sendPayableToPayroll===true : !(trip?.notReceived||trip?.paidInCash||trip?.payslipInclusion==='outside'||trip?.paidOutsidePayslip),
+    notReceived:!!(q?.notReceived??trip?.notReceived),
+    paidInCash:!!(q?.paidInCash??trip?.paidInCash),
+    holiday:!!(q?.holiday??trip?.holiday),
+    off:!!(q?.off??trip?.off),
+    cashAmount:Number(trip?.cashAmount||0)||0,
+    cashCurrency:String(trip?.cashCurrency||'').toUpperCase(),
+    remarks:trip?.remarks||''
+  };
+}
+
+export function projectPayrollLayoverAmount({config,input}={}){
+  const cfg=normalizeConfig(config);
+  const lay=cfg.layover||{};
+  const data=input||{};
+  const payCur=String(cfg.currency||'MAD').toUpperCase();
+  const rateCurrency=payCur;
+  const zero={amount:0,currency:rateCurrency,outOfPayrollAmount:0,outOfPayrollCurrency:String(data.cashCurrency||rateCurrency).toUpperCase(),cashToPayroll:false,cashAmount:Number(data.cashAmount)||0,cashCurrency:String(data.cashCurrency||'').toUpperCase(),inPayroll:false,source:'m08-layover-disabled',components:[],tax:0};
+  if(lay.enabled!==true)return zero;
+
+  const components=[];
+  const push=(id,name,quantity,rate,taxPct)=>{
+    const qty=Number(quantity)||0;
+    const unitRate=Number(rate);
+    if(!(qty>0)||!Number.isFinite(unitRate))return;
+    const amount=roundMoney(qty*unitRate);
+    const itemTaxPct=numberOrZero(taxPct);
+    components.push({id,name,quantity:qty,rate:unitRate,amount,taxPct:itemTaxPct,tax:roundMoney(amount*itemTaxPct/100)});
+  };
+
+  if(data.notReceived){
+    return {...zero,source:'m08-layover-not-received'};
+  }
+
+  if(data.sendPayableToPayroll){
+    const qty=Number(data.payableQuantity)||0;
+    if(data.payableUnit==='days')push('tripDays','Trip Days',qty,lay.components?.tripDays?.rate,lay.components?.tripDays?.taxPct);
+    else if(data.payableUnit==='nights')push('nights','Nights',qty,lay.components?.nights?.rate,lay.components?.nights?.taxPct);
+    else push('layoverHours','Layover Hours',qty,lay.components?.layoverHours?.rate,lay.components?.layoverHours?.taxPct);
+    if(data.off)push('offDaysAway','OFF Days Away from Base',1,lay.components?.offDaysAway?.rate,lay.components?.offDaysAway?.taxPct);
+    if(data.holiday)push('holidayAllowance','Holiday Allowance',1,lay.holidayAllowance?.amount,0);
+    if(lay.components?.perTrip?.enabled)push('perTrip','Per Trip',1,lay.components?.perTrip?.rate,lay.components?.perTrip?.taxPct);
+  }
+
+  const amount=roundMoney(components.reduce((sum,item)=>sum+item.amount,0));
+  const tax=roundMoney(components.reduce((sum,item)=>sum+item.tax,0));
+  const cash=Number(data.cashAmount)||0;
+  const cashCurrency=String(data.cashCurrency||'').toUpperCase();
+  if(data.paidInCash){
+    return {
+      amount:0,
+      currency:rateCurrency,
+      outOfPayrollAmount:roundMoney(amount+cash),
+      outOfPayrollCurrency:cash? (cashCurrency||rateCurrency) : rateCurrency,
+      cashToPayroll:false,
+      cashAmount:cash,
+      cashCurrency,
+      inPayroll:false,
+      source:'m08-layover-paid-in-cash',
+      components,
+      tax
+    };
+  }
+  return {
+    amount,
+    currency:rateCurrency,
+    outOfPayrollAmount:0,
+    outOfPayrollCurrency:cashCurrency||rateCurrency,
+    cashToPayroll:cash>0,
+    cashAmount:cash,
+    cashCurrency,
+    inPayroll:amount>0,
+    source:'m08-layover-live',
+    components,
+    tax
+  };
+}
+
 function quantityMetaForBasis(basis,qty,unitLabel=''){
   if(['perHour','actualNightHours','scheduledNightHours','nightCreditHours'].includes(basis))return {value:Number(qty)||0,format:'duration',label:unitLabel};
   if(['perSector','perSession','perDay','perDuty'].includes(basis))return {value:Number(qty)||0,format:'count',label:unitLabel};
@@ -621,7 +710,7 @@ function pushModeLines(lines,prefix,name,modes,facts,opts={}){
  */
 export function projectLayovers({config,trips=[]}){
   const cfg=normalizeConfig(config);
-  const payCur=cfg.currency||'MAD';
+  const payCur=String(cfg.currency||'MAD').toUpperCase();
   const detail=[];
   let totalPaidHours=0,totalEconomic=0,totalTax=0;
   let outsidePaidHours=0,outsideEconomic=0;
@@ -629,10 +718,11 @@ export function projectLayovers({config,trips=[]}){
     const snap=trip?.universalLayover;
     const outside=tripPayslipOutside(trip)||snap?.payslip==='excluded';
     const cashAmount=roundMoney(Number(trip.cashAmount)||0);
-    const snapCur=String(snap?.currency||trip.allowanceCurrency||payCur).toUpperCase();
-    const sameCurrency=snapCur===payCur||(snapCur==='DHM'&&payCur==='MAD')||(snapCur==='MAD'&&payCur==='DHM');
-    let paid=0,totalHours=Number(trip.trip||0)/60,tripAmount=0,tripTax=0,moneyParts=[],daily=[];
+    let paid=0,totalHours=Number(trip.trip||0)/60,tripAmount=0,tripTax=0,moneyParts=[],daily=[],outOfPayrollAmount=0,outOfPayrollCurrency=String(trip.cashCurrency||payCur).toUpperCase();
+    let sameCurrency=true;
     if(snap&&Array.isArray(snap.components)){
+      const snapCur=String(snap?.currency||trip.allowanceCurrency||payCur).toUpperCase();
+      sameCurrency=snapCur===payCur||(snapCur==='DHM'&&payCur==='MAD')||(snapCur==='MAD'&&payCur==='DHM');
       paid=Number(snap.paidLayoverMinutes||0)/60;
       totalHours=Number(snap.tripMinutes??trip.trip??0)/60;
       moneyParts=snap.components.map(item=>{
@@ -650,9 +740,17 @@ export function projectLayovers({config,trips=[]}){
         paidHours:Number(row.paidMinutes||0)/60
       }));
     }else{
-      paid=Number(trip.cashAmount||0)>0?0:Number(trip.layover||0)/60;
-      tripAmount=roundMoney(Number(trip.allowance)||0);
-      if(tripAmount)moneyParts=[{id:'stored',name:'Layover',quantity:paid,amount:tripAmount,taxPct:0,tax:0}];
+      const input=payrollLayoverInputFromTrip(trip);
+      const live=projectPayrollLayoverAmount({config:cfg,input});
+      const liveCur=String(live.currency||payCur).toUpperCase();
+      sameCurrency=liveCur===payCur||(liveCur==='DHM'&&payCur==='MAD')||(liveCur==='MAD'&&payCur==='DHM');
+      paid=Number(input.totalPayableMinutes||0)/60;
+      totalHours=Number(input.totalDurationMinutes||trip.trip||0)/60;
+      tripAmount=roundMoney(Number(live.amount)||0);
+      tripTax=roundMoney(Number(live.tax)||0);
+      outOfPayrollAmount=roundMoney(Number(live.outOfPayrollAmount)||0);
+      outOfPayrollCurrency=String(live.outOfPayrollCurrency||trip.cashCurrency||liveCur||payCur).toUpperCase();
+      moneyParts=(live.components||[]).map(item=>({id:item.id,name:item.name,quantity:Number(item.quantity)||0,amount:roundMoney(item.amount),taxPct:numberOrZero(item.taxPct),tax:roundMoney(item.tax)}));
       daily=[{date:String(trip.start||'').slice(0,10),totalTime:totalHours,deduction:Math.max(0,totalHours-paid),paidHours:paid}];
     }
     if(sameCurrency&&outside){outsidePaidHours+=paid;outsideEconomic+=tripAmount}
@@ -662,7 +760,7 @@ export function projectLayovers({config,trips=[]}){
       flights:trip.flights||[],duties:trip.duties||[],daily,totalHours,paidHours:paid,
       components:moneyParts,amount:tripAmount,tax:tripTax,
       payslipInclusion:outside?'outside':'included',cashAmount,cashCurrency:trip.cashCurrency||'',
-      legacy:!snap,sameCurrency
+      legacy:!snap,sameCurrency,outOfPayrollAmount,outOfPayrollCurrency
     });
   }
   return {

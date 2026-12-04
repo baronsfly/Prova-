@@ -190,13 +190,15 @@ test('persisted trip keeps 16.12 field names',()=>{
   const row=toPersistedTripRecord({
     id:'t1',createdDate:'2026-12-20',base:'CMN',stations:'TNG',
     start:'2026-12-20T08:00',end:'2026-12-20T20:00',
-    quantities:q,payrollAmount:money
+    quantities:q
   });
   assert.equal(row.stations,'TNG');
   assert.equal(row.trip,q.totalDurationMinutes);
   assert.equal(row.layover,q.totalPayableMinutes);
-  assert.equal(row.allowance,money.amount);
+  assert.equal(row.allowance,0);
+  assert.equal(row.allowanceCurrency,'');
   assert.equal(row.universalLayover.engine,'layover-lego');
+  assert.equal(row.universalLayover.grossTotal,undefined);
   assert.ok(row.layoverQuantities);
 });
 
