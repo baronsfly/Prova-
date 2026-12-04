@@ -188,7 +188,7 @@
   <div class="card payslip-card">
     <h3>Payslips · selected month</h3>
     <p id="payslipCompareHint" class="small"></p>
-    <div class="actions"><label class="filebtn secondary" for="payslipFile">Import PDF / photo</label><input id="payslipFile" class="hidden" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"><label class="filebtn secondary" for="payslipCamera">Camera</label><input id="payslipCamera" class="hidden" type="file" accept="image/*" capture="environment"></div>
+    <div class="actions"><button id="payslipImport" type="button" class="secondary">Import</button><label class="filebtn secondary hidden" for="payslipFileOption" id="payslipFileOptionLabel">File</label><input id="payslipFileOption" class="hidden" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"><label class="filebtn secondary hidden" for="payslipCamera" id="payslipCameraLabel">Camera</label><input id="payslipCamera" class="hidden" type="file" accept="image/*" capture="environment"><label class="filebtn secondary hidden" for="payslipGallery" id="payslipGalleryLabel">Rullino</label><input id="payslipGallery" class="hidden" type="file" accept="image/*"></div>
     <p id="payslipStatus" role="status" aria-live="polite"></p>
     <div id="payslipReview" class="hidden">
       <p id="payslipFileSummary"></p>
@@ -197,12 +197,10 @@
       <details><summary>Read text</summary><textarea id="payslipText" readonly aria-label="Extracted payslip text"></textarea></details>
       <div class="actions"><button id="payslipPreviewDraft" type="button" class="secondary">Preview</button><button id="payslipSave" type="button" class="primary">Save</button><button id="payslipCancel" type="button" class="secondary">Cancel</button></div>
     </div>
-    <div class="actions"><button id="payslipSync" type="button" class="secondary">Refresh / upload local copies</button></div><div id="payslipArchive"></div>
-  <details id="payslipChecks"><summary>Payslip review</summary>
+    <div id="payslipArchive"></div>
     <div class="actions"><button id="payslipCompare" type="button" class="secondary">Compare next month's payslip</button></div>
     <div id="payslipComparison" role="status" aria-live="polite"></div>
-</details>
-    <div class="actions payroll-check"><button class="primary" type="button" id="validatePayroll">Freeze</button><button class="secondary" type="button" id="payrollCheckPdf">Payroll check PDF</button><button class="secondary hidden" type="button" id="unlockPayroll">Unlock payslip</button><span id="payrollValidationStatus" role="status"></span></div>
+    <div class="actions payroll-check"><button class="primary" type="button" id="validatePayroll">Checked and approved</button><button class="secondary" type="button" id="payrollCheckPdf">Print report</button><button class="secondary hidden" type="button" id="unlockPayroll">Unlock payslip</button><span id="payrollValidationStatus" role="status"></span></div>
   </div>
 </section>
 

@@ -94,14 +94,18 @@ export function initializePayslips({auth,forMonth,nativeMode=false,store=browser
   const assign=(id,uid)=>{const map=owners();if(map[id]===uid)return;map[id]=uid;window.localStorage.setItem('pilotlog_payslip_owners_v1',JSON.stringify(map))};
   let draft=null,busy=false,viewerPdf=null,viewerPage=1,viewerBlob=null,viewerName='',previewUrl='',previewRevision=0,opener=null;
   const status=text=>{$('payslipStatus').textContent=text};
-  const setBusy=value=>{busy=value;for(const id of ['payslipFile','payslipCamera','payslipSave','payslipCancel','payslipKeepOriginal'])$(id).disabled=value};
+  const importOptionIds=['payslipFileOptionLabel','payslipCameraLabel','payslipGalleryLabel'];
+  const setBusy=value=>{busy=value;for(const id of ['payslipImport','payslipFileOption','payslipCamera','payslipGallery','payslipSave','payslipCancel','payslipKeepOriginal']){const el=$(id);if(el)el.disabled=value}for(const id of importOptionIds){const el=$(id);if(el)el.classList.toggle('disabled',!!value)}};
   const monthLabel=month=>new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric'}).format(new Date(month+'-01T12:00:00'));
   function updateComparisonHint(){
     const worked=$('payrollMonth').value||new Date().toISOString().slice(0,7),paid=followingMonth(worked);
-    $('payslipCompareHint').textContent=`To check ${monthLabel(worked)}, upload the ${monthLabel(paid)} payslip. It is filed under the month printed on the document.`;
+    void worked;
+    void paid;
+    $('payslipCompareHint').textContent='';
     $('payslipComparison').replaceChildren();
   }
-  function clearDraft(){draft=null;$('payslipReview').classList.add('hidden');$('payslipText').value='';$('payslipFile').value='';$('payslipCamera').value=''}
+  function setImportOptionsVisible(visible){for(const id of importOptionIds)$(id)?.classList.toggle('hidden',!visible)}
+  function clearDraft(){draft=null;$('payslipReview').classList.add('hidden');$('payslipText').value='';$('payslipFileOption').value='';$('payslipCamera').value='';$('payslipGallery').value='';setImportOptionsVisible(false)}
   function button(label,fn){
     const b=document.createElement('button');
     b.type='button';b.className='secondary';b.textContent=label;
@@ -281,6 +285,21 @@ export function initializePayslips({auth,forMonth,nativeMode=false,store=browser
       }
     }
   }
+  async function saveDraftRecord(){
+    if(!draft)throw Error('No payslip ready to save.');
+    const month=$('payslipDocumentMonth').value;if(!validMonth(month))throw Error('Choose the payslip month.');
+    const original=$('payslipKeepOriginal').checked,blob=original?draft.original:draft.blob;
+    const record={id:draft.id,month,name:original?draft.originalName:draft.name,type:blob.type,size:blob.size,originalSize:draft.original.size,text:draft.text,method:draft.method,pages:draft.pages,createdAt:new Date().toISOString(),data:await base64(blob)};
+    const ctx=await cloud.context();if(ctx)assign(record.id,ctx.id);
+    const result=await store.save(record);
+    const saved=result.record||record;
+    let pending='';
+    if(ctx&&!result.duplicate&&ctx.id===(await cloud.context())?.id){
+      try{const document=await store.read(record.id);await cloud.save(ctx,document,recordBlob(document))}
+      catch(error){pending='Upload pending ('+saved.month+'): '+error.message}
+    }
+    return {result,saved,pending};
+  }
   async function acquire(file){
     if(busy||!file)return;
     const session=sessionRevision,active=()=>session===sessionRevision;
@@ -313,31 +332,35 @@ export function initializePayslips({auth,forMonth,nativeMode=false,store=browser
       $('payslipDocumentMonth').dispatchEvent(new window.Event('change'));
       $('payslipText').value=result.text;$('payslipFileSummary').textContent=`${name} · ${bytesLabel(blob.size)}${blob.size<original.size?` (original ${bytesLabel(original.size)})`:''}`;
       $('payslipKeepOriginal').checked=false;$('payslipOriginalChoice').classList.toggle('hidden',blob===original);
-      $('payslipReview').classList.remove('hidden');status(!result.month?'Select the month and year printed on the document.':readError||(result.text.trim()?'Ready to save.':'No text detected. You can save the document.'));
+      if(result.month){
+        status('Uploading…');
+        const saved=await saveDraftRecord();
+        if(!active())return;
+        clearDraft();
+        await render();
+        if(active())status(saved.pending|| (saved.result.duplicate?'Already saved.':'Saved. Online status is shown beside the document.'));
+        return;
+      }
+      $('payslipReview').classList.remove('hidden');status(readError||'Select the month and year printed on the document.');
     }catch(e){if(active())status(e.message)}finally{setBusy(false)}
   }
-  $('payslipFile').addEventListener('change',e=>acquire(e.target.files[0]));
+  $('payslipImport').addEventListener('click',()=>{if(!busy)setImportOptionsVisible(true)});
+  $('payslipFileOption').addEventListener('change',e=>acquire(e.target.files[0]));
   $('payslipCamera').addEventListener('change',e=>acquire(e.target.files[0]));
+  $('payslipGallery').addEventListener('change',e=>acquire(e.target.files[0]));
   $('payslipCancel').addEventListener('click',()=>{if(!busy){clearDraft();status('')}});
   $('payslipKeepOriginal').addEventListener('change',()=>{if(draft){const original=$('payslipKeepOriginal').checked;$('payslipFileSummary').textContent=`${original?draft.originalName:draft.name} · ${bytesLabel((original?draft.original:draft.blob).size)}`}});
   $('payslipPreviewDraft').addEventListener('click',()=>{if(draft){const original=$('payslipKeepOriginal').checked;preview(original?draft.original:draft.blob,original?draft.originalName:draft.name,draft.text)}});
   $('payslipSave').addEventListener('click',async()=>{
     if(busy||!draft)return;
-    const month=$('payslipDocumentMonth').value;if(!validMonth(month)){status('Choose the payslip month.');return}
     const session=sessionRevision,active=()=>session===sessionRevision;
     setBusy(true);status('Saving…');
     try{
-      const original=$('payslipKeepOriginal').checked,blob=original?draft.original:draft.blob;
-      const record={id:draft.id,month,name:original?draft.originalName:draft.name,type:blob.type,size:blob.size,originalSize:draft.original.size,text:draft.text,method:draft.method,pages:draft.pages,createdAt:new Date().toISOString(),data:await base64(blob)};
-      const ctx=await cloud.context();if(!active())return;if(ctx)assign(record.id,ctx.id);
-      const result=await store.save(record);if(!active())return;clearDraft();
-      const saved=result.record||record;
-      let pending='';
-      if(ctx&&!result.duplicate&&ctx.id===(await cloud.context())?.id){
-        try{const document=await store.read(record.id);if(active())await cloud.save(ctx,document,recordBlob(document))}
-        catch(error){pending='Upload pending ('+saved.month+'): '+error.message}
-      }
-      if(!active())return;await render();if(active())status(pending|| (result.duplicate?'Already saved.':'Saved. Online status is shown beside the document.'));
+      const saved=await saveDraftRecord();
+      if(!active())return;
+      clearDraft();
+      await render();
+      if(active())status(saved.pending|| (saved.result.duplicate?'Already saved.':'Saved. Online status is shown beside the document.'));
     }catch(e){if(active())status(`Save failed: ${e.message}`)}finally{setBusy(false)}
   });
   $('payslipViewerClose').addEventListener('click',closePreview);
@@ -356,7 +379,6 @@ export function initializePayslips({auth,forMonth,nativeMode=false,store=browser
   };
   $('payrollMonth').addEventListener('change',refresh);
   $('payslipCompare').addEventListener('click',renderComparison);
-  $('payslipSync')?.addEventListener('click',()=>render(true).catch(e=>status(e.message)));
 
   window.addEventListener('pilotlog-auth-change',()=>{sessionRevision++;clearDraft();status('');closePreview();refresh()});
   window.addEventListener('pilotlog-close-payslip',closePreview);

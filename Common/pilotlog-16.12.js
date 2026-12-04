@@ -72,7 +72,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.31';
+const APP_VERSION='18.32';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -3356,7 +3356,7 @@ async function renderPayroll(){
   const monthEl=$('payrollMonth');if(!monthEl)return null;
   const token=++payrollRenderToken,month=monthEl.value||monthNow(),ex=monthExtras(month),frozen=ex.validated||null,displayCur=universalConfig().currency||appCurrency(),cur=payrollConversionCurrency();monthEl.value=month;displayMonthPicker(monthEl);updateCurrencyUI();
   $('validatePayroll')?.classList.toggle('hidden',!!frozen);$('unlockPayroll')?.classList.toggle('hidden',!frozen);
-  if($('payrollValidationStatus'))$('payrollValidationStatus').textContent=frozen?`Frozen ${displayDate(String(frozen.validatedAt).slice(0,10))}`:'';
+  if($('payrollValidationStatus'))$('payrollValidationStatus').textContent=frozen?`Checked and approved ${displayDate(String(frozen.validatedAt).slice(0,10))}`:'';
   renderTripCashPayment(month);
   const legacy=frozen?.projection&&!frozen.projection.lines;
   const p=legacy?frozen.projection:(frozen?.projection?.lines?frozen.projection:PilotLogEngine.payroll(month));
@@ -3373,7 +3373,7 @@ async function renderPayroll(){
         ?`<label class="pay-adjustment"><input id="payArrears" aria-label="Adjustments" type="number" step="0.01" value="${Number(v)||0}"></label>`
         :moneyCurrency(v,p.currency||displayCur);
       return `<div class="pay-breakdown-row ${i%2?'pay-breakdown-alt':''}"><span class="pay-breakdown-label">${esc(n)}</span><span class="pay-breakdown-qty">${esc(q)}</span><b class="money pay-breakdown-amount">${amount}</b></div>`;
-    }).join('')+`<p class="hint">Payroll lines are read only (Description | Quantity | Amount). Only Adjustments can be edited here.</p>`+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Freeze the month when the payslip is the final value.</p>`:'');
+    }).join('')+`<p class="hint">Payroll lines are read only (Description | Quantity | Amount). Only Adjustments can be edited here.</p>`+(p.netIsEstimate?`<p class="hint">Net is an estimate. Each line uses its own percentage. Mark the month as checked and approved when the payslip is the final value.</p>`:'');
   }else if($('payBreakdown')){
     $('payBreakdown').innerHTML=`<div class="pay-breakdown-row"><span class="pay-breakdown-label">Frozen payroll</span><span></span><b>${money(p.total||p.netPayroll||0)}</b></div>`;
   }
@@ -7057,7 +7057,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   });
   $('payrollCheckPdf')?.addEventListener('click',async()=>{
     const result=await renderPayroll();
-    if(!result?.projection?.lines)return alert('Open a payroll month before creating the check.');
+    if(!result?.projection?.lines)return alert('Open a payroll month before printing the report.');
     const month=$('payrollMonth').value||monthNow();
     const frozen=!!monthExtras(month).validated;
     const projection=frozen?monthExtras(month).validated?.projection:result.projection;
