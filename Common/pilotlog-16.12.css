@@ -839,8 +839,11 @@ button:active,.filebtn:active{transform:translateY(1px)}
   overflow:hidden;
 }
 .roster-calendar-day.outside{background:#f8fafc;color:#a4afbb}
+.roster-calendar-day.layover{background:#e8eef5}
+.roster-calendar-day.outside.layover{background:#e2e8f0}
 .roster-calendar-day.today{box-shadow:inset 0 0 0 2px #3b82f6}
 .roster-calendar-day.selected{background:var(--pl-navy);color:#fff;box-shadow:inset 0 0 0 2px var(--pl-navy)}
+.roster-calendar-day.selected.layover{background:var(--pl-navy)}
 .roster-day-number{display:block;margin-bottom:5px;font-size:11px;font-weight:850}
 .roster-day-events{display:flex;flex-direction:column;gap:3px;min-width:0}
 .roster-event,.roster-event-more{display:block;overflow:hidden;padding:2px 3px;border-radius:4px;font-size:8px;font-weight:800;line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
@@ -1023,7 +1026,6 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .roster-alarm-btn.is-open{color:#2563eb}
 .roster-alarm-btn.has-alarms{color:#d97706}
 .roster-alarm-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.roster-event-layover{background:#fce7f3;color:#9d174d}
 .duty-timing-grid{display:grid;grid-template-columns:minmax(7rem,1.2fr) repeat(2,minmax(4.5rem,1fr));gap:6px 8px;align-items:center;margin-top:8px}
 .duty-timing-grid span{font-size:12px;color:#475569}
 .duty-timing-grid input{min-width:0;width:100%}

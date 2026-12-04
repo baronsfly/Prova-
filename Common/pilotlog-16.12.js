@@ -47,7 +47,7 @@ import {normalizeAirportFormat,displayAirportCode,formatAirportPair} from './mod
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.19';
+const APP_VERSION='18.20';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -539,7 +539,7 @@ function entryBlockMins(entry){
 function calculatedTimeGroupValue(entry,key,allEntries=null){return activityEngine.calculatedTimeGroupValue(entry,key,allEntries)}
 function timeGroupFinalValue(entry,key,allEntries=null){return activityEngine.timeGroupFinalValue(entry,key,allEntries)}
 
-const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{},airportFormat:'IATA',dutyTiming:emptyDutyTiming(),showLayoversOnCalendar:true,layoverCalendarStyle:'stations'};
+const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{},airportFormat:'IATA',dutyTiming:emptyDutyTiming(),showLayoversOnCalendar:true};
 function appSettings(){return {...APP_DEFAULTS,...loadObject(APP_SETTINGS_KEY,{}),dutyTiming:normalizeDutyTiming({...emptyDutyTiming(),...(loadObject(APP_SETTINGS_KEY,{}).dutyTiming||{})}),airportFormat:normalizeAirportFormat(loadObject(APP_SETTINGS_KEY,{}).airportFormat||APP_DEFAULTS.airportFormat)}}
 function configuredHomeBase(){return upper(databaseValue(APP_SETTINGS_KEY,{}).homeBase)}
 function reportBeforeMins(dutyType){return dutyReportBefore(dutyType,appSettings())}
@@ -5402,20 +5402,15 @@ function rosterCalendarEventType(group){
   if(type==='GROUND DUTY'||type==='GROUND COURSE')return'ground';
   return type==='FLIGHT'?'flight':'duty';
 }
-function rosterLayoverEventsForDate(date){
-  if(appSettings().showLayoversOnCalendar===false)return[];
-  const style=String(appSettings().layoverCalendarStyle||'stations');
-  const events=[];
+function rosterDateHasLayover(date){
+  if(appSettings().showLayoversOnCalendar===false)return false;
   for(const trip of load(TRIPS_KEY)||[]){
     const start=String(trip.start||'').slice(0,10),end=String(trip.end||'').slice(0,10);
-    if(!start||!end||date<start||date>end)continue;
-    const stations=String(trip.stations||'').trim();
-    const label=style==='lay'?'LAY':(stations||'LAY');
-    events.push({type:'layover',locked:false,label});
+    if(start&&end&&date>=start&&date<=end)return true;
   }
-  return events;
+  return false;
 }
-function rosterCalendarEvents(dayGroups,date=''){
+function rosterCalendarEvents(dayGroups){
   const events=[];
   for(const g of dayGroups||[]){
     if(g.kind==='flight'){
@@ -5426,13 +5421,12 @@ function rosterCalendarEvents(dayGroups,date=''){
     const label=u==='DAY OFF'?'OFF':u==='SIMULATOR'?'SIM':u==='GROUND DUTY'||u==='GROUND COURSE'?'GROUND':u==='STANDBY'?'STBY':u==='POSITIONING'?'POS':u;
     events.push({type:rosterCalendarEventType(g),label});
   }
-  if(date)events.push(...rosterLayoverEventsForDate(date));
   return events;
 }
 function rosterCalendarCells(month,groupsByDate,todayKey){
   return rosterCalendarDates(month).map(date=>{
-    const dayGroups=groupsByDate.get(date)||[],events=rosterCalendarEvents(dayGroups,date),outside=date.slice(0,7)!==month,selected=date===rosterSelectedDate,isToday=date===todayKey,visible=events.slice(0,2),extra=Math.max(0,events.length-visible.length);
-    return`<button type="button" class="roster-calendar-day${outside?' outside':''}${selected?' selected':''}${isToday?' today':''}${events.length?' has-events':''}" data-roster-date="${date}" aria-pressed="${selected?'true':'false'}"><span class="roster-day-number">${Number(date.slice(8,10))}</span><span class="roster-day-events">${visible.map(ev=>`<span class="roster-event roster-event-${ev.type}${ev.locked?' roster-event-locked':''}">${esc(ev.label)}</span>`).join('')}${extra?`<span class="roster-event-more">+${extra}</span>`:''}</span></button>`;
+    const dayGroups=groupsByDate.get(date)||[],events=rosterCalendarEvents(dayGroups),layover=rosterDateHasLayover(date),outside=date.slice(0,7)!==month,selected=date===rosterSelectedDate,isToday=date===todayKey,visible=events.slice(0,2),extra=Math.max(0,events.length-visible.length);
+    return`<button type="button" class="roster-calendar-day${outside?' outside':''}${selected?' selected':''}${isToday?' today':''}${layover?' layover':''}${events.length?' has-events':''}" data-roster-date="${date}" aria-pressed="${selected?'true':'false'}"><span class="roster-day-number">${Number(date.slice(8,10))}</span><span class="roster-day-events">${visible.map(ev=>`<span class="roster-event roster-event-${ev.type}${ev.locked?' roster-event-locked':''}">${esc(ev.label)}</span>`).join('')}${extra?`<span class="roster-event-more">+${extra}</span>`:''}</span></button>`;
   }).join('');
 }
 
@@ -5852,7 +5846,7 @@ function refreshActivityTypePickerLabels(){
   const select=$('dutyTypeFlight');if(!select)return;
   [...select.options].forEach(opt=>{opt.textContent=activityDisplayLabel(opt.value||opt.textContent,meta)});
 }
-function renderSettings(){const st=appSettings();$('setHomeBase').value=configuredHomeBase();$('setFlightPrefix').value=st.flightPrefix||'MAC';$('setAircraftPrefix').value=st.aircraftPrefix||'CN-NM';$('setProfileName').value=st.profileName||'';$('setProfileRole').value=st.profileRole||'Captain';if($('setAirportFormat'))$('setAirportFormat').value=normalizeAirportFormat(st.airportFormat);const timing=normalizeDutyTiming(st.dutyTiming);if($('setDutyBeforeFlight'))$('setDutyBeforeFlight').value=timing.Flight.before;if($('setDutyCheckoutFlight'))$('setDutyCheckoutFlight').value=timing.Flight.checkout;if($('setDutyBeforeSimulator'))$('setDutyBeforeSimulator').value=timing.Simulator.before;if($('setDutyCheckoutSimulator'))$('setDutyCheckoutSimulator').value=timing.Simulator.checkout;if($('setDutyBeforeGround'))$('setDutyBeforeGround').value=timing.GroundCourse.before;if($('setDutyCheckoutGround'))$('setDutyCheckoutGround').value=timing.GroundCourse.checkout;if($('setShowLayoversOnCalendar'))$('setShowLayoversOnCalendar').checked=st.showLayoversOnCalendar!==false;if($('setLayoverCalendarStyle'))$('setLayoverCalendarStyle').value=st.layoverCalendarStyle==='lay'?'lay':'stations';$('setNightStart').value=st.nightStart||'18:00';$('setNightEnd').value=st.nightEnd||'05:00';$('setNightPremiumPct').value=st.nightPremiumPct??50;if($('setCurrency'))$('setCurrency').value=appCurrency();if($('setCurrency2'))$('setCurrency2').value=appSettings().currency2||'';if($('setPayrollRegime'))$('setPayrollRegime').value=payrollRegime();if($('setMacDependents'))$('setMacDependents').value=macDependents();$('macDependentsSetting')?.classList.toggle('hidden',payrollRegime()!=='MAC');$('autoSyncEnabled').value=autoSyncEnabled()?'yes':'no';$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||$('cloudEmail').value||'';if($('logTenArchiveStatus'))$('logTenArchiveStatus').textContent=logTenArchiveStatusText();updatePrefixUI();updateAppHeader();updateProfilePhotoSettings();updateCurrencyUI();renderTimeGroupSettings();renderActivityLabelsEditor();fillPaySettings();renderWeeklyBackupStatus();updateCloudStatus();renderReconciliationReview();ensureAirportDb(false)}
+function renderSettings(){const st=appSettings();$('setHomeBase').value=configuredHomeBase();$('setFlightPrefix').value=st.flightPrefix||'MAC';$('setAircraftPrefix').value=st.aircraftPrefix||'CN-NM';$('setProfileName').value=st.profileName||'';$('setProfileRole').value=st.profileRole||'Captain';if($('setAirportFormat'))$('setAirportFormat').value=normalizeAirportFormat(st.airportFormat);const timing=normalizeDutyTiming(st.dutyTiming);if($('setDutyBeforeFlight'))$('setDutyBeforeFlight').value=timing.Flight.before;if($('setDutyCheckoutFlight'))$('setDutyCheckoutFlight').value=timing.Flight.checkout;if($('setDutyBeforeSimulator'))$('setDutyBeforeSimulator').value=timing.Simulator.before;if($('setDutyCheckoutSimulator'))$('setDutyCheckoutSimulator').value=timing.Simulator.checkout;if($('setDutyBeforeGround'))$('setDutyBeforeGround').value=timing.GroundCourse.before;if($('setDutyCheckoutGround'))$('setDutyCheckoutGround').value=timing.GroundCourse.checkout;if($('setShowLayoversOnCalendar'))$('setShowLayoversOnCalendar').checked=st.showLayoversOnCalendar!==false;$('setNightStart').value=st.nightStart||'18:00';$('setNightEnd').value=st.nightEnd||'05:00';$('setNightPremiumPct').value=st.nightPremiumPct??50;if($('setCurrency'))$('setCurrency').value=appCurrency();if($('setCurrency2'))$('setCurrency2').value=appSettings().currency2||'';if($('setPayrollRegime'))$('setPayrollRegime').value=payrollRegime();if($('setMacDependents'))$('setMacDependents').value=macDependents();$('macDependentsSetting')?.classList.toggle('hidden',payrollRegime()!=='MAC');$('autoSyncEnabled').value=autoSyncEnabled()?'yes':'no';$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||$('cloudEmail').value||'';if($('logTenArchiveStatus'))$('logTenArchiveStatus').textContent=logTenArchiveStatusText();updatePrefixUI();updateAppHeader();updateProfilePhotoSettings();updateCurrencyUI();renderTimeGroupSettings();renderActivityLabelsEditor();fillPaySettings();renderWeeklyBackupStatus();updateCloudStatus();renderReconciliationReview();ensureAirportDb(false)}
 function setEntryLockedUI(locked){$('flightForm').querySelectorAll('input:not(#editId),select,textarea').forEach(el=>el.disabled=!!locked);$('lockEntryBtn').classList.remove('hidden');$('lockEntryBtn').disabled=false;$('lockEntryBtn').textContent=locked?'🔓 Unlock':'🔒 Lock';$('entryLockStatus').textContent=locked?'LOCKED • All entry data are protected from editing.':'Inputs autosave in Core. Lock the entry when all data are final.';$('entryLockStatus').classList.toggle('success',!!locked);if($('coreIdDisplay'))$('coreIdDisplay').textContent=$('editId').value||'';for(const id of ['entryDeleteBtn','entryRosterDeleteBtn'])if($(id))$(id).disabled=!!locked;document.querySelectorAll('[data-counter-shortcut]').forEach(b=>b.disabled=!!locked)}
 async function toggleEntryLock(){
   let existing=activityById($('editId').value);if(!existing)return;
@@ -6818,7 +6812,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     saveAppSettings({profilePhotoData:'',profilePhotoUpdatedAt:new Date().toISOString()});updateAppHeader();updateProfilePhotoSettings();scheduleAutoSync('profile-photo-remove');
   });
   $('setPayrollRegime')?.addEventListener('change',()=>{$('macDependentsSetting')?.classList.toggle('hidden',upper($('setPayrollRegime').value)!=='MAC')});
-  $('appSettingsForm').addEventListener('submit',async e=>{e.preventDefault();saveAppSettings({profileName:$('setProfileName').value.trim(),profileRole:$('setProfileRole').value||'Captain',activityMeta:captureActivityLabels(),airportFormat:normalizeAirportFormat($('setAirportFormat')?.value),dutyTiming:normalizeDutyTiming({Flight:{before:$('setDutyBeforeFlight')?.value,checkout:$('setDutyCheckoutFlight')?.value},Simulator:{before:$('setDutyBeforeSimulator')?.value,checkout:$('setDutyCheckoutSimulator')?.value},GroundCourse:{before:$('setDutyBeforeGround')?.value,checkout:$('setDutyCheckoutGround')?.value}}),showLayoversOnCalendar:!!$('setShowLayoversOnCalendar')?.checked,layoverCalendarStyle:$('setLayoverCalendarStyle')?.value==='lay'?'lay':'stations'});renderSettings();renderTrips();renderPayroll();renderRoster();if(!$('editId').value)applyProfileDefaultsToEntry();refreshEntrySuggestions();scheduleAutoSync('settings');alert('Settings saved.')});
+  $('appSettingsForm').addEventListener('submit',async e=>{e.preventDefault();saveAppSettings({profileName:$('setProfileName').value.trim(),profileRole:$('setProfileRole').value||'Captain',activityMeta:captureActivityLabels(),airportFormat:normalizeAirportFormat($('setAirportFormat')?.value),dutyTiming:normalizeDutyTiming({Flight:{before:$('setDutyBeforeFlight')?.value,checkout:$('setDutyCheckoutFlight')?.value},Simulator:{before:$('setDutyBeforeSimulator')?.value,checkout:$('setDutyCheckoutSimulator')?.value},GroundCourse:{before:$('setDutyBeforeGround')?.value,checkout:$('setDutyCheckoutGround')?.value}}),showLayoversOnCalendar:!!$('setShowLayoversOnCalendar')?.checked});renderSettings();renderTrips();renderPayroll();renderRoster();if(!$('editId').value)applyProfileDefaultsToEntry();refreshEntrySuggestions();scheduleAutoSync('settings');alert('Settings saved.')});
   $('saveTimeGroupSettings')?.addEventListener('click',()=>{saveTimeGroupSettingsFromForm();scheduleAutoSync('time-group-settings');alert('Time Group settings saved. Past activities now use the selected Auto Sync rules.')});
   $('refreshAirportsBtn').addEventListener('click',()=>ensureAirportDb(true));
   $('cloudEmail').addEventListener('change',()=>localStorage.setItem(LAST_EMAIL_KEY,$('cloudEmail').value.trim()));
