@@ -115,7 +115,8 @@ export function createLayoverEngine({
         holiday: input.holiday,
         off: input.off,
         cashAmount: input.cashAmount,
-        cashCurrency: input.cashCurrency
+        cashCurrency: input.cashCurrency,
+        creditMins: input.creditMins
       }, input.activities);
       if(!result) return null;
       return toPersistedTripRecord({
@@ -129,6 +130,7 @@ export function createLayoverEngine({
         remarks: input.remarks,
         cashAmount: input.cashAmount,
         cashCurrency: input.cashCurrency,
+        creditMins: input.creditMins,
         quantities: result.quantities,
         payrollAmount: result.payrollAmount,
         stamp: stamp || ((row) => row)

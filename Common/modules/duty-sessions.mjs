@@ -1,10 +1,12 @@
-export function createDutySessions({controlledDuty,isPositioning,requiresManualDutyControl,isFlight,isSim,shiftTime,zuluDate,dateAtOrAfter,hhmm,maxReasonableDutyMin=18*60}){
+export function createDutySessions({controlledDuty,isPositioning,requiresManualDutyControl,isFlight,isSim,shiftTime,zuluDate,dateAtOrAfter,hhmm,maxReasonableDutyMin=18*60,reportBeforeMins=()=>0,checkoutAfterMins=()=>0}){
   function flightDutyWindow(f){
     if(!f||!f.date)return null;
     const explicit=controlledDuty(f);if(explicit){if(explicit.control.state!=='CLOSED')return null;const report=new Date(explicit.control.start),release=new Date(explicit.control.end);if(!Number.isFinite(+report)||!Number.isFinite(+release)||release<report)return null;return {entry:f,report,release,activityStart:report,activityEnd:release}}
     if(isPositioning(f))return null;
     const controlled=controlledDuty(f);if(controlled?.control.state==='OPEN'||requiresManualDutyControl(f)&&!controlled)return null;
-    const scheduledDuty=isFlight(f)||isSim(f),reportTime=f.onDuty||(scheduledDuty&&f.schedOut?shiftTime(f.schedOut,-60):''),releaseTime=f.offDuty||(scheduledDuty&&f.schedIn?shiftTime(f.schedIn,30):'');
+    const scheduledDuty=isFlight(f)||isSim(f)||/^GROUND/i.test(String(f.dutyType||''));
+    const before=Number(reportBeforeMins(f.dutyType))||0,after=Number(checkoutAfterMins(f.dutyType))||0;
+    const reportTime=f.onDuty||(scheduledDuty&&f.schedOut?shiftTime(f.schedOut,-before):''),releaseTime=f.offDuty||(scheduledDuty&&f.schedIn?shiftTime(f.schedIn,after):'');
     if(!reportTime||!releaseTime)return null;
     const report=controlled?new Date(controlled.control.start):zuluDate(f.date,reportTime),release=controlled?new Date(controlled.control.end):dateAtOrAfter(f.date,releaseTime,report);if(!report||!release)return null;
     let activityStart=report,activityEnd=release;

@@ -1,6 +1,7 @@
 export function createRosterGroups({
   cleanPrefix,appSettings,upper,recordRevision,isPositioning,isSim,isStby,isGround,isDhd,isDhp,
-  rosterFlightRows,entryChrono,dutyActivityRows,dutyEndTime,shiftTime,canonicalDutyType,activityIncludedInResults
+  rosterFlightRows,entryChrono,dutyActivityRows,dutyEndTime,shiftTime,canonicalDutyType,activityIncludedInResults,
+  reportBeforeMins=()=>0,checkoutAfterMins=()=>0
 }){
   function rosterFlightDigits(v){
     const s=cleanPrefix(v);
@@ -104,8 +105,8 @@ export function createRosterGroups({
       const duty=ds.find(d=>d.date===date&&/flight duty/i.test(d.type||''));
       const first=items[0],last=items[items.length-1];
       const outboundDest=(items.find(x=>upper(x.dep)===home&&upper(x.arr)!==home)?.arr)||first.arr||last.arr||'';
-      const start=first.onDuty||first.screenshotDutyStart?.slice(11,16)||duty?.report||shiftTime(first.std,-60);
-      const end=dutyEndTime(last,duty?.end||shiftTime(last.sta,30));
+      const start=first.onDuty||first.screenshotDutyStart?.slice(11,16)||duty?.report||shiftTime(first.std,-(Number(reportBeforeMins('Flight'))||0));
+      const end=dutyEndTime(last,duty?.end||shiftTime(last.sta,Number(checkoutAfterMins('Flight'))||0));
       groups.push({
         kind:'flight',date,items,start,end,
         dep:first.dep||home,arr:outboundDest,

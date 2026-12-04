@@ -3,7 +3,8 @@ export function createStatistics({
   picMins,sicMins,flightInstrMins,simInstrMins,startOfDays,dateOnly,normalizedApproaches,
   today,isoDateLocal,dutyActivityRows,rosterGroups,rosterGroupsByDate,rosterMonthAvailable,
   shiftTime,dutyEndTime,upper,appSettings,isPositioning,operationalEntriesForMonth,dayEntries,
-  isLogbookEntry,isFlight,isSim,entriesByDate,creditMinsForEntry
+  isLogbookEntry,isFlight,isSim,entriesByDate,creditMinsForEntry,
+  reportBeforeMins=()=>0,checkoutAfterMins=()=>0
 }){
   function buildTotalsModel(entries,now=new Date()){
     const all=entries||[],flying=all.filter(f=>activityRule(f).totals==='flight'),simulators=all.filter(f=>activityRule(f).totals==='simulator');
@@ -46,7 +47,7 @@ export function createStatistics({
         const flightGroups=dayGroups.filter(g=>g.kind==='flight');
         if(flightGroups.length){
           const firstG=flightGroups[0],lastG=flightGroups.at(-1),first=firstG.items[0]||{},home=upper(appSettings().homeBase||'CMN');
-          type='Flight Duty';report=firstG.start||shiftTime(first.std,-60);end=dutyEndTime(lastG.items.at(-1),lastG.end||shiftTime(lastG.items.at(-1)?.sta,30));
+          type='Flight Duty';report=firstG.start||shiftTime(first.std,-(Number(reportBeforeMins('Flight'))||0));end=dutyEndTime(lastG.items.at(-1),lastG.end||shiftTime(lastG.items.at(-1)?.sta,Number(checkoutAfterMins('Flight'))||0));
           sectors=flightGroups.reduce((n,g)=>n+Number(g.sectors||0),0);
           const allItems=flightGroups.flatMap(g=>g.items||[]),dest=allItems.find(x=>upper(x.dep)===home&&upper(x.arr)!==home)?.arr||first.arr||'';
           route=`${first.dep||home}${dest?' → '+dest:''}`;
@@ -63,7 +64,7 @@ export function createStatistics({
         if(actual.length){
           if(actualFlights.length){
             const first=actualFlights[0],last=actualFlights.at(-1),home=upper(appSettings().homeBase||'CMN');
-            type='Flight Duty';report=first.onDuty||ext?.report||shiftTime(first.schedOut||first.out,-60);end=dutyEndTime(last,ext?.end||shiftTime(last.schedIn||last.in,30));sectors=actualFlights.length;
+            type='Flight Duty';report=first.onDuty||ext?.report||shiftTime(first.schedOut||first.out,-(Number(reportBeforeMins('Flight'))||0));end=dutyEndTime(last,ext?.end||shiftTime(last.schedIn||last.in,Number(checkoutAfterMins('Flight'))||0));sectors=actualFlights.length;
             const dest=actualFlights.find(x=>upper(x.dep)===home&&upper(x.arr)!==home)?.arr||first.arr||'';route=`${first.dep||home}${dest?' → '+dest:''}`;
           }else{
             const first=actual[0],last=actual.at(-1);type='Simulator';report=first.onDuty||'';end=last.offDuty||'';route=first.dep||first.type||'';detail=first.remarks||'';

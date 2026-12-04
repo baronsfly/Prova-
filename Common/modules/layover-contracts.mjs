@@ -101,6 +101,7 @@ export function toPersistedTripRecord({
   remarks = '',
   cashAmount = 0,
   cashCurrency = '',
+  creditMins = null,
   quantities,
   payrollAmount,
   stamp = (row) => row
@@ -169,6 +170,7 @@ export function toPersistedTripRecord({
     off: !!q?.off,
     cashAmount: Number(cashAmount) || 0,
     cashCurrency: Number(cashAmount) > 0 ? String(cashCurrency || '').toUpperCase() : '',
+    creditMins: Math.max(0, Math.round(Number(creditMins ?? existing?.creditMins) || 0)) || 0,
     remarks: String(remarks || '').trim()
   });
 }

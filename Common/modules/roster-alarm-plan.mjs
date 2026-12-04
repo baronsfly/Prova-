@@ -73,16 +73,20 @@ function localLabel(epoch,timeZone){
   }catch{return ''}
 }
 
-export function planRosterAlarms({rows,month,homeBase,leadMinutes,secondLeadMinutes,mode,manualTime,lookup,now}){
+export function planRosterAlarms({rows,month,homeBase,leadMinutes,secondLeadMinutes,mode,manualTime,lookup,now,dutyIds=null,dates=null}){
   const lead=Math.max(0,Math.min(24*60,Math.trunc(Number(leadMinutes)||0)));
   const second=Math.max(0,Math.min(24*60,Math.trunc(Number(secondLeadMinutes)||0)));
   const useSecond=second>lead;
   const manual=mode==='manual';
   const home=String(homeBase||'').toUpperCase();
   const homeZone=lookup?.(home)?.tz||'UTC';
+  const idFilter=dutyIds?.length?new Set(dutyIds.map(String)):null;
+  const dateFilter=dates?.length?new Set(dates.map(String)):null;
   const alarms=[];
   for(const row of rows||[]){
     if(String(row?.date||'').slice(0,7)!==month)continue;
+    if(idFilter&&!idFilter.has(String(row.id)))continue;
+    if(dateFilter&&!dateFilter.has(String(row.date||'')))continue;
     const duty=row.dutyType||'Duty';
     if(SKIP.has(duty))continue;
     const zone=row.dep&&!stationsMatch(row.dep,home,lookup)?(lookup?.(String(row.dep).toUpperCase())?.tz||homeZone):homeZone;

@@ -203,7 +203,8 @@ export function computeLayoverQuantities({
     payableQuantity = totalDurationMinutes / 60;
     totalPayableMinutes = totalDurationMinutes;
   }else if(cfg.paidBy === 'hours'){
-    deductedMinutes = merged.totalMinutes;
+    const manualCredit=cfg.deduct.credit?Math.max(0,Math.round(Number(flags.creditMins)||0)):0;
+    deductedMinutes = merged.totalMinutes + manualCredit;
     totalPayableMinutes = Math.max(0, totalDurationMinutes - deductedMinutes);
     if(deductedMinutes > totalDurationMinutes) warnings.push('deductionExceedsTrip');
     payableUnit = 'hours';
