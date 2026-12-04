@@ -31,6 +31,13 @@ import {proposeAcarsImport} from './modules/acars-flt-log.mjs';
 import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan.mjs';
 import {normalizeDutyTiming,reportBeforeMins as dutyReportBefore,checkoutAfterMins as dutyCheckoutAfter,emptyDutyTiming} from './modules/duty-timing.mjs';
 import {normalizeAirportFormat,displayAirportCode,formatAirportPair} from './modules/airport-display.mjs';
+import {
+  ROSTER_PORTAL_HUBS,
+  ROSTER_PORTAL_PENDING,
+  acceptRosterCapture,
+  captureConfirmMessage,
+  startAddress as rosterPortalStartAddress
+} from './modules/roster-capture-contract.mjs';
 /*
  PilotLog source map
   01 Core/storage/settings
@@ -47,7 +54,7 @@ import {normalizeAirportFormat,displayAirportCode,formatAirportPair} from './mod
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.24';
+const APP_VERSION='18.25';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -5463,10 +5470,14 @@ async function renderRoster(){
   const selectedDate=rosterSelectedDate,selectedGroups=selectedDate?(groupsByDate.get(selectedDate)||[]):[];
   box.innerHTML=`
     <div class="roster-calendar-shell">
-      <div class="roster-month-row"><label class="sr-only" for="rosterMonthSelect">Roster month</label><input id="rosterMonthSelect" type="month" value="${month}"><div class="roster-month-tools"><button type="button" class="secondary" data-roster-today>Today</button><button type="button" class="secondary roster-alarm-btn hidden" data-roster-alarm aria-label="Alarms" title="Alarms" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 7.5v5l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div></div>
+      <div class="roster-month-row"><label class="sr-only" for="rosterMonthSelect">Roster month</label><input id="rosterMonthSelect" type="month" value="${month}"><div class="roster-month-tools"><button type="button" class="secondary" data-roster-today>Today</button></div></div>
       <div class="roster-weekdays">${['MON','TUE','WED','THU','FRI','SAT','SUN'].map(x=>`<span>${x}</span>`).join('')}</div>
       <div class="roster-calendar-viewport" data-roster-calendar-swipe><div class="roster-calendar-track">${calendarPanels}</div></div>
       <div class="roster-month-totals"><div><span>SCHEDULED BLOCK HOURS</span><b>${fmt(monthSchedule)}</b></div><div><span>ACTUAL BLOCK HOURS</span><b>${fmt(monthActual)}</b></div><div><span>TOT DUTY</span><b>${fmt(monthDuty)}</b></div><div><span>TOT CREDIT</span><b>${fmt(monthCredit)}</b></div></div>
+      <div class="roster-month-actions">
+        <button type="button" class="roster-portal-btn" data-roster-portal title="Open roster portal"><span>ROSTER PORTAL</span><b>Open</b></button>
+        <button type="button" class="roster-alarm-btn hidden" data-roster-alarm aria-label="Alarms" title="Alarms" aria-expanded="false"><span>ALARMS</span><b aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 7.5v5l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></b></button>
+      </div>
     </div>
     <div id="rosterRestDetails"></div>
     <div class="roster-agenda" id="rosterAgenda">
@@ -6172,11 +6183,140 @@ function collectEntry(lockedOverride=null){
   }));
 }
 const ROSTER_ALARM_KEY='nexa_roster_alarm_plan_v1';
+const ROSTER_PORTAL_COMPANY_KEY='nexa_roster_portal_company_v1';
 function nexaNative(){
   const cap=window.Capacitor;
   if(!cap?.registerPlugin)return null;
   if(!nexaNative.plugin)nexaNative.plugin=cap.registerPlugin('NexaNative');
   return nexaNative.plugin;
+}
+function rosterPortalDesktop(){return window.NexADesktop?.runtime==='electron'?window.NexADesktop:null}
+function rosterPortalCanCapture(){return !!(rosterPortalDesktop()?.openRosterPortal||(window.PilotLogNative?.isNative&&nexaNative()?.openRosterPortal))}
+function rosterPortalStatusEl(){return $('rosterPortalStatus')}
+function setRosterPortalStatus(text){const el=rosterPortalStatusEl();if(el)el.textContent=text||''}
+function fillRosterPortalCompanies(){
+  const select=$('rosterPortalCompany');if(!select||select.dataset.filled==='1')return;
+  select.innerHTML='';
+  for(const hub of ROSTER_PORTAL_HUBS)select.add(new Option(hub.label,hub.url));
+  for(const pending of ROSTER_PORTAL_PENDING)select.add(new Option(pending.label,pending.id));
+  const saved=localStorage.getItem(ROSTER_PORTAL_COMPANY_KEY);
+  if(saved&&[...select.options].some(o=>o.value===saved))select.value=saved;
+  select.dataset.filled='1';
+}
+function syncRosterPortalMonth(){
+  const month=$('rosterPortalMonth');if(!month)return;
+  if(!month.value){
+    const now=new Date();
+    month.value=(rosterCalendarMonth||monthNow())||(now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0'));
+  }
+}
+async function refreshRosterPortalPanel(){
+  fillRosterPortalCompanies();
+  syncRosterPortalMonth();
+  const select=$('rosterPortalCompany');
+  const editor=$('rosterPortalEditor');
+  const open=$('rosterPortalOpen');
+  const monthWrap=$('rosterPortalMonthWrap');
+  const pending=ROSTER_PORTAL_PENDING.some(x=>x.id===select?.value);
+  if(editor)editor.hidden=!pending||!rosterPortalDesktop();
+  if(monthWrap)monthWrap.hidden=!!pending;
+  if(open)open.hidden=!!pending;
+  if(pending){
+    setRosterPortalStatus('Roster import is not configured for this airline.');
+    if(rosterPortalDesktop()?.rosterSettings){
+      try{
+        const settings=await rosterPortalDesktop().rosterSettings();
+        const entry=settings?.portals?.[select.value];
+        if($('rosterPortalAddress'))$('rosterPortalAddress').value=entry?.url||'';
+        if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=entry?.reviewed===true;
+      }catch{/* Desktop settings are optional until the shell is ready. */}
+    }
+    return;
+  }
+  if(!rosterPortalCanCapture()){
+    setRosterPortalStatus('Open roster portal is available in the Desktop and native apps. Use Monthly Roster Import for a JSON file.');
+    return;
+  }
+  setRosterPortalStatus('');
+}
+async function commitCapturedRoster(json,summary,{statusTarget}={}){
+  const details=captureConfirmMessage(summary);
+  if(!window.confirm('Import this AeroLINE roster into NexA?\n\n'+details)){
+    if(statusTarget)statusTarget('Import cancelled.');
+    else setRosterPortalStatus('Import cancelled.');
+    return null;
+  }
+  const accepted=acceptRosterCapture(json,String(summary?.start||'').slice(0,7));
+  const payload=accepted?.payload??JSON.parse(json);
+  const r=importAerolineRosterObject(payload);
+  await render();await renderRoster();renderDuty();
+  markLocalOnlyImport('AeroLINE roster portal');
+  const imported=r.flightsAdded+r.activitiesAdded+r.offAdded,updated=r.flightsUpdated+r.activitiesUpdated+r.offUpdated;
+  const expiryText=r.expiryImport?` • Expiry ${r.expiryImport.added} added / ${r.expiryImport.updated} updated`:'';
+  const extras=r.unsupported.length?` • Unsupported codes: ${r.unsupported.join(', ')}`:'';
+  const text=`${r.monthLabel||'AeroLINE'} • ${r.flights.length} flights • ${r.activities.length} activities • ${r.daysOff.length} OFF • ${imported} added • ${updated} updated${r.staleRemoved?` • ${r.staleRemoved} stale removed`:''}${expiryText}${extras}`;
+  if($('aerolineImportStatus'))$('aerolineImportStatus').textContent=text;
+  if(statusTarget)statusTarget('Roster sent to Monthly Roster Import.');
+  else setRosterPortalStatus('Roster sent to Monthly Roster Import.');
+  alert(`AeroLINE roster imported: ${r.monthLabel||''}\n${r.flights.length} flights • ${r.activities.length} activities • ${r.daysOff.length} OFF\n${imported} added • ${updated} updated${r.staleRemoved?` • ${r.staleRemoved} stale removed`:''}${expiryText}`);
+  return r;
+}
+async function openRosterPortalCapture({month,company}={}){
+  const selectedMonth=month||$('rosterPortalMonth')?.value||rosterCalendarMonth||monthNow();
+  const selectedCompany=company||$('rosterPortalCompany')?.value||localStorage.getItem(ROSTER_PORTAL_COMPANY_KEY)||ROSTER_PORTAL_HUBS[0].url;
+  if($('rosterPortalCompany'))$('rosterPortalCompany').value=selectedCompany;
+  if($('rosterPortalMonth'))$('rosterPortalMonth').value=selectedMonth;
+  localStorage.setItem(ROSTER_PORTAL_COMPANY_KEY,selectedCompany);
+  if(ROSTER_PORTAL_PENDING.some(x=>x.id===selectedCompany)){
+    setRosterPortalStatus('Roster import is not configured for this airline.');
+    return;
+  }
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth)){alert('Select a roster month.');return}
+  let portal;
+  try{portal=rosterPortalStartAddress(selectedCompany)}
+  catch(error){setRosterPortalStatus(error.message||String(error));return}
+  const desktop=rosterPortalDesktop();
+  const native=window.PilotLogNative?.isNative?nexaNative():null;
+  setRosterPortalStatus('Sign in and open the roster for '+selectedMonth+' in the portal window.');
+  try{
+    let result=null;
+    if(desktop?.openRosterPortal)result=await desktop.openRosterPortal(portal,selectedMonth);
+    else if(native?.openRosterPortal)result=await native.openRosterPortal({url:portal,month:selectedMonth});
+    else{
+      setRosterPortalStatus('Open roster portal is available in the Desktop and native apps. Use Monthly Roster Import for a JSON file.');
+      return;
+    }
+    if(!result||result.cancelled||(!result.json&&!result.payloadJson)){setRosterPortalStatus('Portal closed.');return}
+    const json=result.json||result.payloadJson;
+    const summary=result.summary||acceptRosterCapture(json,selectedMonth)?.summary;
+    if(!json||!summary){setRosterPortalStatus('Roster capture did not return a matching AeroLINE roster.');return}
+    await commitCapturedRoster(json,summary);
+  }catch(error){
+    setRosterPortalStatus(String(error?.message||error).replace(/^Error invoking remote method '[^']+': Error: /,''));
+  }
+}
+function bindRosterPortalPanel(){
+  fillRosterPortalCompanies();
+  syncRosterPortalMonth();
+  refreshRosterPortalPanel();
+  $('rosterPortalCompany')?.addEventListener('change',()=>{
+    localStorage.setItem(ROSTER_PORTAL_COMPANY_KEY,$('rosterPortalCompany').value);
+    refreshRosterPortalPanel();
+  });
+  $('rosterPortalOpen')?.addEventListener('click',()=>openRosterPortalCapture());
+  $('rosterPortalSaveAddress')?.addEventListener('click',async()=>{
+    const desktop=rosterPortalDesktop();
+    if(!desktop?.saveRosterAddress)return;
+    const company=$('rosterPortalCompany')?.value;
+    const address=$('rosterPortalAddress')?.value?.trim()||'';
+    const reviewed=!!$('rosterPortalReviewed')?.checked;
+    if(!$('rosterPortalAddress')?.reportValidity())return;
+    try{
+      await desktop.saveRosterAddress(company,address,reviewed);
+      setRosterPortalStatus('Portal address saved on this Mac.');
+    }catch(error){setRosterPortalStatus(error.message||String(error))}
+  });
+  $('rosterPortalAddress')?.addEventListener('input',()=>{if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=false});
 }
 function airportLookup(code){return airportIndex[upper(code)]||null}
 let pendingAcars=null;
@@ -6631,6 +6771,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('rosterAlarmProgramFlight')?.addEventListener('click',()=>{programRosterAlarmsFromRoster('flight')});
   $('tripCreditHours')?.addEventListener('input',()=>{tripForceLive=true;tripCalc()});
   bindExpiryEvents();
+  bindRosterPortalPanel();
   document.querySelectorAll('[data-upper]').forEach(el=>el.addEventListener('input',e=>{
     // Mutating value during iOS composition/place-autocomplete can kill WKWebView.
     if(e.isComposing||e.inputType==='insertCompositionText')return;
@@ -6938,6 +7079,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('exportRoster').addEventListener('click',()=>{const d=rosterFlightRows();if(!d.length)return alert('No roster to export');const cols=['date','flightNo','dep','arr','std','sta','status'];download('pilotlog_roster.csv',[cols.join(','),...d.map(r=>cols.map(c=>csv(r[c])).join(','))].join('\n'),'text/csv')});
   document.addEventListener('click',async e=>{let b=e.target.closest('[data-roster-alarm]');if(b){setRosterAlarmMenu(!rosterAlarmMenuOpen);return}
     if(rosterAlarmMenuOpen&&!e.target.closest('#rosterAlarmCard'))setRosterAlarmMenu(false);
+    b=e.target.closest('[data-roster-portal]');if(b){await openRosterPortalCapture({month:rosterCalendarMonth||monthNow()});return}
     b=e.target.closest('[data-roster-today]');if(b){await selectRosterCalendarDate(today(),{toggleSame:false});return}
     b=e.target.closest('[data-add-roster-entry]');if(b){toggleAddFlight(b,'rosterView',b.dataset.addRosterEntry);return}
     b=e.target.closest('[data-roster-date]');if(b){if(Date.now()<suppressRosterCalendarClickUntil)return;await selectRosterCalendarDate(b.dataset.rosterDate);return}

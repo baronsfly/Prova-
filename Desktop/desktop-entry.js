@@ -1,7 +1,7 @@
 const {BrowserWindow, ipcMain, session} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const {acquireRoster, portalUrl} = require('./roster-portal');
+const {acquireRoster, loadContract} = require('./roster-portal');
 
 const settingsFile = path.join(__dirname, '.roster-portal.json');
 let active = false;
@@ -27,12 +27,8 @@ function saveSettings(settings) {
   fs.renameSync(settingsFile + '.tmp', settingsFile);
 }
 
-function startAddress(value) {
-  const url = portalUrl(value);
-  if (url.search || (url.hash && !/^#\/[a-zA-Z0-9_/-]*$/.test(url.hash))) {
-    throw new Error('Use the portal start address or a login route such as #/login, without query parameters.');
-  }
-  return url.href;
+async function startAddress(value) {
+  return (await loadContract()).startAddress(value);
 }
 
 ipcMain.handle('roster:settings', event => {
@@ -41,10 +37,10 @@ ipcMain.handle('roster:settings', event => {
   return {url, portals};
 });
 
-ipcMain.handle('roster:save-address', (event, company, value, reviewed) => {
+ipcMain.handle('roster:save-address', async (event, company, value, reviewed) => {
   appWindow(event);
   if (!['ETD', 'UAE'].includes(company)) throw new Error('Unknown company.');
-  const entry = {url: startAddress(value), reviewed: reviewed === true};
+  const entry = {url: await startAddress(value), reviewed: reviewed === true};
   const settings = readSettings();
   settings.portals = {...settings.portals, [company]: entry};
   saveSettings(settings);
@@ -55,7 +51,7 @@ ipcMain.handle('roster:open', async (event, value, month) => {
   const owner = appWindow(event);
   if (active) throw new Error('A roster portal is already open.');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Select a roster month.');
-  const url = startAddress(value);
+  const url = await startAddress(value);
   active = true;
   try {
     saveSettings({...readSettings(), url});

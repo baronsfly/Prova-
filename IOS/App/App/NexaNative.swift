@@ -4,6 +4,7 @@ import Capacitor
 import Vision
 import SwiftUI
 import AlarmKit
+import WebKit
 
 @available(iOS 26.0, *)
 struct NexaAlarmMeta: AlarmMetadata {
@@ -24,10 +25,12 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "localDataKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recognizeFltLog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scheduleRosterAlarms", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "rosterAlarmStatus", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "rosterAlarmStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openRosterPortal", returnType: CAPPluginReturnPromise)
     ]
     private let alarmIdsKey = "nexa.rosterAlarmIds"
     private var camera: AcarsCamera?
+    private var rosterCapture: RosterCaptureController?
 
     @objc func localDataKey(_ call: CAPPluginCall) {
         let query: [String: Any] = [
@@ -94,6 +97,50 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let state = AlarmManager.shared.authorizationState
         call.resolve(["alarmKit": true, "authorized": String(describing: state)])
+    }
+
+    @objc func openRosterPortal(_ call: CAPPluginCall) {
+        guard let rawUrl = call.getString("url"), let month = call.getString("month") else {
+            call.reject("Select a roster month."); return
+        }
+        guard month.range(of: #"^\d{4}-(0[1-9]|1[0-2])$"#, options: .regularExpression) != nil else {
+            call.reject("Select a roster month."); return
+        }
+        guard let url = URL(string: rawUrl), url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil else {
+            call.reject("Enter an HTTPS portal address without embedded credentials."); return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let host = self.bridge?.viewController else {
+                call.reject("The portal window could not be opened."); return
+            }
+            if self.rosterCapture != nil {
+                call.reject("A roster portal is already open."); return
+            }
+            let controller = RosterCaptureController(portal: url, month: month) { [weak self] result in
+                self?.rosterCapture = nil
+                switch result {
+                case .cancelled:
+                    call.resolve(["cancelled": true])
+                case .failed(let message):
+                    call.reject(message)
+                case .captured(let json, let summary):
+                    call.resolve([
+                        "json": json,
+                        "summary": [
+                            "start": summary.start,
+                            "end": summary.end,
+                            "crew": summary.crew,
+                            "rows": summary.rows
+                        ] as [String: Any]
+                    ])
+                }
+            }
+            self.rosterCapture = controller
+            let nav = UINavigationController(rootViewController: controller)
+            nav.modalPresentationStyle = .fullScreen
+            host.present(nav, animated: true)
+        }
     }
 
     @objc func scheduleRosterAlarms(_ call: CAPPluginCall) {
@@ -212,4 +259,177 @@ private final class AcarsCamera: NSObject, UIImagePickerControllerDelegate, UINa
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
         picker.dismiss(animated: true) { self.finish(nil) }
     }
+}
+
+private struct RosterCaptureSummary {
+    let start: String
+    let end: String
+    let crew: String
+    let rows: Int
+}
+
+private enum RosterCaptureOutcome {
+    case cancelled
+    case failed(String)
+    case captured(String, RosterCaptureSummary)
+}
+
+/// Secondary ephemeral WKWebView for AeroLINE JSON capture (no password storage).
+private final class RosterCaptureController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate {
+    private let portal: URL
+    private let month: String
+    private let finish: (RosterCaptureOutcome) -> Void
+    private var webView: WKWebView!
+    private var finished = false
+    private let limit = 8 * 1024 * 1024
+
+    init(portal: URL, month: String, finish: @escaping (RosterCaptureOutcome) -> Void) {
+        self.portal = portal
+        self.month = month
+        self.finish = finish
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        title = "AeroLINE roster"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closePortal))
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Capture", style: .done, target: self, action: #selector(manualCapture))
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        let controller = config.userContentController
+        controller.add(self, name: "nexaRosterCapture")
+        controller.addUserScript(WKUserScript(source: Self.injectionSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        webView = web
+        web.load(URLRequest(url: portal))
+    }
+
+    deinit {
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "nexaRosterCapture")
+    }
+
+    @objc private func closePortal() {
+        complete(.cancelled)
+    }
+
+    @objc private func manualCapture() {
+        webView.evaluateJavaScript("window.__nexaRosterFlush && window.__nexaRosterFlush()") { _, _ in }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "nexaRosterCapture", let body = message.body as? [String: Any],
+              let json = body["json"] as? String else { return }
+        guard json.utf8.count <= limit, let summary = Self.rosterSummary(json: json),
+              summary.start.prefix(7) == month.prefix(7) else { return }
+        complete(.captured(json, summary))
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if url.absoluteString == "about:blank" || url.scheme?.lowercased() == "https" {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+        }
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let ns = error as NSError
+        if ns.code == NSURLErrorCancelled { return }
+        complete(.failed("Portal page failed to load: \(error.localizedDescription)"))
+    }
+
+    private func complete(_ outcome: RosterCaptureOutcome) {
+        guard !finished else { return }
+        finished = true
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "nexaRosterCapture")
+        dismiss(animated: true) { self.finish(outcome) }
+    }
+
+    private static func rosterSummary(json: String) -> RosterCaptureSummary? {
+        guard let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let candidates: [[String: Any]?] = [
+            object,
+            object["data"] as? [String: Any],
+            object["result"] as? [String: Any],
+            object["response"] as? [String: Any],
+            object["body"] as? [String: Any]
+        ]
+        guard let root = candidates.compactMap({ $0 }).first(where: { ($0["mainCrewScheduleInfoList"] as? [Any])?.isEmpty == false }),
+              let list = root["mainCrewScheduleInfoList"] as? [Any] else { return nil }
+        func text(_ key: String) -> String {
+            if let value = root[key] as? String { return value }
+            if let value = root[key] as? NSNumber { return value.stringValue }
+            return ""
+        }
+        return RosterCaptureSummary(
+            start: String(text("schStartDate").prefix(10)),
+            end: String(text("schEndDate").prefix(10)),
+            crew: text("crewName"),
+            rows: list.count
+        )
+    }
+
+    private static let injectionSource = """
+    (function(){
+      if(window.__nexaRosterHooked)return;window.__nexaRosterHooked=true;
+      var LIMIT=8*1024*1024,last='';
+      function send(text){
+        try{
+          if(!text||text.length>LIMIT||text===last)return;
+          last=text;
+          window.webkit.messageHandlers.nexaRosterCapture.postMessage({json:String(text)});
+        }catch(e){}
+      }
+      window.__nexaRosterFlush=function(){if(last)send(last)};
+      var fetchRef=window.fetch;
+      if(typeof fetchRef==='function'){
+        window.fetch=function(){
+          return fetchRef.apply(this,arguments).then(function(res){
+            try{
+              var ct=res.headers&&res.headers.get&&res.headers.get('content-type')||'';
+              if(/json/i.test(ct))res.clone().text().then(send).catch(function(){});
+            }catch(e){}
+            return res;
+          });
+        };
+      }
+      var XO=XMLHttpRequest.prototype.open,XS=XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open=function(){this.__nexaUrl=arguments[1];return XO.apply(this,arguments)};
+      XMLHttpRequest.prototype.send=function(){
+        this.addEventListener('load',function(){
+          try{
+            var ct=this.getResponseHeader&&this.getResponseHeader('content-type')||'';
+            if(/json/i.test(ct)&&typeof this.responseText==='string')send(this.responseText);
+          }catch(e){}
+        });
+        return XS.apply(this,arguments);
+      };
+    })();
+    """
 }

@@ -2,29 +2,22 @@ const {BrowserWindow} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
+const {pathToFileURL} = require('node:url');
 
-function portalUrl(value) {
-  const url = new URL(value);
-  if (url.protocol !== 'https:' || url.username || url.password) {
-    throw new Error('Enter an HTTPS portal address without embedded credentials.');
-  }
-  return url;
+const contractUrl = pathToFileURL(path.join(__dirname, '../Common/modules/roster-capture-contract.mjs')).href;
+let contractPromise;
+function loadContract() {
+  if (!contractPromise) contractPromise = import(contractUrl);
+  return contractPromise;
 }
 
-function rosterSummary(payload) {
-  const candidates = [payload, payload?.data, payload?.result, payload?.response, payload?.body];
-  const root = candidates.find(item => Array.isArray(item?.mainCrewScheduleInfoList));
-  if (!root?.mainCrewScheduleInfoList.length) return null;
-  return {
-    start: String(root.schStartDate || '').slice(0, 10),
-    end: String(root.schEndDate || '').slice(0, 10),
-    crew: String(root.crewName || ''),
-    rows: root.mainCrewScheduleInfoList.length
-  };
+async function portalUrl(value) {
+  return (await loadContract()).portalUrl(value);
 }
 
-function acquireRoster(owner, address, month) {
-  const portal = portalUrl(address);
+async function acquireRoster(owner, address, month) {
+  const {portalUrl: checkUrl, rosterSummary, ROSTER_PORTAL_LIMIT_BYTES} = await loadContract();
+  const portal = checkUrl(address);
   const trace = path.join(__dirname, '.roster-load.log');
   let lines = 0;
   function record(event) {
@@ -47,7 +40,7 @@ function acquireRoster(owner, address, month) {
   session.on('will-download', event => event.preventDefault());
   return new Promise((resolve, reject) => {
     const opened = new Set();
-    const limit = 8 * 1024 * 1024;
+    const limit = ROSTER_PORTAL_LIMIT_BYTES;
     let finished = false;
     function finish(result, error) {
       if (finished) return;
@@ -162,4 +155,4 @@ function acquireRoster(owner, address, month) {
   });
 }
 
-module.exports = {acquireRoster, portalUrl};
+module.exports = {acquireRoster, portalUrl, loadContract};

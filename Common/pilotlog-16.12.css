@@ -907,12 +907,27 @@ button:active,.filebtn:active{transform:translateY(1px)}
 .roster-day-number{position:absolute;top:6px;left:5px;margin:0;line-height:1}
 .roster-day-events{min-height:0}
 .roster-month-totals{grid-template-columns:repeat(4,minmax(0,1fr))}
+.roster-month-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.roster-month-actions>button{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  min-height:0;padding:10px 6px;border:1px solid var(--line,#dbe3ec);border-radius:12px;
+  background:var(--card,#fff);text-align:center;color:inherit;cursor:pointer;width:100%
+}
+.roster-month-actions>button span{font-size:.72rem;font-weight:800;letter-spacing:.04em;color:var(--muted,#607080)}
+.roster-month-actions>button b{font-size:1rem;font-weight:700;line-height:1}
+.roster-month-actions .roster-alarm-btn{color:#64748b}
+.roster-month-actions .roster-alarm-btn.is-open{color:#2563eb;border-color:#93c5fd}
+.roster-month-actions .roster-alarm-btn.has-alarms{color:#d97706;border-color:#fcd34d}
+.roster-month-actions .roster-portal-btn b{color:var(--text,#111827)}
 .payroll-source-total>span,.payroll-converted-total>span{min-height:32px;display:flex;align-items:flex-end}
 .payroll-source-total>b,.payroll-converted-total>b{line-height:1.15}
 @media(max-width:520px){
   .roster-calendar-day{padding-top:20px}
   .roster-day-number{top:5px;left:3px}
   .roster-month-totals{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .roster-month-actions{gap:5px}
+  .roster-month-actions>button{padding:9px 3px}
+  .roster-month-actions>button span{font-size:.64rem}
   .payroll-source-total>span,.payroll-converted-total>span{min-height:30px}
 }
 
@@ -1022,7 +1037,7 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .roster-alarm-popover .section-title,.roster-alarm-popover label{color:#111827}
 .roster-alarm-popover .hint{color:#4b5563;background:transparent}
 .roster-alarm-popover input,.roster-alarm-popover select{background:#ffffff;color:#111827;border:1px solid #d1d5db}
-.roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;padding:6px;color:#64748b}
+.roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;color:#64748b}
 .roster-alarm-btn.is-open{color:#2563eb}
 .roster-alarm-btn.has-alarms{color:#d97706}
 .roster-alarm-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
