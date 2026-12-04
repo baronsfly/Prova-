@@ -29,6 +29,8 @@ import {createScreenshotGrid} from './modules/screenshot-grid.mjs';
 import {isolateDatabase,syncIdentityAllowed} from './modules/account-isolation.mjs';
 import {proposeAcarsImport} from './modules/acars-flt-log.mjs';
 import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan.mjs';
+import {normalizeDutyTiming,reportBeforeMins as dutyReportBefore,checkoutAfterMins as dutyCheckoutAfter,emptyDutyTiming} from './modules/duty-timing.mjs';
+import {normalizeAirportFormat,displayAirportCode,formatAirportPair} from './modules/airport-display.mjs';
 /*
  PilotLog source map
   01 Core/storage/settings
@@ -45,7 +47,7 @@ import {planRosterAlarms,rosterAlarmSignature} from './modules/roster-alarm-plan
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.18';
+const APP_VERSION='18.19';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -304,7 +306,7 @@ const shiftTime=(t,delta)=>{const m=mins(t);if(m==null)return'';let x=(m+delta)%
 function signedMinuteDelta(from,to){const a=mins(from),b=mins(to);if(a==null||b==null)return 0;let d=b-a;if(d>720)d-=1440;if(d<-720)d+=1440;return d}
 function formDelayMinutes(){if($('dutyTypeFlight')?.value!=='Flight')return 0;return Math.max(0,signedMinuteDelta($('schedOut')?.value,$('out')?.value))}
 function updateDelayUI(){return formDelayMinutes()}
-function syncOnDutyFromScheduleOut(){if(controlledDuty(activityById($('editId')?.value)))return;if(formTimeOverrides.onDuty||['aeroline','logten','calendar','screenshot','source','imported'].includes(String(formFieldSources.onDuty||'').toLowerCase()))return;const t=$('schedOut')?.value||'',positioning=isPositioning({dutyType:$('dutyTypeFlight')?.value||''});$('onDuty').value=t?(positioning?t:shiftTime(t,-60)):'';formFieldSources.onDuty=t?'calculated':''}
+function syncOnDutyFromScheduleOut(){if(controlledDuty(activityById($('editId')?.value)))return;if(formTimeOverrides.onDuty||['aeroline','logten','calendar','screenshot','source','imported'].includes(String(formFieldSources.onDuty||'').toLowerCase()))return;const t=$('schedOut')?.value||'',dutyType=$('dutyTypeFlight')?.value||'',positioning=isPositioning({dutyType});$('onDuty').value=t?(positioning?t:shiftTime(t,-reportBeforeMins(dutyType))):'';formFieldSources.onDuty=t?'calculated':''}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 const csv=s=>`"${String(s??'').replace(/"/g,'""')}"`;
 const dateOnly=d=>new Date(`${d}T00:00:00Z`);
@@ -537,9 +539,13 @@ function entryBlockMins(entry){
 function calculatedTimeGroupValue(entry,key,allEntries=null){return activityEngine.calculatedTimeGroupValue(entry,key,allEntries)}
 function timeGroupFinalValue(entry,key,allEntries=null){return activityEngine.timeGroupFinalValue(entry,key,allEntries)}
 
-const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{}};
-function appSettings(){return {...APP_DEFAULTS,...loadObject(APP_SETTINGS_KEY,{})}}
+const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{},airportFormat:'IATA',dutyTiming:emptyDutyTiming(),showLayoversOnCalendar:true,layoverCalendarStyle:'stations'};
+function appSettings(){return {...APP_DEFAULTS,...loadObject(APP_SETTINGS_KEY,{}),dutyTiming:normalizeDutyTiming({...emptyDutyTiming(),...(loadObject(APP_SETTINGS_KEY,{}).dutyTiming||{})}),airportFormat:normalizeAirportFormat(loadObject(APP_SETTINGS_KEY,{}).airportFormat||APP_DEFAULTS.airportFormat)}}
 function configuredHomeBase(){return upper(databaseValue(APP_SETTINGS_KEY,{}).homeBase)}
+function reportBeforeMins(dutyType){return dutyReportBefore(dutyType,appSettings())}
+function checkoutAfterMins(dutyType){return dutyCheckoutAfter(dutyType,appSettings())}
+function airportFormatPref(){return normalizeAirportFormat(appSettings().airportFormat)}
+function formatAirport(code){return displayAirportCode(code,airportFormatPref(),airportLookup)}
 function saveAppSettings(v){
   const stored=loadObject(APP_SETTINGS_KEY,{}),current={...APP_DEFAULTS,...stored};
   if(v.profilePhotoData===current.profilePhotoData)delete v.profilePhotoUpdatedAt;
@@ -713,12 +719,12 @@ async function calcNightForForm(){
   if(!date||!dep||!arr||!out||!inn){
     if(!formTimeOverrides.night&&timeGroupSettings().night.autoSync)$('night').value='';
     applyPfCounts(false,false);
-    $('nightStatus').textContent='Night auto: enter valid From/To and OUT/IN.';return 0;
+    $('nightStatus').textContent='Night Time (astronomical): enter valid From/To and OUT/IN.';return 0;
   }
   const start=zuluDate(date,out),end=endZuluDate(date,out,inn),night=nightRouteMinutes(start,end,dep,arr),depNight=!!start&&sunAltitude(start,dep.lat,dep.lon)<-6,arrNight=!!end&&sunAltitude(end,arr.lat,arr.lon)<-6;
   if(!formTimeOverrides.night&&timeGroupSettings().night.autoSync)setDurationPicker($('night'),night);
   applyPfCounts(depNight,arrNight);
-  $('nightStatus').textContent=`Night auto OUT–IN: ${fmt(night)} • take-off ${depNight?'night':'day'} • landing ${arrNight?'night':'day'}${$('pfCheck')?.checked?' • PF counts applied':' • PF not selected'}.`;
+  $('nightStatus').textContent=`Night Time (astronomical) OUT–IN: ${fmt(night)} • take-off ${depNight?'night':'day'} • landing ${arrNight?'night':'day'}${$('pfCheck')?.checked?' • PF counts applied':' • PF not selected'}.`;
   return night;
 }
 
@@ -977,7 +983,7 @@ function calcEntry(){
   else if(dutyType==='Ground Duty')$('calcPreview').textContent=`${dutyLabel('Ground Duty')} · ${groundDutyLabel($('groundDutyType')?.value||'Ground Training')} • ${$('dep').value||'—'} • ${$('courseType').value||'Course'}${$('onDuty').value?' • Start '+$('onDuty').value+' Z':''} • Credit ${fmt(c.credit)}`;
   else if(dutyType==='Standby')$('calcPreview').textContent=`${dutyLabel('Standby')} • ${$('dep').value||'—'} • ${$('onDuty').value||'--:--'}–${$('offDuty').value||'--:--'} • Credit ${fmt(c.credit)}`;
   else if(dutyType==='Simulator')$('calcPreview').textContent=`Schedule Block ${fmt(c.schedBlock)} • Simulator ${fmtOptional(optionalDuration($('simulatorTimeDisplay')?.value))||'—'} • Total Duty ${fmtOptional(optionalDuration($('totalDutyDisplay')?.value))||'—'} • Credit ${$('creditDisplay')?.value||'—'}`;
-  else{const premium=dutyGetsMoroccoNightPremium({...formActivityInput(),dutyType:'Flight'})?` • Morocco Night +${appSettings().nightPremiumPct}%`:'';$('calcPreview').textContent=`Schedule Block ${fmt(c.schedBlock)} • Block ${fmt(c.block)} • Air Time ${$('airTimeDisplay')?.value||'—'} • Credit ${$('creditDisplay')?.value||'—'}${premium}`}
+  else{const premium=dutyGetsMoroccoNightPremium({...formActivityInput(),dutyType:'Flight'})?` • Night Credit +${appSettings().nightPremiumPct}%`:'';$('calcPreview').textContent=`Schedule Block ${fmt(c.schedBlock)} • Block ${fmt(c.block)} • Air Time ${$('airTimeDisplay')?.value||'—'} • Credit ${$('creditDisplay')?.value||'—'}${premium}`}
   updateDelayUI();document.querySelectorAll('[data-counter-shortcut]').forEach(button=>{const count=Number($(button.dataset.counterShortcut)?.value||0);button.querySelector('b').textContent=String(count);button.classList.toggle('count-active',count>0);button.disabled=!!$('dayTakeoffs')?.disabled});return c;
 }
 function updateSimulatorTrainerFromForm(){
@@ -999,11 +1005,14 @@ function externalDutyForDate(date){return dutyActivityRows().filter(d=>d.date===
 
 const MAX_REASONABLE_DUTY_MIN=18*60;
 function hhmm(d){return `${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`}
-const dutySessions=createDutySessions({controlledDuty,isPositioning,requiresManualDutyControl,isFlight,isSim,shiftTime,zuluDate,dateAtOrAfter,hhmm,maxReasonableDutyMin:MAX_REASONABLE_DUTY_MIN});
+const dutySessions=createDutySessions({controlledDuty,isPositioning,requiresManualDutyControl,isFlight,isSim,shiftTime,zuluDate,dateAtOrAfter,hhmm,maxReasonableDutyMin:MAX_REASONABLE_DUTY_MIN,reportBeforeMins,checkoutAfterMins});
 function flightDutyWindow(f){return dutySessions.flightDutyWindow(f)}
 function buildDutySessions(fs=entryActivityRows()){return dutySessions.buildDutySessions(fs)}
 function totalDutyMinsForRows(rows){
-  return (rows||[]).reduce((sum,row)=>sum+timeGroupFinalValue(row,'totalDuty',rows||[]),0);
+  const list=rows||[],sessions=buildDutySessions(list),covered=new Set(sessions.flatMap(s=>(s.entries||[]).map(e=>e.id)));
+  let sum=sessions.reduce((n,s)=>n+(Number(s.minutes)||0),0);
+  for(const row of list){if(covered.has(row.id))continue;sum+=timeGroupFinalValue(row,'totalDuty',list)}
+  return sum;
 }
 // Duty button state is stored on the first flight in the same Core collection.
 function isManualFlight(entry){return !!entry&&isFlight(entry)&&String(entry.source||'manual').toLowerCase()==='manual'}
@@ -1241,7 +1250,8 @@ function parseUtcForRoster(date,time){return zuluDate(date,time)}
 function localTime(date,time,code){if(!time)return'';const a=airportIndex[upper(code)],d=parseUtcForRoster(date,time);if(!d)return time;try{return new Intl.DateTimeFormat('en-GB',{timeZone:a?.tz||'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d)}catch{return time}}
 const rosterGroupProjection=createRosterGroups({
   cleanPrefix,appSettings,upper,recordRevision,isPositioning,isSim,isStby,isGround,isDhd,isDhp,
-  rosterFlightRows,entryChrono,dutyActivityRows,dutyEndTime,shiftTime,canonicalDutyType,activityIncludedInResults
+  rosterFlightRows,entryChrono,dutyActivityRows,dutyEndTime,shiftTime,canonicalDutyType,activityIncludedInResults,
+  reportBeforeMins,checkoutAfterMins
 });
 function rosterFlightDigits(v){return rosterGroupProjection.rosterFlightDigits(v)}
 function rosterFlightLabel(v){return rosterGroupProjection.rosterFlightLabel(v)}
@@ -1358,7 +1368,7 @@ async function rosterGroupHtml(groups,interactive=false){
   if(!groups.length)return'<div class="empty">No roster activities for this day.</div>';
   let html='';
 
-  for(const g of [...groups].sort((a,b)=>`${b.date}${b.sortTime||b.start||''}`.localeCompare(`${a.date}${a.sortTime||a.start||''}`))){
+  for(const g of [...groups].sort((a,b)=>`${a.date}${a.sortTime||a.start||''}`.localeCompare(`${b.date}${b.sortTime||b.start||''}`))){
     const type=canonicalDutyType(g.activityType||'Duty','Duty'),u=upper(type);
 
     if(u==='DAY OFF'||u==='OFF'){
@@ -1368,11 +1378,11 @@ async function rosterGroupHtml(groups,interactive=false){
     }
 
     if(g.kind==='flight'){
-      for(const r of [...g.items].sort(compareLogbookEntries)){
+      for(const r of [...g.items].sort((a,b)=>entryChrono(a).localeCompare(entryChrono(b)))){
         const start=r.std?await localTime(r.date,r.std,r.dep):'--:--',end=r.sta?await localTime(r.date,r.sta,r.arr||r.dep):'--:--',done=rosterSectorCompleted(r);
         const info=r.aerolineTrainingLabel||r.aerolineTrainingDesc||'';
         const action=interactive?` ${summaryAttrs('roster-action',r.id)}`:'';
-        html+=`<div class="rowitem roster-agenda-row${interactive?' roster-agenda-clickable':''}${done?' roster-all-completed':''}"${action}><div><b>${done?'✓ ':''}${esc(r.flightNo?rosterFlightLabel(r.flightNo):'Flight')}</b><div class="route">${esc(r.dep||'?')} → ${esc(r.arr||'?')}</div>${info?`<div class="small">${esc(info)}</div>`:''}</div><div class="meta"><b>${esc(start)} – ${esc(end)}</b><br><span class="small">local time${done?' • completed':''}</span></div></div>`;
+        html+=`<div class="rowitem roster-agenda-row${interactive?' roster-agenda-clickable':''}${done?' roster-all-completed':''}"${action}><div><b>${done?'✓ ':''}${esc(r.flightNo?rosterFlightLabel(r.flightNo):'Flight')}</b><div class="route">${esc(formatAirport(r.dep)||'?')} → ${esc(formatAirport(r.arr)||'?')}</div>${info?`<div class="small">${esc(info)}</div>`:''}</div><div class="meta"><b>${esc(start)} – ${esc(end)}</b><br><span class="small">local time${done?' • completed':''}</span></div></div>`;
       }
       continue;
     }
@@ -1419,7 +1429,8 @@ function tripFlagsFromForm(){
     holiday:!!$('tripHoliday')?.checked,
     off:!!$('tripOff')?.checked,
     cashAmount:Number($('tripCashAmount')?.value||0)||0,
-    cashCurrency:upper($('tripCashCurrency')?.value||'')
+    cashCurrency:upper($('tripCashCurrency')?.value||''),
+    creditMins:optionalDuration($('tripCreditHours')?.value)||0
   };
 }
 function layoverIncludedForWindow(start,end){
@@ -1528,10 +1539,10 @@ function tripCalc(){
       quantities:existing.layoverQuantities||null,
       grossTotal:display.amountValue
     });
-    ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=true});
+    ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripCreditHours','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=true});
     return tripPreview;
   }
-  ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=false});
+  ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripCreditHours','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=false});
   if(existing&&!tripForceLive&&existing.start===start&&existing.end===end){
     tripPreview=existing.universalLayover||null;
     renderTripProjection({...(existing.universalLayover||{}),tripMinutes:Number(existing.trip)||0,layover:Number(existing.layover)||0,allowance:Number(existing.allowance)||0,currency:existing.allowanceCurrency||appCurrency(),quantities:existing.layoverQuantities||null});
@@ -1567,6 +1578,7 @@ function fillTripFormForEdit(trip){
   $('tripEnd').value=tripDatetimeLocal(trip.end);
   $('tripCashAmount').value=Number(trip.cashAmount||0)||'';
   $('tripCashCurrency').value=upper(trip.cashCurrency||'USD');
+  if($('tripCreditHours'))$('tripCreditHours').value=Number(trip.creditMins)>0?fmt(trip.creditMins):'';
   if($('tripPayslipInclusion'))$('tripPayslipInclusion').value=(trip.universalLayover?.payslip==='excluded'||trip.payslipInclusion==='outside'||trip.paidOutsidePayslip)?'outside':'included';
   if($('tripNotReceived'))$('tripNotReceived').checked=!!trip.notReceived;
   if($('tripPaidInCash'))$('tripPaidInCash').checked=!!trip.paidInCash;
@@ -1586,7 +1598,8 @@ function resetTrip(){
   if($('tripPaidInCash'))$('tripPaidInCash').checked=false;
   if($('tripHoliday'))$('tripHoliday').checked=false;
   if($('tripOff'))$('tripOff').checked=false;
-  ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=false});
+  if($('tripCreditHours'))$('tripCreditHours').value='';
+  ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripCreditHours','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=false});
   syncLayoverFormVisibility();
   renderTripProjection(null);
 }
@@ -1619,7 +1632,7 @@ function applyCalendarImport(events){
   const activities=coreActivityRows(),seenActivities=new Set(activities.map(entrySig)),seenDuties=new Set(dutyActivityRows().map(dutySig));let sectors=0,duties=0,other=0,skipped=0;
   events.forEach(ev=>{const c=classifyCalendarSummary(upper(ev.SUMMARY)),z=zuluTimes(ev.DESCRIPTION),date=ev._start.date;if(['ignore','unknown'].includes(c.kind)){skipped++;return}
     if(c.kind==='flight'){
-      const schedOut=z.out||ev._start.time||'',schedIn=z.inn||(ev._end?.time||''),sourceExisting=ev.UID?activities.find(x=>x.source==='calendar'&&x.calendarUid===ev.UID):null,f=stamp({id:sourceExisting?.id||importCoreId(ev.UID?'calendar:'+ev.UID:''),recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.PLANNED,dutyType:'Flight',date,flightNo:composeFlightNo(c.flightNo),dep:c.dep,arr:c.arr,type:'',reg:'',schedOut,schedIn,schedBlock:timeSpanMins(schedOut,schedIn),onDuty:z.report||shiftTime(schedOut,-60),offDuty:z.end||shiftTime(schedIn,30),out:'',off:'',on:'',in:'',block:null,credit:null,rolePic:appSettings().profileRole==='Captain',role:appSettings().profileRole==='Captain'?'PIC':'SIC',instruction:false,simInstructor:false,simExaminer:false,night:null,sim:'no',ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,remarks:'Imported from calendar',source:'calendar',calendarUid:ev.UID||''});
+      const schedOut=z.out||ev._start.time||'',schedIn=z.inn||(ev._end?.time||''),sourceExisting=ev.UID?activities.find(x=>x.source==='calendar'&&x.calendarUid===ev.UID):null,f=stamp({id:sourceExisting?.id||importCoreId(ev.UID?'calendar:'+ev.UID:''),recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.PLANNED,dutyType:'Flight',date,flightNo:composeFlightNo(c.flightNo),dep:c.dep,arr:c.arr,type:'',reg:'',schedOut,schedIn,schedBlock:timeSpanMins(schedOut,schedIn),onDuty:z.report||shiftTime(schedOut,-reportBeforeMins('Flight')),offDuty:z.end||shiftTime(schedIn,checkoutAfterMins('Flight')),out:'',off:'',on:'',in:'',block:null,credit:null,rolePic:appSettings().profileRole==='Captain',role:appSettings().profileRole==='Captain'?'PIC':'SIC',instruction:false,simInstructor:false,simExaminer:false,night:null,sim:'no',ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,remarks:'Imported from calendar',source:'calendar',calendarUid:ev.UID||''});
       const existingIndex=activities.findIndex(x=>x.id===f.id);if(existingIndex>=0){activities[existingIndex]=mergeCoreActivities(activities[existingIndex],f);skipped++;return}
       const signature=entrySig(f);if(!seenActivities.has(signature)){activities.push(f);seenActivities.add(signature);sectors++}else skipped++;return;
     }
@@ -1629,7 +1642,7 @@ function applyCalendarImport(events){
       if(!seenDuties.has(sd)){activities.push(d);seenDuties.add(sd);duties++}else skipped++;return;
     }
     if(c.kind==='entry'){
-      const migrated=migrateActivityFields({dutyType:c.dutyType,...c}),start=ev._start.time||'',end=ev._end?.time||'',sim=migrated.dutyType==='Simulator',positioning=migrated.dutyType==='Positioning',ground=migrated.dutyType==='Ground Duty',sourceExisting=ev.UID?activities.find(x=>x.source==='calendar'&&x.calendarUid===ev.UID):null,f=stamp({id:sourceExisting?.id||importCoreId(ev.UID?'calendar:'+ev.UID:''),recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.PLANNED,dutyType:migrated.dutyType,...(migrated.groundDutyType?{groundDutyType:migrated.groundDutyType}:{}),date,flightNo:'',dep:c.dep||'',arr:c.arr||'',type:c.aircraftType||'',reg:'',schedOut:sim||positioning?start:'',schedIn:sim||positioning?end:'',schedBlock:sim||positioning?timeSpanMins(start,end):0,onDuty:sim?shiftTime(start,-60):start,offDuty:sim?shiftTime(end,30):end,totalDuty:timeSpanMins(sim?shiftTime(start,-60):start,sim?shiftTime(end,30):end),out:'',off:'',on:'',in:'',block:null,simulatorTime:sim?timeSpanMins(start,end):null,credit:null,rolePic:false,instruction:false,simInstructor:false,simExaminer:false,night:null,sim:sim?'yes':'no',ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,courseType:ground?upper(ev.SUMMARY||''):'',remarks:`Imported from calendar: ${ev.SUMMARY||''}`,source:'calendar',calendarUid:ev.UID||''});
+      const migrated=migrateActivityFields({dutyType:c.dutyType,...c}),start=ev._start.time||'',end=ev._end?.time||'',sim=migrated.dutyType==='Simulator',positioning=migrated.dutyType==='Positioning',ground=migrated.dutyType==='Ground Duty',sourceExisting=ev.UID?activities.find(x=>x.source==='calendar'&&x.calendarUid===ev.UID):null,f=stamp({id:sourceExisting?.id||importCoreId(ev.UID?'calendar:'+ev.UID:''),recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.PLANNED,dutyType:migrated.dutyType,...(migrated.groundDutyType?{groundDutyType:migrated.groundDutyType}:{}),date,flightNo:'',dep:c.dep||'',arr:c.arr||'',type:c.aircraftType||'',reg:'',schedOut:sim||positioning?start:'',schedIn:sim||positioning?end:'',schedBlock:sim||positioning?timeSpanMins(start,end):0,onDuty:sim?shiftTime(start,-reportBeforeMins('Simulator')):start,offDuty:sim?shiftTime(end,checkoutAfterMins('Simulator')):end,totalDuty:timeSpanMins(sim?shiftTime(start,-reportBeforeMins('Simulator')):start,sim?shiftTime(end,checkoutAfterMins('Simulator')):end),out:'',off:'',on:'',in:'',block:null,simulatorTime:sim?timeSpanMins(start,end):null,credit:null,rolePic:false,instruction:false,simInstructor:false,simExaminer:false,night:null,sim:sim?'yes':'no',ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,courseType:ground?upper(ev.SUMMARY||''):'',remarks:`Imported from calendar: ${ev.SUMMARY||''}`,source:'calendar',calendarUid:ev.UID||''});
       const existingIndex=activities.findIndex(x=>x.id===f.id);if(existingIndex>=0){activities[existingIndex]=mergeCoreActivities(activities[existingIndex],f);skipped++;return}
       const signature=entrySig(f);if(!seenActivities.has(signature)){activities.push(initialTrainingCreditSource(f));seenActivities.add(signature);other++}else skipped++;
     }
@@ -2561,8 +2574,8 @@ async function importReviewedScreenshot(){
       schedOut:['Flight','Simulator','Positioning'].includes(canonicalDutyType(dutyType))?r.start||'':'',
       schedIn:['Flight','Simulator','Positioning'].includes(canonicalDutyType(dutyType))?r.end||'':'',
       schedBlock:['Flight','Simulator','Positioning'].includes(canonicalDutyType(dutyType))&&r.start&&r.end?timeSpanMins(r.start,r.end):0,
-      onDuty:['Flight','Simulator','Ground Duty','Standby','Positioning'].includes(canonicalDutyType(dutyType))&&r.start?(dutyType==='Flight'||dutyType==='Simulator'?shiftTime(r.start,-60):r.start):'',
-      offDuty:['Flight','Simulator','Ground Duty','Standby','Positioning'].includes(canonicalDutyType(dutyType))&&r.end?(dutyType==='Flight'||dutyType==='Simulator'?shiftTime(r.end,30):r.end):'',
+      onDuty:['Flight','Simulator','Ground Duty','Standby','Positioning'].includes(canonicalDutyType(dutyType))&&r.start?(dutyType==='Flight'||dutyType==='Simulator'||dutyType==='Ground Duty'?shiftTime(r.start,-reportBeforeMins(dutyType)):r.start):'',
+      offDuty:['Flight','Simulator','Ground Duty','Standby','Positioning'].includes(canonicalDutyType(dutyType))&&r.end?(dutyType==='Flight'||dutyType==='Simulator'||dutyType==='Ground Duty'?shiftTime(r.end,checkoutAfterMins(dutyType)):r.end):'',
       out:'',off:'',on:'',in:'',block:null,simulatorTime:dutyType==='Simulator'&&r.start&&r.end?timeSpanMins(r.start,r.end):null,
       credit:null,
       rolePic:false,instruction:false,simInstructor:false,simExaminer:false,night:null,sim:dutyType==='Simulator'?'yes':'no',ifr:'',
@@ -4858,7 +4871,7 @@ function logbookEntryStartDate(f){
   if(!f?.date)return null;
   let t='';
   if(isFlight(f)){
-    t=f.onDuty||shiftTime(f.schedOut||f.out||f.off,-60)||f.schedOut||f.out||f.off||'00:00';
+    t=f.onDuty||shiftTime(f.schedOut||f.out||f.off,-reportBeforeMins(f.dutyType||'Flight'))||f.schedOut||f.out||f.off||'00:00';
   }else{
     t=f.onDuty||f.schedOut||f.out||'00:00';
   }
@@ -5053,24 +5066,83 @@ function show(id,options={}){
   scrollTo({top:0,left:0,behavior:'smooth'});
 }
 // The original ISO month input remains the value consumed by existing handlers.
+function monthWheelYears(centerYear){
+  const y=Number(centerYear)||new Date().getUTCFullYear(),out=[];
+  for(let i=y-40;i<=y+10;i++)out.push(i);
+  return out;
+}
+function scrollMonthWheelTo(el,valueAttr,value){
+  if(!el)return;
+  const item=el.querySelector(`[${valueAttr}="${value}"]`);
+  if(!item)return;
+  const top=item.offsetTop-(el.clientHeight/2)+(item.clientHeight/2);
+  el.scrollTop=Math.max(0,top);
+}
+function commitMonthWheel(input,picker){
+  const yearEl=picker.querySelector('.month-wheel-year .is-selected')||picker.querySelector('.month-wheel-year [data-year]');
+  const monthEl=picker.querySelector('.month-wheel-month .is-selected')||picker.querySelector('.month-wheel-month [data-month]');
+  const year=yearEl?.dataset.year,month=monthEl?.dataset.month;
+  if(!year||!month)return;
+  input.value=`${year}-${month}`;
+  picker.open=false;
+  displayMonthPicker(input);
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+function bindMonthWheelColumn(column,valueAttr,onSettle){
+  let timer=null;
+  const sync=()=>{
+    const items=[...column.querySelectorAll(`[${valueAttr}]`)];
+    if(!items.length)return;
+    const mid=column.scrollTop+(column.clientHeight/2);
+    let best=items[0],bestDist=Infinity;
+    for(const item of items){
+      const center=item.offsetTop+(item.clientHeight/2),dist=Math.abs(center-mid);
+      if(dist<bestDist){best=item;bestDist=dist}
+    }
+    items.forEach(item=>item.classList.toggle('is-selected',item===best));
+    onSettle?.(best);
+  };
+  column.addEventListener('scroll',()=>{
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      const selected=column.querySelector('.is-selected');
+      if(selected)scrollMonthWheelTo(column,valueAttr,selected.getAttribute(valueAttr));
+      sync();
+    },80);
+    sync();
+  },{passive:true});
+  column.addEventListener('click',event=>{
+    const item=event.target.closest(`[${valueAttr}]`);
+    if(!item)return;
+    scrollMonthWheelTo(column,valueAttr,item.getAttribute(valueAttr));
+    sync();
+  });
+  sync();
+}
 function displayMonthPicker(input){
   if(!input)return;
   let picker=input.nextElementSibling;
   if(!picker?.classList.contains('month-picker')){
     picker=document.createElement('details');
     picker.className='month-picker';
-    picker.innerHTML='<summary></summary><div class="month-options"><label>Year<input type="number" min="1" max="9999"></label><div class="month-grid"></div></div>';
-    const months=Array.from({length:12},(_,i)=>new Intl.DateTimeFormat('en-GB',{month:'long'}).format(new Date(2000,i,1)));
-    picker.querySelector('.month-grid').innerHTML=months.map((name,i)=>`<button type="button" data-month="${String(i+1).padStart(2,'0')}">${name}</button>`).join('');
+    const months=Array.from({length:12},(_,i)=>new Intl.DateTimeFormat('en-GB',{month:'short'}).format(new Date(2000,i,1)));
+    picker.innerHTML=`<summary></summary><div class="month-options"><div class="month-wheel" role="group" aria-label="Month and year"><div class="month-wheel-column month-wheel-month" aria-label="Month">${months.map((name,i)=>`<button type="button" data-month="${String(i+1).padStart(2,'0')}">${name}</button>`).join('')}</div><div class="month-wheel-column month-wheel-year" aria-label="Year"></div></div><div class="month-wheel-actions"><button type="button" class="secondary" data-month-wheel-cancel>Cancel</button><button type="button" class="primary" data-month-wheel-done>Done</button></div></div>`;
+    const yearCol=picker.querySelector('.month-wheel-year'),monthCol=picker.querySelector('.month-wheel-month');
+    bindMonthWheelColumn(monthCol,'data-month');
+    bindMonthWheelColumn(yearCol,'data-year');
     picker.addEventListener('click',event=>{
-      const month=event.target.closest('[data-month]');
-      if(!month)return;
-      const year=picker.querySelector('input');
-      if(!year.value||!year.reportValidity())return;
-      input.value=year.value.padStart(4,'0')+'-'+month.dataset.month;
-      picker.open=false;
-      displayMonthPicker(input);
-      input.dispatchEvent(new Event('change',{bubbles:true}));
+      if(event.target.closest('[data-month-wheel-cancel]')){picker.open=false;return}
+      if(event.target.closest('[data-month-wheel-done]')){commitMonthWheel(input,picker);return}
+    });
+    picker.addEventListener('toggle',()=>{
+      if(!picker.open)return;
+      const value=input.value||monthNow();
+      const years=monthWheelYears(value.slice(0,4));
+      yearCol.innerHTML=years.map(y=>`<button type="button" data-year="${y}">${y}</button>`).join('');
+      scrollMonthWheelTo(yearCol,'data-year',value.slice(0,4));
+      scrollMonthWheelTo(monthCol,'data-month',value.slice(5,7));
+      yearCol.querySelectorAll('[data-year]').forEach(el=>el.classList.toggle('is-selected',el.dataset.year===value.slice(0,4)));
+      monthCol.querySelectorAll('[data-month]').forEach(el=>el.classList.toggle('is-selected',el.dataset.month===value.slice(5,7)));
     });
     input.after(picker);
     input.hidden=true;
@@ -5079,7 +5151,6 @@ function displayMonthPicker(input){
   const label=input.value?monthLabel(value):'Select month and year';
   picker.querySelector('summary').textContent=label;
   picker.querySelector('summary').setAttribute('aria-label',(input.getAttribute('aria-label')||'Payslip month')+' · '+label);
-  picker.querySelector('input').value=value.slice(0,4);
 }
 
 function monthLabel(date){
@@ -5331,28 +5402,42 @@ function rosterCalendarEventType(group){
   if(type==='GROUND DUTY'||type==='GROUND COURSE')return'ground';
   return type==='FLIGHT'?'flight':'duty';
 }
-function rosterCalendarEvents(dayGroups){
+function rosterLayoverEventsForDate(date){
+  if(appSettings().showLayoversOnCalendar===false)return[];
+  const style=String(appSettings().layoverCalendarStyle||'stations');
+  const events=[];
+  for(const trip of load(TRIPS_KEY)||[]){
+    const start=String(trip.start||'').slice(0,10),end=String(trip.end||'').slice(0,10);
+    if(!start||!end||date<start||date>end)continue;
+    const stations=String(trip.stations||'').trim();
+    const label=style==='lay'?'LAY':(stations||'LAY');
+    events.push({type:'layover',locked:false,label});
+  }
+  return events;
+}
+function rosterCalendarEvents(dayGroups,date=''){
   const events=[];
   for(const g of dayGroups||[]){
     if(g.kind==='flight'){
-      for(const r of g.items||[])events.push({type:'flight',locked:!!r.locked,label:[upper(r.dep||''),upper(r.arr||'')].filter(Boolean).join('-')||rosterFlightLabel(r.flightNo||'FLIGHT')});
+      for(const r of g.items||[])events.push({type:'flight',locked:!!r.locked,label:[formatAirport(r.dep),formatAirport(r.arr)].filter(Boolean).join('-')||rosterFlightLabel(r.flightNo||'FLIGHT')});
       continue;
     }
     const type=canonicalDutyType(g.activityType||'Duty','Duty'),u=upper(type);
     const label=u==='DAY OFF'?'OFF':u==='SIMULATOR'?'SIM':u==='GROUND DUTY'||u==='GROUND COURSE'?'GROUND':u==='STANDBY'?'STBY':u==='POSITIONING'?'POS':u;
     events.push({type:rosterCalendarEventType(g),label});
   }
+  if(date)events.push(...rosterLayoverEventsForDate(date));
   return events;
 }
 function rosterCalendarCells(month,groupsByDate,todayKey){
   return rosterCalendarDates(month).map(date=>{
-    const dayGroups=groupsByDate.get(date)||[],events=rosterCalendarEvents(dayGroups),outside=date.slice(0,7)!==month,selected=date===rosterSelectedDate,isToday=date===todayKey,visible=events.slice(0,2),extra=Math.max(0,events.length-visible.length);
+    const dayGroups=groupsByDate.get(date)||[],events=rosterCalendarEvents(dayGroups,date),outside=date.slice(0,7)!==month,selected=date===rosterSelectedDate,isToday=date===todayKey,visible=events.slice(0,2),extra=Math.max(0,events.length-visible.length);
     return`<button type="button" class="roster-calendar-day${outside?' outside':''}${selected?' selected':''}${isToday?' today':''}${events.length?' has-events':''}" data-roster-date="${date}" aria-pressed="${selected?'true':'false'}"><span class="roster-day-number">${Number(date.slice(8,10))}</span><span class="roster-day-events">${visible.map(ev=>`<span class="roster-event roster-event-${ev.type}${ev.locked?' roster-event-locked':''}">${esc(ev.label)}</span>`).join('')}${extra?`<span class="roster-event-more">+${extra}</span>`:''}</span></button>`;
   }).join('');
 }
 
 function rosterMonthDutyMins(groups,rows){
-  return (rows||[]).reduce((sum,row)=>sum+timeGroupFinalValue(row,'totalDuty',rows||[]),0);
+  return totalDutyMinsForRows(rows||[]);
 }
 function rosterMonthScheduledBlockMins(rows){
   return sum((rows||[]).filter(isFlight),entryScheduleTotalMins);
@@ -5540,7 +5625,7 @@ const statisticsProjection=createStatistics({
   picMins,sicMins,flightInstrMins,simInstrMins,startOfDays,dateOnly,normalizedApproaches,
   today:()=>new Date(),isoDateLocal,dutyActivityRows,rosterGroups,rosterGroupsByDate,rosterMonthAvailable,
   shiftTime,dutyEndTime,upper,appSettings,isPositioning,operationalEntriesForMonth,dayEntries,
-  isLogbookEntry,isFlight,isSim,entriesByDate,creditMinsForEntry
+  isLogbookEntry,isFlight,isSim,entriesByDate,creditMinsForEntry,reportBeforeMins,checkoutAfterMins
 });
 const {buildTotalsProjection}=statisticsProjection;
 // The UI consumes projections from this single calculation service; renderers only format its results.
@@ -5767,7 +5852,7 @@ function refreshActivityTypePickerLabels(){
   const select=$('dutyTypeFlight');if(!select)return;
   [...select.options].forEach(opt=>{opt.textContent=activityDisplayLabel(opt.value||opt.textContent,meta)});
 }
-function renderSettings(){const st=appSettings();$('setHomeBase').value=configuredHomeBase();$('setFlightPrefix').value=st.flightPrefix||'MAC';$('setAircraftPrefix').value=st.aircraftPrefix||'CN-NM';$('setProfileName').value=st.profileName||'';$('setProfileRole').value=st.profileRole||'Captain';$('setNightStart').value=st.nightStart||'18:00';$('setNightEnd').value=st.nightEnd||'05:00';$('setNightPremiumPct').value=st.nightPremiumPct??50;if($('setCurrency'))$('setCurrency').value=appCurrency();if($('setCurrency2'))$('setCurrency2').value=appSettings().currency2||'';if($('setPayrollRegime'))$('setPayrollRegime').value=payrollRegime();if($('setMacDependents'))$('setMacDependents').value=macDependents();$('macDependentsSetting')?.classList.toggle('hidden',payrollRegime()!=='MAC');$('autoSyncEnabled').value=autoSyncEnabled()?'yes':'no';$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||$('cloudEmail').value||'';if($('logTenArchiveStatus'))$('logTenArchiveStatus').textContent=logTenArchiveStatusText();updatePrefixUI();updateAppHeader();updateProfilePhotoSettings();updateCurrencyUI();renderTimeGroupSettings();renderActivityLabelsEditor();fillPaySettings();renderWeeklyBackupStatus();updateCloudStatus();renderReconciliationReview();ensureAirportDb(false)}
+function renderSettings(){const st=appSettings();$('setHomeBase').value=configuredHomeBase();$('setFlightPrefix').value=st.flightPrefix||'MAC';$('setAircraftPrefix').value=st.aircraftPrefix||'CN-NM';$('setProfileName').value=st.profileName||'';$('setProfileRole').value=st.profileRole||'Captain';if($('setAirportFormat'))$('setAirportFormat').value=normalizeAirportFormat(st.airportFormat);const timing=normalizeDutyTiming(st.dutyTiming);if($('setDutyBeforeFlight'))$('setDutyBeforeFlight').value=timing.Flight.before;if($('setDutyCheckoutFlight'))$('setDutyCheckoutFlight').value=timing.Flight.checkout;if($('setDutyBeforeSimulator'))$('setDutyBeforeSimulator').value=timing.Simulator.before;if($('setDutyCheckoutSimulator'))$('setDutyCheckoutSimulator').value=timing.Simulator.checkout;if($('setDutyBeforeGround'))$('setDutyBeforeGround').value=timing.GroundCourse.before;if($('setDutyCheckoutGround'))$('setDutyCheckoutGround').value=timing.GroundCourse.checkout;if($('setShowLayoversOnCalendar'))$('setShowLayoversOnCalendar').checked=st.showLayoversOnCalendar!==false;if($('setLayoverCalendarStyle'))$('setLayoverCalendarStyle').value=st.layoverCalendarStyle==='lay'?'lay':'stations';$('setNightStart').value=st.nightStart||'18:00';$('setNightEnd').value=st.nightEnd||'05:00';$('setNightPremiumPct').value=st.nightPremiumPct??50;if($('setCurrency'))$('setCurrency').value=appCurrency();if($('setCurrency2'))$('setCurrency2').value=appSettings().currency2||'';if($('setPayrollRegime'))$('setPayrollRegime').value=payrollRegime();if($('setMacDependents'))$('setMacDependents').value=macDependents();$('macDependentsSetting')?.classList.toggle('hidden',payrollRegime()!=='MAC');$('autoSyncEnabled').value=autoSyncEnabled()?'yes':'no';$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||$('cloudEmail').value||'';if($('logTenArchiveStatus'))$('logTenArchiveStatus').textContent=logTenArchiveStatusText();updatePrefixUI();updateAppHeader();updateProfilePhotoSettings();updateCurrencyUI();renderTimeGroupSettings();renderActivityLabelsEditor();fillPaySettings();renderWeeklyBackupStatus();updateCloudStatus();renderReconciliationReview();ensureAirportDb(false)}
 function setEntryLockedUI(locked){$('flightForm').querySelectorAll('input:not(#editId),select,textarea').forEach(el=>el.disabled=!!locked);$('lockEntryBtn').classList.remove('hidden');$('lockEntryBtn').disabled=false;$('lockEntryBtn').textContent=locked?'🔓 Unlock':'🔒 Lock';$('entryLockStatus').textContent=locked?'LOCKED • All entry data are protected from editing.':'Inputs autosave in Core. Lock the entry when all data are final.';$('entryLockStatus').classList.toggle('success',!!locked);if($('coreIdDisplay'))$('coreIdDisplay').textContent=$('editId').value||'';for(const id of ['entryDeleteBtn','entryRosterDeleteBtn'])if($(id))$(id).disabled=!!locked;document.querySelectorAll('[data-counter-shortcut]').forEach(b=>b.disabled=!!locked)}
 async function toggleEntryLock(){
   let existing=activityById($('editId').value);if(!existing)return;
@@ -5937,7 +6022,7 @@ function bindPilotLogSwipeGestures(){
     calendarStart.track.classList.remove('dragging');calendarStart.track.style.transform='translate3d(-100%,0,0)';calendarStart=null;
   },{passive:true});
 }
-function syncOffDutyFromScheduleIn(){const current=activityById($('editId')?.value)||{dutyType:$('dutyTypeFlight')?.value||'Flight',source:'manual'};if(controlledDuty(current))return;if(isManualFlight(current)){if(requiresManualDutyControl(current)){$('offDuty').value='';delete formFieldSources.offDuty}return}if(formTimeOverrides.offDuty||['aeroline','logten','calendar','screenshot','source','imported'].includes(String(formFieldSources.offDuty||'').toLowerCase()))return;const t=$('schedIn')?.value||'',positioning=isPositioning({dutyType:$('dutyTypeFlight')?.value||''});$('offDuty').value=t?(positioning?t:shiftTime(t,30)):'';formFieldSources.offDuty=t?'calculated':''}
+function syncOffDutyFromScheduleIn(){const current=activityById($('editId')?.value)||{dutyType:$('dutyTypeFlight')?.value||'Flight',source:'manual'};if(controlledDuty(current))return;if(isManualFlight(current)){if(requiresManualDutyControl(current)){$('offDuty').value='';delete formFieldSources.offDuty}return}if(formTimeOverrides.offDuty||['aeroline','logten','calendar','screenshot','source','imported'].includes(String(formFieldSources.offDuty||'').toLowerCase()))return;const t=$('schedIn')?.value||'',dutyType=$('dutyTypeFlight')?.value||current.dutyType||'',positioning=isPositioning({dutyType});$('offDuty').value=t?(positioning?t:shiftTime(t,checkoutAfterMins(dutyType))):'';formFieldSources.offDuty=t?'calculated':''}
 function syncProfileNameWithRole(force=false){
   const st=appSettings(),name=upper(st.profileName||'');if(!name)return;
   const source=$('entrySourceDisplay')?.dataset.source||'manual';if(!force&&source!=='manual')return;
@@ -6057,8 +6142,8 @@ function collectEntry(lockedOverride=null){
   }
   const blockValue=optionalDuration($('blockDisplay')?.value),timeOverrides={...(existing?.timeOverrides||{}),...formTimeOverrides},manualFields={...(existing?.manualFields||{}),...formManualFields},fieldSources={...(existing?.fieldSources||{}),...formFieldSources};
   Object.keys(manualFields).forEach(k=>{if(manualFields[k]===true)fieldSources[k]='manual'});Object.keys(timeOverrides).forEach(k=>{if(timeOverrides[k]===true&&fieldSources[k]!=='entry-default')fieldSources[k]='manual'});
-  if(!timeOverrides.onDuty&&$('onDuty').value)fieldSources.onDuty=existing?.fieldSources?.onDuty||(($('schedOut').value&&$('onDuty').value===shiftTime($('schedOut').value,-60))?'calculated':fieldSources.onDuty||'source');
-  if(!timeOverrides.offDuty&&$('offDuty').value)fieldSources.offDuty=existing?.fieldSources?.offDuty||(($('schedIn').value&&$('offDuty').value===shiftTime($('schedIn').value,30))?'calculated':fieldSources.offDuty||'source');
+  if(!timeOverrides.onDuty&&$('onDuty').value)fieldSources.onDuty=existing?.fieldSources?.onDuty||(($('schedOut').value&&$('onDuty').value===shiftTime($('schedOut').value,-reportBeforeMins(dutyType)))?'calculated':fieldSources.onDuty||'source');
+  if(!timeOverrides.offDuty&&$('offDuty').value)fieldSources.offDuty=existing?.fieldSources?.offDuty||(($('schedIn').value&&$('offDuty').value===shiftTime($('schedIn').value,checkoutAfterMins(dutyType)))?'calculated':fieldSources.offDuty||'source');
   return stamp(applyDutyToEntry({
     ...existing,...timeValues,
     id,dutyType,date:$('date').value,flightNo:flight?composeFlightNo($('flightNo').value):existing?.flightNo||'',
@@ -6121,7 +6206,10 @@ async function importAcarsIntoOpenFlight(){
   const notes=[];
   if(!proposal.changes.length)notes.push('No new values to import from this scan.');
 
-  if(proposal.airportWarnings.length||proposal.dayMismatch)notes.push(`The log shows ${proposal.dep}/${proposal.arr} on day ${proposal.day}. Import only if this is the same flight.`);
+  const routeShown=formatAirportPair(proposal.dep,proposal.arr,airportFormatPref(),airportLookup)
+    ||formatAirportPair(existing.dep||$('dep').value,existing.arr||$('arr').value,airportFormatPref(),airportLookup);
+  if(proposal.airportWarnings.length||proposal.dayMismatch)notes.push(`The log shows ${routeShown||((proposal.dep||'')+'/'+(proposal.arr||''))} on day ${proposal.day}. Import only if this is the same flight.`);
+  else if(routeShown)notes.push(`Route ${routeShown}`);
   const labels={out:'OUT',off:'OFF',on:'ON',in:'IN',fuelAboard:'Fuel Aboard',fuelBurned:'Fuel Burned'};
   for(const {key,value,previous,manual} of proposal.readings){
     const unit=key==='fuelAboard'||key==='fuelBurned'?' kg':'';
@@ -6150,6 +6238,15 @@ function confirmAcarsImport(){
     formFieldSources[key]='acars';
     applied=true;
   }
+  // Fill blank From/To from the FLT LOG route, in the Settings airport format.
+  const fillStation=(id,code)=>{
+    const el=$(id);if(!el||el.disabled||String(el.value||'').trim())return;
+    const shown=displayAirportCode(code,airportFormatPref(),airportLookup)||upper(code);
+    if(!shown)return;
+    el.value=shown;formFieldSources[id==='dep'?'dep':'arr']='acars';applied=true;
+  };
+  if(scan.proposal.dep)fillStation('dep',scan.proposal.dep);
+  if(scan.proposal.arr)fillStation('arr',scan.proposal.arr);
   if(!applied)return;
   formUserEdited=true;calcEntry();
   if(persistEntry(false))alert('ACARS values saved on this flight.');
@@ -6160,32 +6257,49 @@ function setRosterAlarmMenu(open){
   const card=$('rosterAlarmCard');
   const btn=document.querySelector('[data-roster-alarm]');
   if(card)card.hidden=!rosterAlarmMenuOpen;
-  if(btn)btn.setAttribute('aria-expanded',String(rosterAlarmMenuOpen));
+  if(btn){
+    btn.setAttribute('aria-expanded',String(rosterAlarmMenuOpen));
+    btn.classList.toggle('is-open',rosterAlarmMenuOpen);
+  }
 }
 function refreshRosterAlarmCard(){
   const ios=window.Capacitor?.getPlatform?.()==='ios';
-  document.querySelector('[data-roster-alarm]')?.classList.toggle('hidden',!ios);
+  const btn=document.querySelector('[data-roster-alarm]');
+  btn?.classList.toggle('hidden',!ios);
   const card=$('rosterAlarmCard');if(!card)return;
   card.hidden=!ios||!rosterAlarmMenuOpen;
   const month=rosterCalendarMonth||monthNow();
   let stored=null;try{stored=JSON.parse(localStorage.getItem(ROSTER_ALARM_KEY)||'null')}catch{stored=null}
   const signature=rosterAlarmSignature(displayActivityRows(),month);
+  const active=!!(stored?.month===month&&stored.signature&&Number(stored.count)>0);
+  btn?.classList.toggle('has-alarms',active);
+  btn?.classList.toggle('is-open',rosterAlarmMenuOpen);
   const notice=$('rosterAlarmNotice');
-  if(notice)notice.textContent=stored?.month===month&&stored.signature&&stored.signature!==signature?'The roster changed after these alarms were programmed. Program the month again to update them.':'';
+  if(notice)notice.textContent=stored?.month===month&&stored.signature&&stored.signature!==signature?'The roster changed after these alarms were programmed. Program again to update them.':'';
 }
-async function programRosterAlarmsFromRoster(){
+async function programRosterAlarmsFromRoster(scope='month'){
   const plugin=nexaNative();
   if(!plugin){alert('Roster alarms use AlarmKit on iPhone.');return}
   const homeBase=configuredHomeBase();
   if(!homeBase){alert('Set your home base in Settings → Payroll before programming roster alarms.');return}
-  const plan=planRosterAlarms({rows:displayActivityRows(),month:rosterCalendarMonth||monthNow(),homeBase,leadMinutes:$('rosterAlarmLead').value,secondLeadMinutes:$('rosterAlarmSecond').checked?$('rosterAlarmSecondLead').value:0,mode:$('rosterAlarmMode').value,manualTime:$('rosterAlarmManual').value,lookup:airportLookup,now:Date.now()});
-  if(!plan.alarms.length){alert('No upcoming duties in this month match this alarm.');return}
+  const month=rosterCalendarMonth||monthNow();
+  const rows=displayActivityRows();
+  let dutyIds=null,dates=null;
+  if(scope==='flight'){
+    if(!rosterSelectedDate){alert('Select a day with a flight first.');return}
+    dates=[rosterSelectedDate];
+    const dayRows=rows.filter(row=>row.date===rosterSelectedDate&&!['Day Off','Day OFF','Sick Leave','Annual Leave','Other Leave'].includes(row.dutyType||''));
+    if(!dayRows.length){alert('No upcoming duties on the selected day match this alarm.');return}
+    dutyIds=dayRows.map(row=>row.id);
+  }
+  const plan=planRosterAlarms({rows,month,homeBase,leadMinutes:$('rosterAlarmLead').value,secondLeadMinutes:$('rosterAlarmSecond').checked?$('rosterAlarmSecondLead').value:0,mode:$('rosterAlarmMode').value,manualTime:$('rosterAlarmManual').value,lookup:airportLookup,now:Date.now(),dutyIds,dates});
+  if(!plan.alarms.length){alert(scope==='flight'?'No upcoming duties on the selected day match this alarm.':'No upcoming duties in this month match this alarm.');return}
   try{
     const result=await plugin.scheduleRosterAlarms({alarms:plan.alarms,signature:plan.signature});
-    localStorage.setItem(ROSTER_ALARM_KEY,JSON.stringify({signature:plan.signature,month:plan.month,count:result?.count??plan.alarms.length}));
+    localStorage.setItem(ROSTER_ALARM_KEY,JSON.stringify({signature:plan.signature,month:plan.month,count:result?.count??plan.alarms.length,scope}));
     refreshRosterAlarmCard();
-    alert(`${result?.count??plan.alarms.length} alarms programmed for ${plan.month}. They remain on the iPhone when NexA is closed.`);
-  }catch(error){alert(error?.message||'AlarmKit could not program this month.')}
+    alert(`${result?.count??plan.alarms.length} alarms programmed. They remain on the iPhone when NexA is closed.`);
+  }catch(error){alert(error?.message||'AlarmKit could not program these alarms.')}
 }
 function persistEntry(lockIt=false){
   const dutyType=canonicalDutyType($('dutyTypeFlight').value||'Flight');if(!$('date').value){alert('Please enter the date.');return false}
@@ -6506,7 +6620,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
     acarsConfirm.before(rescan);
     acarsConfirm.addEventListener('click',confirmAcarsImport);
   }
-  $('rosterAlarmProgram')?.addEventListener('click',()=>{programRosterAlarmsFromRoster()});
+  $('rosterAlarmProgram')?.addEventListener('click',()=>{programRosterAlarmsFromRoster('month')});
+  $('rosterAlarmProgramFlight')?.addEventListener('click',()=>{programRosterAlarmsFromRoster('flight')});
+  $('tripCreditHours')?.addEventListener('input',()=>{tripForceLive=true;tripCalc()});
   bindExpiryEvents();
   document.querySelectorAll('[data-upper]').forEach(el=>el.addEventListener('input',()=>{const p=el.selectionStart;el.value=CREW_NAME_FIELDS.includes(el.id)||el.id==='expiryEndorsedBy'?String(el.value||'').toUpperCase():upper(el.value);try{el.setSelectionRange(p,p)}catch{}}));
   $('flightForm').addEventListener('click',e=>{const button=e.target.closest('[data-counter-shortcut]');if(!button)return;const input=$(button.dataset.counterShortcut);if(!input||input.disabled)return;input.value=Number(input.value||0)>0?'0':'1';input.dispatchEvent(new Event('input',{bubbles:true}));calcEntry();});
@@ -6582,6 +6698,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
         remarks:$('tripRemarks').value.trim(),
         cashAmount:flags.cashAmount,
         cashCurrency:flags.cashCurrency,
+        creditMins:flags.creditMins,
         notReceived:flags.notReceived,
         paidInCash:flags.paidInCash,
         holiday:flags.holiday,
@@ -6701,7 +6818,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     saveAppSettings({profilePhotoData:'',profilePhotoUpdatedAt:new Date().toISOString()});updateAppHeader();updateProfilePhotoSettings();scheduleAutoSync('profile-photo-remove');
   });
   $('setPayrollRegime')?.addEventListener('change',()=>{$('macDependentsSetting')?.classList.toggle('hidden',upper($('setPayrollRegime').value)!=='MAC')});
-  $('appSettingsForm').addEventListener('submit',async e=>{e.preventDefault();saveAppSettings({profileName:$('setProfileName').value.trim(),profileRole:$('setProfileRole').value||'Captain',activityMeta:captureActivityLabels()});renderSettings();renderTrips();renderPayroll();if(!$('editId').value)applyProfileDefaultsToEntry();refreshEntrySuggestions();scheduleAutoSync('settings');alert('Settings saved.')});
+  $('appSettingsForm').addEventListener('submit',async e=>{e.preventDefault();saveAppSettings({profileName:$('setProfileName').value.trim(),profileRole:$('setProfileRole').value||'Captain',activityMeta:captureActivityLabels(),airportFormat:normalizeAirportFormat($('setAirportFormat')?.value),dutyTiming:normalizeDutyTiming({Flight:{before:$('setDutyBeforeFlight')?.value,checkout:$('setDutyCheckoutFlight')?.value},Simulator:{before:$('setDutyBeforeSimulator')?.value,checkout:$('setDutyCheckoutSimulator')?.value},GroundCourse:{before:$('setDutyBeforeGround')?.value,checkout:$('setDutyCheckoutGround')?.value}}),showLayoversOnCalendar:!!$('setShowLayoversOnCalendar')?.checked,layoverCalendarStyle:$('setLayoverCalendarStyle')?.value==='lay'?'lay':'stations'});renderSettings();renderTrips();renderPayroll();renderRoster();if(!$('editId').value)applyProfileDefaultsToEntry();refreshEntrySuggestions();scheduleAutoSync('settings');alert('Settings saved.')});
   $('saveTimeGroupSettings')?.addEventListener('click',()=>{saveTimeGroupSettingsFromForm();scheduleAutoSync('time-group-settings');alert('Time Group settings saved. Past activities now use the selected Auto Sync rules.')});
   $('refreshAirportsBtn').addEventListener('click',()=>ensureAirportDb(true));
   $('cloudEmail').addEventListener('change',()=>localStorage.setItem(LAST_EMAIL_KEY,$('cloudEmail').value.trim()));

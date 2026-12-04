@@ -1019,7 +1019,14 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .roster-alarm-popover .section-title,.roster-alarm-popover label{color:#111827}
 .roster-alarm-popover .hint{color:#4b5563;background:transparent}
 .roster-alarm-popover input,.roster-alarm-popover select{background:#ffffff;color:#111827;border:1px solid #d1d5db}
-.roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;padding:6px}
+.roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;padding:6px;color:#64748b}
+.roster-alarm-btn.is-open{color:#2563eb}
+.roster-alarm-btn.has-alarms{color:#d97706}
+.roster-alarm-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.roster-event-layover{background:#fce7f3;color:#9d174d}
+.duty-timing-grid{display:grid;grid-template-columns:minmax(7rem,1.2fr) repeat(2,minmax(4.5rem,1fr));gap:6px 8px;align-items:center;margin-top:8px}
+.duty-timing-grid span{font-size:12px;color:#475569}
+.duty-timing-grid input{min-width:0;width:100%}
 #acarsPreviewDialog{max-width:28rem;border:0;border-radius:16px;padding:18px}
 #acarsPreviewText{white-space:pre-wrap}
 #flightForm .actions button {font-size:12px;min-height:34px;padding:7px 9px}
@@ -1244,12 +1251,14 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .month-picker{position:relative;grid-column:2;margin:auto;text-align:center;color:var(--pl-navy,#14304a)}
 .month-picker summary{display:block;cursor:pointer;font-weight:750;padding:8px 2px;white-space:nowrap}
 .month-picker summary::-webkit-details-marker{display:none}
-.month-options{position:absolute;top:100%;left:50%;transform:translateX(-50%);z-index:8;background:#fff;padding:12px;border:1px solid #d8e1eb;border-radius:10px;width:min(260px,75vw);box-shadow:0 5px 18px #19304b18}
-.month-options label{display:flex;align-items:center;justify-content:center;gap:8px}
-.month-options input{max-width:90px}
-.month-grid{display:grid;grid-template-columns:repeat(3,1fr);margin-top:8px}
-.month-grid button{color:inherit;background:transparent;border:0;font:inherit}
-.month-grid button{padding:9px 2px;font-size:13px}
+.month-options{position:absolute;top:100%;left:50%;transform:translateX(-50%);z-index:8;background:#fff;padding:10px 12px 12px;border:1px solid #d8e1eb;border-radius:14px;width:min(280px,82vw);box-shadow:0 5px 18px #19304b18}
+.month-wheel{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:4px;height:168px;margin:4px 0 10px;mask-image:linear-gradient(to bottom,transparent,#000 18%,#000 82%,transparent);-webkit-mask-image:linear-gradient(to bottom,transparent,#000 18%,#000 82%,transparent)}
+.month-wheel:before{content:"";position:absolute;left:0;right:0;top:50%;height:36px;margin-top:-18px;border-radius:8px;background:#eef3f8;pointer-events:none}
+.month-wheel-column{position:relative;z-index:1;overflow-y:auto;scroll-snap-type:y mandatory;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:66px 0;scrollbar-width:none}
+.month-wheel-column::-webkit-scrollbar{display:none}
+.month-wheel-column button{display:block;width:100%;border:0;background:transparent;color:#94a3b8;font:inherit;font-size:17px;line-height:36px;height:36px;padding:0;scroll-snap-align:center;cursor:pointer}
+.month-wheel-column button.is-selected{color:var(--pl-navy,#14304a);font-weight:750}
+.month-wheel-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 input[type=month][hidden]{display:none!important}
 [data-detail-kind]{cursor:pointer}
 [data-detail-kind][aria-expanded=true]{outline:2px solid #5487aa;outline-offset:-2px}

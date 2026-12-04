@@ -132,7 +132,10 @@
       <label>Manual time<input id="rosterAlarmManual" type="time" value="05:30"></label>
       <label class="check-option"><input id="rosterAlarmSecond" type="checkbox"> Second alarm</label>
       <label>Second, minutes before report<input id="rosterAlarmSecondLead" type="number" min="0" max="720" step="5" value="150"></label>
-      <button class="primary" type="button" id="rosterAlarmProgram">Program this month</button>
+      <div class="roster-alarm-actions">
+        <button class="primary" type="button" id="rosterAlarmProgramFlight">This flight</button>
+        <button class="secondary" type="button" id="rosterAlarmProgram">All month</button>
+      </div>
     </div>
   </div>
   <div class="card roster-calendar-card" id="rosterList"></div>
@@ -164,6 +167,7 @@
     <div id="tripOffWrap" class="hidden"><label class="check-option"><input id="tripOff" type="checkbox"> OFF</label></div>
     <div><label>Cash Amount</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
     <div><label>Cash Currency</label><select id="tripCashCurrency"></select></div>
+    <div id="tripCreditHoursWrap"><label>Credit Hours</label><input id="tripCreditHours" inputmode="numeric" placeholder="0:00" autocomplete="off"></div>
     <div class="full"><label>Remarks</label><textarea id="tripRemarks"></textarea></div>
   </div>
   <div class="actions"><button class="primary" type="submit">Save Layover</button><button class="secondary" type="button" id="clearTrip">Clear</button></div></form></div>
@@ -338,6 +342,19 @@
     </div>
     <div><label>Your name</label><input id="setProfileName" placeholder="Crew name" autocomplete="name"></div>
     <div><label>Your role</label><select id="setProfileRole"><option>Captain</option><option>First Officer</option><option>Senior Cabin Crew</option><option>Cabin Crew</option></select></div>
+    <div><label for="setAirportFormat">Airport format</label><select id="setAirportFormat"><option value="IATA">IATA</option><option value="ICAO">ICAO</option></select></div>
+    <div class="full duty-timing-settings">
+      <label>Duty timing (minutes)</label>
+      <div class="hint">Flight / Simulator / Ground course — before report and checkout after arrival. Positioning is unchanged.</div>
+      <div class="duty-timing-grid">
+        <span></span><span>Before</span><span>Checkout</span>
+        <span>Flight</span><input id="setDutyBeforeFlight" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutFlight" type="number" min="0" max="1440" step="5">
+        <span>Simulator</span><input id="setDutyBeforeSimulator" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutSimulator" type="number" min="0" max="1440" step="5">
+        <span>Ground course</span><input id="setDutyBeforeGround" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutGround" type="number" min="0" max="1440" step="5">
+      </div>
+    </div>
+    <div class="full"><label class="check-option"><input id="setShowLayoversOnCalendar" type="checkbox" checked> Layover on calendar</label></div>
+    <div><label for="setLayoverCalendarStyle">Layover calendar</label><select id="setLayoverCalendarStyle"><option value="stations">Stations</option><option value="lay">LAY</option></select></div>
     <div class="full"><label>Email</label><input id="cloudEmail" type="email" autocomplete="email" placeholder="your@email.com"></div>
       <div class="full"><label>Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Password"><div class="hint">Create account asks you to type the password again. It must be 6 to 10 characters, with one uppercase letter, one lowercase letter, and one number.</div></div>
     <div class="actions"><button class="primary" id="cloudSignInBtn" type="button">Sign in</button><button class="secondary" id="cloudSignUpBtn" type="button">Create account</button><button class="secondary" id="cloudRecoverBtn" type="button">Forgot password</button><button class="secondary" id="cloudSignOutBtn" type="button">Sign out</button></div>
