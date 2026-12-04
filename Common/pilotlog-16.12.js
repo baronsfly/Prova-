@@ -54,7 +54,7 @@ import {
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.26';
+const APP_VERSION='18.27';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -706,10 +706,12 @@ async function updateAirportInfo(opts={}){
   const force=!!opts.force;
   for(const [field,info] of [['dep','depInfo'],['arr','arrInfo'],['simLocation','simLocationInfo']]){
     const input=$(field),out=$(info);if(!input||!out)continue;
-    // Never rewrite a focused place field mid-keystroke (iPhone WKWebView + keyboard/autocomplete).
-    if(!force&&document.activeElement===input)continue;
+    const focused=document.activeElement===input;
+    // Never rewrite a focused place field (iPhone WKWebView + keyboard/autocomplete).
+    // Skip entirely unless force (change/commit); even then only refresh info text, not input.value.
+    if(focused&&!force)continue;
     const code=upper(input.value);
-    if(input.value!==code)input.value=code;
+    if(!focused&&input.value!==code)input.value=code;
     if(!code){out.textContent='';continue}
     const a=await airport(code);
     if(!force&&document.activeElement===input)continue;
@@ -1152,7 +1154,7 @@ function updateDutyControls(){
     target.value=entryChanged?(duty?.root.id||''):previous;
     target.disabled=!eligible||dutyActionBusy;
   }
-  for(const [field,key,endpoint] of [['dutyStartDate','start',!!duty&&entry.id===duty.root.id],['dutyEndDate','end',!!duty&&duty.control.state==='CLOSED'&&entry.id===dutyLastId(duty)]]){const el=$(field);if(el){el.hidden=!endpoint;el.disabled=!endpoint;el.value=endpoint?duty.control[key].slice(0,10):''}}
+  for(const [field,key,endpoint] of [['dutyStartDate','start',!!duty&&entry.id===duty.root.id],['dutyEndDate','end',!!duty&&duty.control.state==='CLOSED'&&entry.id===dutyLastId(duty)]]){const el=$(field);if(el){el.hidden=!endpoint;el.disabled=!endpoint;el.value=endpoint?String(duty.control[key]||'').slice(0,10):''}}
   if(duty){$('onDuty').disabled=false;$('offDuty').disabled=false}
   if($('onDuty'))$('onDuty').readOnly=!!duty&&entry.id!==duty.root.id;
   if($('offDuty'))$('offDuty').readOnly=!!duty?(duty.control.state==='CLOSED'?entry.id!==dutyLastId(duty):isFlight(entry)||isSim(entry)):false;
@@ -5892,10 +5894,14 @@ function clearEntryDraft(){clearTimeout(entryDraftTimer);entryDraftTimer=null}
 function clearAllEntryDrafts(){clearEntryDraft()}
 function renderEntryDraftShelf(){}
 let savingCoreInput=false,lastCoreInputSignature='',formUserEdited=false;
+const PLACE_CODE_FIELDS=['dep','arr'];
 function coreFormSignature(){return JSON.stringify(ENTRY_DRAFT_FIELDS.map(id=>{const el=$(id);return el?.type==='checkbox'?!!el.checked:el?.value||''}))}
+function placeFieldFocused(){return PLACE_CODE_FIELDS.includes(document.activeElement?.id)}
 function saveEntryDraft(){
   clearTimeout(entryDraftTimer);entryDraftTimer=null;
   if(formLoading||savingCoreInput||!$('editId')?.value)return null;
+  // Never native-persist while From/To is focused (iPhone WKWebView kill + lost edits).
+  if(placeFieldFocused())return null;
   const existing=activityById($('editId').value);
   if(!existing)return existing;
   if(!formUserEdited||coreFormSignature()===lastCoreInputSignature)return existing;
@@ -5969,12 +5975,17 @@ function flushCrewTyping(){
   clearTimeout(entryDraftTimer);entryDraftTimer=null;
   saveEntryDraft();
 }
-const PLACE_CODE_FIELDS=['dep','arr'];
 function silentAutosaveExisting(event){
   if(formLoading)return;
-  // Debounce crew names and airport/place codes: every-keystroke collectEntry+persist
-  // with the iPhone keyboard open blanks/kills WKWebView and can drop the in-flight edit.
-  if(event?.type==='input'&&(CREW_NAME_FIELDS.includes(event.target?.id)||PLACE_CODE_FIELDS.includes(event.target?.id))){
+  // Place From/To: never schedule or run persist while the field is focused.
+  // Persist only after focus leaves (blur/commit). Mid-focus native write kills iPhone WKWebView.
+  if(PLACE_CODE_FIELDS.includes(event?.target?.id)||placeFieldFocused()){
+    clearTimeout(entryDraftTimer);entryDraftTimer=null;
+    return;
+  }
+  // Debounce crew names: every-keystroke collectEntry+persist with the iPhone keyboard
+  // open blanks/kills WKWebView and can drop the in-flight edit.
+  if(event?.type==='input'&&CREW_NAME_FIELDS.includes(event.target?.id)){
     clearTimeout(entryDraftTimer);
     entryDraftTimer=setTimeout(flushCrewTyping,350);
     return;
@@ -6777,9 +6788,12 @@ document.addEventListener('DOMContentLoaded',async()=>{
   document.querySelectorAll('[data-upper]').forEach(el=>el.addEventListener('input',e=>{
     // Mutating value during iOS composition/place-autocomplete can kill WKWebView.
     if(e.isComposing||e.inputType==='insertCompositionText')return;
+    // Place codes (#dep/#arr): never live-mutate value/selection while typing.
+    // CSS text-transform shows uppercase; commit uppercases on blur.
+    if(PLACE_CODE_FIELDS.includes(el.id))return;
     const p=el.selectionStart;
     const raw=String(el.value||'');
-    const next=CREW_NAME_FIELDS.includes(el.id)||el.id==='expiryEndorsedBy'||PLACE_CODE_FIELDS.includes(el.id)
+    const next=CREW_NAME_FIELDS.includes(el.id)||el.id==='expiryEndorsedBy'
       ?raw.toUpperCase()
       :upper(raw);
     if(next===el.value)return;
@@ -6798,8 +6812,12 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('flightForm').addEventListener('input',silentAutosaveExisting);
   $('flightForm').addEventListener('change',silentAutosaveExisting);
   ['dep','arr'].forEach(id=>$(id).addEventListener('change',async()=>{await updateAirportInfo({force:true});calcEntry();await calcNightForForm();silentAutosaveExisting()}));
-  // Flush debounced place typing if the keyboard dismisses without a change event.
-  ['dep','arr'].forEach(id=>$(id).addEventListener('blur',()=>{if(entryDraftTimer!==null)flushCrewTyping()}));
+  // Uppercase + persist only after focus leaves place fields (no live mutate / no mid-focus native write).
+  ['dep','arr'].forEach(id=>$(id).addEventListener('blur',()=>{
+    const el=$(id);if(el){const next=String(el.value||'').toUpperCase();if(el.value!==next)el.value=next}
+    clearTimeout(entryDraftTimer);entryDraftTimer=null;
+    if(formUserEdited)saveEntryDraft();
+  }));
   $('date').addEventListener('change',async()=>{calcEntry();await calcNightForForm();silentAutosaveExisting()});
   const manualFieldMap={date:'date',flightNo:'flightNo',reg:'reg',type:'type',variant:'variant',courseType:'courseType',trainerTypeInput:'trainerType',dep:'dep',arr:'arr',schedOut:'schedOut',schedIn:'schedIn',onDuty:'onDuty',offDuty:'offDuty',out:'out',off:'off',on:'on',in:'in',approachType:'approachType',approachCategory:'approachCategory',remarks:'remarks',picName:'picName',sicName:'sicName',soName:'soName',instructorName:'instructorName',examinerName:'examinerName',purserName:'purserName',attendant1Name:'attendant1Name',attendant2Name:'attendant2Name',attendant3Name:'attendant3Name',pax:'pax',goArounds:'goArounds',fuelAboard:'fuelAboard',fuelBurned:'fuelBurned',fuelMinimum:'fuelMinimum',dayTakeoffs:'dayTakeoffs',nightTakeoffs:'nightTakeoffs',dayLandings:'dayLandings',nightLandings:'nightLandings'};
   $('flightForm')?.addEventListener('input',e=>{if(formLoading)return;const key=manualFieldMap[e.target?.id];if(key){formManualFields[key]=true;formFieldSources[key]='manual'}});
