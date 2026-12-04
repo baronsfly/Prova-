@@ -47,7 +47,7 @@ import {normalizeAirportFormat,displayAirportCode,formatAirportPair} from './mod
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.20';
+const APP_VERSION='18.21';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -356,7 +356,8 @@ function bindCrewDirectory(){
 }
 function setupSmartAutocomplete(inputId,getValues,minLength=0){
   const input=$(inputId);if(!input)return;
-  const host=input.parentElement;host.classList.add('autocomplete-host');
+  const host=input.parentElement;if(!host)return;
+  host.classList.add('autocomplete-host');
   let menu=host.querySelector('.smart-autocomplete');
   if(!menu){menu=document.createElement('div');menu.className='smart-autocomplete hidden';host.appendChild(menu)}
   const hide=()=>menu.classList.add('hidden');
@@ -698,7 +699,20 @@ async function idbSet(key,val){const db=await openAirportDb();return new Promise
 function buildAirportIndex(raw){const idx={...AIRPORT_FALLBACK};Object.values(raw||{}).forEach(a=>{if(!a)return;const rec={iata:upper(a.iata),icao:upper(a.icao),name:a.name||'',city:a.city||'',country:a.country||'',lat:Number(a.lat),lon:Number(a.lon),tz:a.tz||'UTC'};if(rec.iata)idx[rec.iata]=rec;if(rec.icao)idx[rec.icao]=rec});return idx}
 async function ensureAirportDb(force=false){if(airportDbLoaded&&!force)return airportIndex;const status=$('airportDbStatus');try{if(!force){const cached=await idbGet('iata-index-v1');if(cached&&Object.keys(cached).length>1000){airportIndex={...AIRPORT_FALLBACK,...cached};airportDbLoaded=true;if(status)status.textContent=`Airport database: ${Object.keys(cached).length} codes cached offline.`;return airportIndex}}if(status)status.textContent='Airport database: downloading and building offline cache…';const r=await fetch(AIRPORT_SOURCE,{cache:'no-store'});if(!r.ok)throw new Error(`HTTP ${r.status}`);const raw=await r.json();const idx=buildAirportIndex(raw);airportIndex=idx;airportDbLoaded=true;await idbSet('iata-index-v1',idx);if(status)status.textContent=`Airport database: ${Object.keys(idx).length} IATA/ICAO codes cached offline.`;return airportIndex}catch(e){airportDbLoaded=true;if(status)status.textContent='Airport database: using built-in fallback; full database will retry when online.';return airportIndex}}
 async function airport(code){await ensureAirportDb(false);return airportIndex[upper(code)]||null}
-async function updateAirportInfo(){for(const [field,info] of [['dep','depInfo'],['arr','arrInfo'],['simLocation','simLocationInfo']]){if(!$(field)||!$(info))continue;const code=upper($(field).value);$(field).value=code;if(!code){$(info).textContent='';continue}const a=await airport(code);$(info).textContent=a?`${a.iata||a.icao} • ${a.name} • ${a.city} • ${a.tz}`:'Airport not found in current cache.'}}
+async function updateAirportInfo(opts={}){
+  const force=!!opts.force;
+  for(const [field,info] of [['dep','depInfo'],['arr','arrInfo'],['simLocation','simLocationInfo']]){
+    const input=$(field),out=$(info);if(!input||!out)continue;
+    // Never rewrite a focused place field mid-keystroke (iPhone WKWebView + keyboard/autocomplete).
+    if(!force&&document.activeElement===input)continue;
+    const code=upper(input.value);
+    if(input.value!==code)input.value=code;
+    if(!code){out.textContent='';continue}
+    const a=await airport(code);
+    if(!force&&document.activeElement===input)continue;
+    out.textContent=a?`${a.iata||a.icao} • ${a.name} • ${a.city} • ${a.tz}`:'Airport not found in current cache.';
+  }
+}
 
 /* Solar calculations. Night = civil twilight or darker (sun altitude below -6°). */
 function zuluDate(date,time){if(!date||!time)return null;return new Date(`${date}T${time}:00Z`)}
@@ -5948,9 +5962,12 @@ function flushCrewTyping(){
   clearTimeout(entryDraftTimer);entryDraftTimer=null;
   saveEntryDraft();
 }
+const PLACE_CODE_FIELDS=['dep','arr'];
 function silentAutosaveExisting(event){
   if(formLoading)return;
-  if(event?.type==='input'&&CREW_NAME_FIELDS.includes(event.target.id)){
+  // Debounce crew names and airport/place codes: every-keystroke collectEntry+persist
+  // with the iPhone keyboard open blanks/kills WKWebView and can drop the in-flight edit.
+  if(event?.type==='input'&&(CREW_NAME_FIELDS.includes(event.target?.id)||PLACE_CODE_FIELDS.includes(event.target?.id))){
     clearTimeout(entryDraftTimer);
     entryDraftTimer=setTimeout(flushCrewTyping,350);
     return;
@@ -6618,7 +6635,18 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('rosterAlarmProgramFlight')?.addEventListener('click',()=>{programRosterAlarmsFromRoster('flight')});
   $('tripCreditHours')?.addEventListener('input',()=>{tripForceLive=true;tripCalc()});
   bindExpiryEvents();
-  document.querySelectorAll('[data-upper]').forEach(el=>el.addEventListener('input',()=>{const p=el.selectionStart;el.value=CREW_NAME_FIELDS.includes(el.id)||el.id==='expiryEndorsedBy'?String(el.value||'').toUpperCase():upper(el.value);try{el.setSelectionRange(p,p)}catch{}}));
+  document.querySelectorAll('[data-upper]').forEach(el=>el.addEventListener('input',e=>{
+    // Mutating value during iOS composition/place-autocomplete can kill WKWebView.
+    if(e.isComposing||e.inputType==='insertCompositionText')return;
+    const p=el.selectionStart;
+    const raw=String(el.value||'');
+    const next=CREW_NAME_FIELDS.includes(el.id)||el.id==='expiryEndorsedBy'||PLACE_CODE_FIELDS.includes(el.id)
+      ?raw.toUpperCase()
+      :upper(raw);
+    if(next===el.value)return;
+    el.value=next;
+    try{if(typeof p==='number')el.setSelectionRange(p,p)}catch{}
+  }));
   $('flightForm').addEventListener('click',e=>{const button=e.target.closest('[data-counter-shortcut]');if(!button)return;const input=$(button.dataset.counterShortcut);if(!input||input.disabled)return;input.value=Number(input.value||0)>0?'0':'1';input.dispatchEvent(new Event('input',{bubbles:true}));calcEntry();});
   for(const event of ['input','change'])$('flightForm').addEventListener(event,event=>{if(formLoading)return;
     if(pendingActivityType){
@@ -6630,7 +6658,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
     formUserEdited=true},true);
   $('flightForm').addEventListener('input',silentAutosaveExisting);
   $('flightForm').addEventListener('change',silentAutosaveExisting);
-  ['dep','arr'].forEach(id=>$(id).addEventListener('change',async()=>{await updateAirportInfo();calcEntry();await calcNightForForm();silentAutosaveExisting()}));
+  ['dep','arr'].forEach(id=>$(id).addEventListener('change',async()=>{await updateAirportInfo({force:true});calcEntry();await calcNightForForm();silentAutosaveExisting()}));
+  // Flush debounced place typing if the keyboard dismisses without a change event.
+  ['dep','arr'].forEach(id=>$(id).addEventListener('blur',()=>{if(entryDraftTimer!==null)flushCrewTyping()}));
   $('date').addEventListener('change',async()=>{calcEntry();await calcNightForForm();silentAutosaveExisting()});
   const manualFieldMap={date:'date',flightNo:'flightNo',reg:'reg',type:'type',variant:'variant',courseType:'courseType',trainerTypeInput:'trainerType',dep:'dep',arr:'arr',schedOut:'schedOut',schedIn:'schedIn',onDuty:'onDuty',offDuty:'offDuty',out:'out',off:'off',on:'on',in:'in',approachType:'approachType',approachCategory:'approachCategory',remarks:'remarks',picName:'picName',sicName:'sicName',soName:'soName',instructorName:'instructorName',examinerName:'examinerName',purserName:'purserName',attendant1Name:'attendant1Name',attendant2Name:'attendant2Name',attendant3Name:'attendant3Name',pax:'pax',goArounds:'goArounds',fuelAboard:'fuelAboard',fuelBurned:'fuelBurned',fuelMinimum:'fuelMinimum',dayTakeoffs:'dayTakeoffs',nightTakeoffs:'nightTakeoffs',dayLandings:'dayLandings',nightLandings:'nightLandings'};
   $('flightForm')?.addEventListener('input',e=>{if(formLoading)return;const key=manualFieldMap[e.target?.id];if(key){formManualFields[key]=true;formFieldSources[key]='manual'}});
