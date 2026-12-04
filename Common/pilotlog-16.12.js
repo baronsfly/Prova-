@@ -72,7 +72,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.29';
+const APP_VERSION='18.30';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -3949,6 +3949,9 @@ const BACKUP_STORE='snapshots';
 let autoSyncTimer=null,periodicSyncTimer=null,retrySyncTimer=null,cloudSyncInProgress=false,syncDatabaseReady=false;
 const SYNC_LOCAL_REV='pilotlog7_sync_local_revision_16',SYNC_BLOCK='pilotlog7_sync_block_16',SYNC_LOG='pilotlog7_sync_log_16';
 const SYNC_OWNER='pilotlog7_sync_owner_16',SYNC_RECEIPT='pilotlog7_sync_activation_16';
+const PROTECTED_DOWNLOAD_CONFIRM_KEY='pilotlog7_sync_protected_download_confirm_v1';
+const PROTECTED_DOWNLOAD_CONFIRM_TTL_MS=15*60*1000;
+const PROTECTED_DOWNLOAD_KINDS=new Set([EXPIRY_KEY,PAY_SETTINGS_KEY,PAY_MONTH_KEY]);
 function bootDataSignature(){
   const db=operationalDatabase;
   const values=Object.fromEntries(Object.entries(db.values).filter(([,v])=>v!=null&&(typeof v!=='object'||Object.keys(v).length)));
@@ -4155,6 +4158,41 @@ function diagnoseChunkFields(section,chunks){
 function checkAccount(session){
   if(cloudStoredSession()?.user?.id!==session.user.id)throw Error('Account changed during sync');
 }
+function protectedDownloadKindFromWireKey(key){
+  try{
+    const pair=JSON.parse(key);
+    return Array.isArray(pair)&&PROTECTED_DOWNLOAD_KINDS.has(pair[0])?pair[0]:'';
+  }catch{return ''}
+}
+function protectedDownloadLabel(kinds){
+  const labels=[];
+  if(kinds.has(PAY_SETTINGS_KEY)||kinds.has(PAY_MONTH_KEY))labels.push('Payroll');
+  if(kinds.has(EXPIRY_KEY))labels.push('Expiry');
+  return labels.join(' + ');
+}
+function readProtectedDownloadConfirmation(){
+  try{return JSON.parse(localStorage.getItem(PROTECTED_DOWNLOAD_CONFIRM_KEY)||'null')}catch{return null}
+}
+function hasRecentProtectedDownloadConfirmation(userId){
+  const state=readProtectedDownloadConfirmation();
+  return state?.user===userId&&Number.isFinite(state?.at)&&Date.now()-Number(state.at)<=PROTECTED_DOWNLOAD_CONFIRM_TTL_MS;
+}
+function rememberProtectedDownloadConfirmation(userId){
+  localStorage.setItem(PROTECTED_DOWNLOAD_CONFIRM_KEY,JSON.stringify({user:userId,at:Date.now()}));
+}
+async function requireProtectedDownloadConfirmation(session,manual,wireKeys){
+  const kinds=new Set((wireKeys||[]).map(protectedDownloadKindFromWireKey).filter(Boolean));
+  if(!kinds.size||hasRecentProtectedDownloadConfirmation(session.user.id))return;
+  const label=protectedDownloadLabel(kinds)||'Payroll/Expiry';
+  if(!manual)throw Error(`Protected ${label} download pending. Run Sync Now to confirm with your password.`);
+  const email=(session?.user?.email||$('cloudEmail')?.value.trim()||localStorage.getItem(LAST_EMAIL_KEY)||'').trim();
+  if(!email)throw Error(`Protected ${label} download requires an account email. Sign in again, then run Sync Now.`);
+  const password=prompt(`Confirm protected ${label} download.\n\nEnter your account password for ${email}:`,'');
+  if(password==null)throw Error(`Protected ${label} download cancelled.`);
+  if(!password)throw Error(`Protected ${label} download requires your account password.`);
+  await cloudFetch('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password},headers:{'x-client-info':'pilotlog-web'},retries:0});
+  rememberProtectedDownloadConfirmation(session.user.id);
+}
 async function publishLocalSnapshot(session,remoteMeta,silent){
   const revision=(remoteMeta?.revision||0)+1,local=localRevision(),built=buildSnapshotGeneration(revision,session.user.id);
   built.meta.previousGeneration=remoteMeta?.generation||null;
@@ -4351,7 +4389,7 @@ function syncDirty(){
 async function persistReplica(){
   syncDirty();await queueFlightPersist();
 }
-async function attachReplica(session,meta){
+async function attachReplica(session,meta,{manual=false}={}){
   flushCrewTyping();
   let db=operationalDatabase;const existing=db.replica162;
   if(existing){
@@ -4403,6 +4441,7 @@ async function attachReplica(session,meta){
     }
   }
   const incoming=[...new Set([...localMap.keys(),...remoteMap.keys()])].filter(key=>!changed.has(key)&&storedHash(localMap.get(key))!==storedHash(remoteMap.get(key)));
+  await requireProtectedDownloadConfirmation(session,manual,incoming);
   for(const key of incoming){
     const [kind,id]=JSON.parse(key);
     if(kind==='activity'&&db.localForms?.[id])throw Error('Conflict: local entry draft '+id+' retained during upgrade.');
@@ -4429,7 +4468,7 @@ async function reviewRecordConflict(kind,id,local,central){
   return showSyncConflictReview(kind,id,local,central,{$,APP_SETTINGS_KEY,EXPIRY_KEY,FX_KEY,PAY_MONTH_KEY,PAY_SETTINGS_KEY,TRIPS_KEY,contentHash,expiryTitle});
 }
 async function syncRecordChanges(session,meta,manual){
-  const state=await attachReplica(session,meta);
+  const state=await attachReplica(session,meta,{manual});
   state.conflicts??={};
   const priorConflicts=new Set(Object.keys(state.conflicts));
   let backedUp=false;
@@ -4448,6 +4487,7 @@ async function syncRecordChanges(session,meta,manual){
       if(item.value&&['activity',TRIPS_KEY,EXPIRY_KEY,SYNC_LEDGER_KEY].includes(pair[0])&&String(item.value[pair[0]===SYNC_LEDGER_KEY?'eventId':'id'])!==pair[1])throw Error('Integrity: record ID '+item.key);
       previousSeq=item.seq;
     }
+    await requireProtectedDownloadConfirmation(session,manual,response.page.filter(item=>item?.value!=null).map(item=>item.key));
     if(response.page.length)await backup();
     checkAccount(session);
     flushCrewTyping();
