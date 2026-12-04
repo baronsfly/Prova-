@@ -1,0 +1,1925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PilotLog">
+<title>PilotLog Airline</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="nexa-apple-touch-icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="nexa-icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="nexa-icon-512.png">
+<link rel="stylesheet" href="pilotlog-16.12.css">
+</head>
+<body>
+<header>
+  <div class="header-row">
+    <div class="brand-shell">
+      <div class="brand-mark">
+        <img id="profileHeaderPhoto" class="profile-header-photo hidden" alt="">
+        <img id="nexaWordmark" class="nexa-wordmark" src="nexa-wordmark.png" alt="nexA">
+      </div>
+      <div class="brand-copy">
+        <h1 id="appTitle">PilotLog</h1>
+        <p id="appTagline">PilotLog — your personal LogBook</p>
+      </div>
+    </div>
+    <span class="version-badge">18.27 · 450b0cd1303c6834-fbf34b5</span>
+  </div>
+</header>
+<div id="nexaBoot" role="status" aria-live="polite" aria-label="Loading NexA">
+  <img class="nexa-boot-mark" src="nexa-wordmark.png" alt="nexA">
+</div>
+<main>
+<section id="dashboardView">
+  <div class="section-title">Today Duty</div>
+  <div class="card" id="dashboardTodayDuty"></div>
+  <div class="section-title">Next Duties</div>
+  <div class="card" id="dashboardNextDuties"></div>
+  <div class="section-title">EASA FTL limits</div>
+  <div class="hint">Duty rolling limits are rebuilt from the actual operational sequence. Future duty time is excluded.</div>
+  <div class="card" id="dashboardFtl"></div>
+</section>
+
+<section id="addView" class="hidden">
+  <div class="section-title" id="entryTitle">Add Duty / Activity</div>
+  <div class="card">
+    <div id="activityTypePicker" class="hidden"><p>Choose activity type</p><div class="activity-type-options"><button type="button" class="secondary" data-new-activity="Flight">Flight</button><button type="button" class="secondary" data-new-activity="Simulator">Simulator</button><button type="button" class="secondary" data-new-activity="Standby">Standby</button><button type="button" class="secondary" data-new-activity="Positioning">Positioning</button><button type="button" class="secondary" data-new-activity="Ground Duty">Ground Duty</button><button type="button" class="secondary" data-new-activity="Day Off">Day Off</button><button type="button" class="secondary" data-new-activity="Sick Leave">Sick Leave</button><button type="button" class="secondary" data-new-activity="Annual Leave">Annual Leave</button><button type="button" class="secondary" data-new-activity="Other Leave">Other Leave</button></div></div>
+    <form id="flightForm">
+      <input type="hidden" id="editId">
+      <input type="hidden" id="rosterLinkId">
+      <input type="hidden" id="entryDraftId">
+      <input type="hidden" id="simLocation">
+      <input type="hidden" id="role">
+      <input type="hidden" id="seatPosition">
+            <input type="hidden" id="ifr">
+      <input type="hidden" id="pf">
+<div class="duty-management hidden"><label for="dutyTarget">Duty to correct</label><select id="dutyTarget"></select><span id="dutyState" role="status"></span></div><div class="entry-primary-grid"><div data-photo-cell="dutyTypeFlight"><label>Duty type</label><select id="dutyTypeFlight" aria-label="Type of Duty" title="Type of Duty"><option>Flight</option><option>Simulator</option><option>Standby</option><option>Positioning</option><option>Ground Duty</option><option>Day Off</option><option>Sick Leave</option><option>Annual Leave</option><option>Other Leave</option></select></div><div data-entry-field="groundDutyType" class="hidden"><label for="groundDutyType">Ground type</label><select id="groundDutyType" aria-label="Ground Duty type"><option>Ground Training</option><option>Office Duty</option><option>Management</option><option>Other Duty</option></select></div><div data-photo-cell="flightNo" data-entry-field="flightNo"><label>Flight number</label><div class="prefix-input"><span id="flightPrefixLabel">MAC</span><input id="flightNo" aria-label="Flight number" title="Flight number" placeholder="457" autocomplete="off"></div></div><div data-photo-cell="date"><label>Date (Zulu)</label><input id="date" aria-label="Date (Zulu)" title="Date (Zulu)" type="date" required></div><div data-photo-cell="type" data-entry-field="type"><label id="typeLabel">Aircraft type</label><input id="type" aria-label="Aircraft type" title="Aircraft type" placeholder="A320" data-upper list="aircraftTypeSuggestions" autocomplete="off"><datalist id="aircraftTypeSuggestions"></datalist></div><div data-photo-cell="reg" data-entry-field="reg"><label id="regLabel">Aircraft ID</label><div class="prefix-input"><span id="aircraftPrefixLabel">CN-NM</span><input id="reg" aria-label="Aircraft registration" title="Aircraft registration" maxlength="10" placeholder="Q" autocomplete="off"></div></div><div data-photo-cell="variant" data-entry-field="variant"><label>Aircraft Variant</label><input id="variant" aria-label="Aircraft variant" title="Aircraft variant" placeholder="A320-214" data-upper autocomplete="off"></div><div data-photo-cell="dep" data-entry-field="dep"><label id="depLabel">From — IATA/ICAO</label><input id="dep" aria-label="From" title="From" maxlength="20" placeholder="CMN" data-upper autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text"><div class="airport-info" id="depInfo"></div></div><div data-photo-cell="out" data-entry-field="out"><label>OUT (Z)</label><input id="out" aria-label="Actual OUT (Zulu)" title="Actual OUT (Zulu)" type="time"></div><div data-photo-cell="schedOut" data-entry-field="schedOut"><label id="schedOutLabel">Schedule OUT (Z)</label><input id="schedOut" aria-label="Scheduled departure (Zulu)" title="Scheduled departure (Zulu)" type="time"></div><div data-photo-cell="off" data-entry-field="off"><label>OFF / Take-off (Z)</label><input id="off" aria-label="Actual take-off (Zulu)" title="Actual take-off (Zulu)" type="time"></div><div data-photo-cell="arr" data-entry-field="arr"><label>To — IATA/ICAO</label><input id="arr" aria-label="To" title="To" maxlength="4" placeholder="BGY" data-upper autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text"><div class="airport-info" id="arrInfo"></div></div><div data-photo-cell="on" data-entry-field="on"><label>ON / Landing (Z)</label><input id="on" aria-label="Actual landing (Zulu)" title="Actual landing (Zulu)" type="time"></div><div data-photo-cell="schedIn" data-entry-field="schedIn"><label id="schedInLabel">Schedule IN (Z)</label><input id="schedIn" aria-label="Scheduled arrival (Zulu)" title="Scheduled arrival (Zulu)" type="time"></div><div data-photo-cell="in" data-entry-field="in"><label>IN (Z)</label><input id="in" aria-label="Actual IN (Zulu)" title="Actual IN (Zulu)" type="time"></div><div data-photo-cell="onDuty" data-entry-field="onDuty"><label id="onDutyLabel">On Duty (Z)</label><input id="onDuty" aria-label="Duty start (Zulu)" title="Duty start (Zulu)" type="time"><button type="button" class="secondary duty-control" id="dutyOnBtn">▶ DUTY ON</button><input id="dutyStartDate" type="date" aria-label="Duty start date" hidden></div><div data-photo-cell="offDuty" data-entry-field="offDuty"><label id="offDutyLabel">Off Duty (Z)</label><input id="offDuty" aria-label="Duty end (Zulu)" title="Duty end (Zulu)" type="time"><button type="button" class="secondary duty-control" id="dutyOffBtn">■ DUTY OFF</button><input id="dutyEndDate" type="date" aria-label="Duty end date" hidden></div></div>
+      <div class="section-title inner" id="breakdownTitle">Time groups</div>
+      <div class="entry-time-rows" id="breakdownGrid">
+        <div data-time-group="totalFlightTime"><label>Total Flight Time</label><input id="totalFlightTimeDisplay" type="time" step="60"></div>
+        <div data-time-group="multiPilot"><label>Multi-pilot</label><input id="multiPilotDisplay" type="time" step="60"></div>
+        <div data-time-group="pic"><label>PIC</label><input id="picDisplay" type="time" step="60"></div>
+        <div data-time-group="picUS"><label>PIC U/S</label><input id="picUSDisplay" type="time" step="60"></div>
+        <div data-time-group="sic"><label>SIC</label><input id="sicDisplay" type="time" step="60"></div>
+        <div data-time-group="ifrTime"><label>IFR</label><input id="ifrTimeDisplay" type="time" step="60"></div>
+        <div data-time-group="airTime"><label>Air Time</label><input id="airTimeDisplay" type="time" step="60"></div>
+        <div data-time-group="night"><label>Night</label><input id="night" type="time" step="60"></div>
+        <div data-time-group="picNight"><label>PIC Night</label><input id="picNightDisplay" type="time" step="60"></div>
+        <div data-time-group="simulatorTime"><label>Simulator Time</label><input id="simulatorTimeDisplay" type="time" step="60"></div>
+        <div data-time-group="sfiSfe"><label>SFI/SFE</label><input id="sfiSfeDisplay" type="time" step="60"></div>
+        <div data-time-group="dualGiven"><label>Dual Given</label><input id="dualGivenDisplay" type="time" step="60"></div>
+        <div data-time-group="dualReceived"><label>Dual Received</label><input id="dualReceivedDisplay" type="time" step="60"></div>
+        <div data-time-group="groundInstruction"><label>Ground Instruction</label><input id="groundInstructionDisplay" type="time" step="60"></div>
+        <div data-time-group="stbyTime"><label>Standby</label><input id="stbyTimeDisplay" type="time" step="60"></div>
+        <div data-time-group="credit"><label>Credit Hours</label><input id="creditDisplay" type="time" step="60"></div>
+        <div data-time-group="totalDuty"><label>Total Duty</label><input id="totalDutyDisplay" type="time" step="60"></div>
+        <div data-flight-counter><label>Day take-offs</label><input id="dayTakeoffs" type="number" min="0" step="1" value="0"></div>
+        <div data-flight-counter><label>Night take-offs</label><input id="nightTakeoffs" type="number" min="0" step="1" value="0"></div>
+        <div data-flight-counter><label>Day landings</label><input id="dayLandings" type="number" min="0" step="1" value="0"></div>
+        <div data-flight-counter><label>Night landings</label><input id="nightLandings" type="number" min="0" step="1" value="0"></div>
+      </div>
+
+      <div class="entry-approach-row"><div data-entry-field="approachType"><label for="approachType">Type of approach</label><select id="approachType"><option value="">—</option><option value="CAT3">CAT III</option><option value="ILS">CAT I</option><option value="LOC">LOC</option><option value="RNAV">RNAV</option><option value="VOR">VOR</option><option value="NDB">NDB</option><option value="CRCL">CIRC</option><option value="GOA">Go Around</option></select></div><input id="approachCategory" type="hidden"></div><div class="section-title inner" id="checkboxTitle">Tick box area</div>
+      <div class="entry-checkbox-grid" id="checkboxGrid">
+        <label class="check-option" data-entry-check="pic"><input id="rolePicCheck" type="checkbox"> PIC</label>
+        <label class="check-option" data-entry-check="pf"><input id="pfCheck" type="checkbox"> PF</label>
+        <label class="check-option" data-entry-check="rhs"><input id="rhsCheck" type="checkbox"> RHS</label><label class="check-option" data-entry-check="instruction"><input id="instructionCheck" type="checkbox"> INST</label>
+        <label class="check-option" data-entry-check="examiner"><input id="examinerCheck" type="checkbox"> EXAM</label>
+        <label class="check-option hidden" data-entry-check="simTrainer"><input id="simTrainerCheck" type="checkbox"> INSTRUCTOR/EXAMINER</label>
+        <input id="simInstructorCheck" type="checkbox" class="hidden" aria-hidden="true" tabindex="-1">
+        <input id="simExaminerCheck" type="checkbox" class="hidden" aria-hidden="true" tabindex="-1">
+        <label class="check-option"><input id="callFromDayOff" type="checkbox"> CALL DOFF</label>
+        
+      </div>
+
+      <div class="entry-crew-rows"><div data-entry-field="picName"><label>PIC</label><input id="picName" placeholder="CAPTAIN NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="sicName"><label>SIC</label><input id="sicName" placeholder="FIRST OFFICER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div>
+          
+          <div data-entry-field="instructorName"><label>Instructor</label><input id="instructorName" placeholder="INSTRUCTOR NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="soName"><label>SO Name</label><input id="soName" placeholder="SECOND OFFICER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="purserName"><label>Purser</label><input id="purserName" placeholder="PURSER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant1Name"><label>Cabin Crew 1</label><input id="attendant1Name" placeholder="ATTENDANT 1" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant2Name"><label>Cabin Crew 2</label><input id="attendant2Name" placeholder="ATTENDANT 2" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant3Name"><label>Cabin Crew 3</label><input id="attendant3Name" placeholder="ATTENDANT 3" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div></div><div class="entry-fuel-rows"><div data-pay-field="distance" id="payDistanceRow" class="hidden"><label>Distance</label><output id="payDistanceDisplay">—</output><button class="secondary" type="button" id="payDistanceOverride">Override</button><input id="distanceNm" type="hidden"></div><div data-entry-field="pax"><label>PAX</label><input id="pax" type="number" min="0" step="1"></div><div data-entry-field="fuelAboard"><label>Fuel Aboard</label><input id="fuelAboard" type="number" min="0" step="0.1"></div><div data-entry-field="fuelBurned"><label>Fuel Burned</label><input id="fuelBurned" type="number" min="0" step="0.1"></div><div data-entry-field="fuelMinimum"><label>Minimum Fuel</label><input id="fuelMinimum" type="number" min="0" step="0.1"></div></div><div class="full" id="remarksWrap"><label>Remarks</label><textarea id="remarks"></textarea></div>
+      <div data-entry-field="trainerType" class="hidden"><label>Ground role</label><select id="trainerTypeInput"><option value="">—</option><option value="GI">Instructor (GI)</option><option value="SOD">SOD / Office</option><option value="TNE">Trainee (TNE)</option></select></div><details class="entry-additional"><summary>Additional details</summary><div class="entry-extra-grid"><div><label>Source</label><input id="entrySourceDisplay" readonly value="Manual"></div><div data-entry-field="courseType" class="hidden"><label>Course type</label><input id="courseType" placeholder="GRT MOD 3 / CRM / SEP..." data-upper></div><div data-entry-field="schedBlock"><label>Schedule Block</label><input id="schedBlockDisplay" readonly></div><div data-entry-field="block"><label>Block</label><input id="blockDisplay" type="time" step="60"></div></div></details><div class="totals" id="calcPreview">Schedule Block 0:00 • Actual Block 0:00 • Flight 0:00 • Credit 0:00</div>
+      <div class="hint" id="nightStatus">Night time uses airport coordinates, solar ephemerides and the OUT–IN interval.</div>
+      <div class="entry-capture-row"><button class="secondary hidden" type="button" id="acarsImportBtn">ACARS FLT LOG</button><button class="secondary hidden" type="button" id="completeEntryScreenshot">📷 entry</button></div>
+      <div class="actions"><button class="secondary hidden" type="button" id="entryBackBtn">← Back</button><span class="small" id="coreIdDisplay"></span><button class="danger" type="button" id="entryDeleteBtn">Delete activity</button><button class="primary lock-button" type="button" id="lockEntryBtn">🔒 Lock</button><button class="danger hidden" type="button" id="entryRosterDeleteBtn">Delete duty</button><button class="secondary" type="button" id="returnFlight">Return Flight</button></div>
+      <div class="hint" id="entryLockStatus">Inputs autosave in Core. Lock the entry when all data are final.</div>
+    </form>
+  </div>
+</section>
+
+<section id="flightsView" class="hidden">
+  <div class="view-toolbar logbook-toolbar">
+    <div class="logbook-toolbar-actions"><button class="secondary" id="lockAllEntriesBtn" type="button">🔒 Lock all entries</button></div>
+    <button class="primary view-add-btn" id="logbookAddBtn" aria-expanded="false" type="button">＋ Add Flight</button>
+  </div>
+</div>
+  <div class="card spaced logbook-search-card">
+    <label for="logbookSearch">Search Logbook</label>
+    <div class="logbook-search-row"><input id="logbookSearch" type="search" placeholder="Date, flight no., airport, route, crew…" autocomplete="off"><button class="secondary" id="clearLogbookSearch" type="button">Clear</button></div>
+    <div class="hint logbook-search-stats" id="logbookSearchStats">Search statistics will appear here.</div>
+  </div>
+  <div class="card spaced" id="allFlights"></div>
+</section>
+
+<section id="rosterView" class="hidden">
+  <div class="card roster-alarm-popover" id="rosterAlarmCard" hidden>
+    <div class="section-title inner">Roster alarms</div>
+    <p class="hint" id="rosterAlarmNotice"></p>
+    <div class="roster-alarm-grid">
+      <label>When<select id="rosterAlarmMode"><option value="reporting">Before reporting time</option><option value="manual">Manual time, layover zone</option></select></label>
+      <label>Minutes before report<input id="rosterAlarmLead" type="number" min="0" max="720" step="5" value="90"></label>
+      <label>Manual time<input id="rosterAlarmManual" type="time" value="05:30"></label>
+      <label class="check-option"><input id="rosterAlarmSecond" type="checkbox"> Second alarm</label>
+      <label>Second, minutes before report<input id="rosterAlarmSecondLead" type="number" min="0" max="720" step="5" value="150"></label>
+      <div class="roster-alarm-actions">
+        <button class="primary" type="button" id="rosterAlarmProgramFlight">This flight</button>
+        <button class="secondary" type="button" id="rosterAlarmProgram">All month</button>
+      </div>
+    </div>
+  </div>
+  <div class="card roster-calendar-card" id="rosterList"></div>
+</section>
+
+
+
+<section id="totalsView" class="hidden">
+  <div class="section-title">Total Statistics</div>
+  <div class="card total-statistics-column" id="timeGroupTotals"></div>
+  <div class="section-title">Annual Leave used</div><div class="card" id="annualLeaveTotals"></div>
+  <div class="section-title">Periods / logbook hours</div><div class="card" id="periodTotals"></div>
+  <div class="section-title">Fuel Burned</div><div class="card" id="fuelBurnedTotal"></div><div class="section-title">Approaches</div><div class="card" id="approachTotals"></div>
+  <div class="section-title">Aircraft Breakdown by ICAO Type</div><div class="card" id="aircraftBreakdown"></div>
+</section>
+
+<section id="tripsView" class="hidden">
+  <button class="secondary" type="button" id="addTripButton" aria-expanded="false" aria-controls="tripFormWrap">＋ Add Layover</button>
+  <div id="tripFormWrap" class="card spaced hidden"><form id="tripForm"><input type="hidden" id="tripEditId"><div class="form-grid">
+    <div><label>Name</label><input id="tripStations" placeholder="TNG, SAW..." data-upper></div>
+    <div><label>Start Date / Time</label><input id="tripStart" type="datetime-local" required></div>
+    <div><label>End Date / Time</label><input id="tripEnd" type="datetime-local" required></div>
+    <div class="full small" id="tripPayModeHint"></div>
+    <div class="full" id="tripProjection"></div>
+    <div class="full hidden" id="tripPayslipInclusionWrap"><label>Payslip treatment</label><select id="tripPayslipInclusion"><option value="included" selected>Included in payslip</option><option value="outside">Not included in payslip</option></select></div>
+    <div id="tripNotReceivedWrap" class="hidden"><label class="check-option"><input id="tripNotReceived" type="checkbox"> Not Received</label></div>
+    <div id="tripPaidInCashWrap" class="hidden"><label class="check-option"><input id="tripPaidInCash" type="checkbox"> Paid in Cash</label></div>
+    <div id="tripHolidayWrap" class="hidden"><label class="check-option"><input id="tripHoliday" type="checkbox"> Holiday</label></div>
+    <div id="tripOffWrap" class="hidden"><label class="check-option"><input id="tripOff" type="checkbox"> OFF</label></div>
+    <div><label>Cash Amount</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
+    <div><label>Cash Currency</label><select id="tripCashCurrency"></select></div>
+    <div id="tripCreditHoursWrap"><label>Credit Hours</label><input id="tripCreditHours" inputmode="numeric" placeholder="0:00" autocomplete="off"></div>
+    <div class="full"><label>Remarks</label><textarea id="tripRemarks"></textarea></div>
+  </div>
+  <div class="actions"><button class="primary" type="submit">Save Layover</button><button class="secondary" type="button" id="clearTrip">Clear</button></div></form></div>
+  <div class="card" id="tripList"></div>
+</section>
+
+<section id="payrollView" class="hidden">
+  <div class="roster-month-row"><input id="payrollMonth" aria-label="Payroll month" type="month"></div>
+  <div id="payMacSummaryWrap" class="hidden">
+    <div class="section-title">MAC tax calculation</div>
+    <div class="card payroll-mac-summary" id="payMacSummary"></div>
+  </div>
+  <div class="card payroll-breakdown-card"><div id="payBreakdown"></div>
+    <div class="payroll-sum"><b id="payTotalMain"></b><b id="payTotalSource"></b></div></div>
+
+  <div class="card" id="payTripCash"></div>
+  <div class="card" id="payDayOffDetails"><div class="empty">No Day OFF calls in this payroll month.</div></div>
+  <div class="card payslip-card">
+    <h3>Payslips · selected month</h3>
+    <p id="payslipCompareHint" class="small"></p>
+    <div class="actions"><label class="filebtn secondary" for="payslipFile">Import PDF / photo</label><input id="payslipFile" class="hidden" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"><label class="filebtn secondary" for="payslipCamera">Camera</label><input id="payslipCamera" class="hidden" type="file" accept="image/*" capture="environment"></div>
+    <p id="payslipStatus" role="status" aria-live="polite"></p>
+    <div id="payslipReview" class="hidden">
+      <p id="payslipFileSummary"></p>
+      <label for="payslipDocumentMonth">Payslip month</label><input id="payslipDocumentMonth" type="month">
+      <label id="payslipOriginalChoice" class="hidden"><input id="payslipKeepOriginal" type="checkbox">Keep original image</label>
+      <details><summary>Read text</summary><textarea id="payslipText" readonly aria-label="Extracted payslip text"></textarea></details>
+      <div class="actions"><button id="payslipPreviewDraft" type="button" class="secondary">Preview</button><button id="payslipSave" type="button" class="primary">Save</button><button id="payslipCancel" type="button" class="secondary">Cancel</button></div>
+    </div>
+    <div class="actions"><button id="payslipSync" type="button" class="secondary">Refresh / upload local copies</button></div><div id="payslipArchive"></div>
+  <details id="payslipChecks"><summary>Payslip review</summary>
+    <div class="actions"><button id="payslipCompare" type="button" class="secondary">Compare next month's payslip</button></div>
+    <div id="payslipComparison" role="status" aria-live="polite"></div>
+</details>
+    <div class="actions payroll-check"><button class="primary" type="button" id="validatePayroll">Freeze</button><button class="secondary" type="button" id="payrollCheckPdf">Payroll check PDF</button><button class="secondary hidden" type="button" id="unlockPayroll">Unlock payslip</button><span id="payrollValidationStatus" role="status"></span></div>
+  </div>
+</section>
+
+<section id="expiryView" class="hidden">
+  <div class="section-title">EXPIRY</div>
+
+  <div class="expiry-section">
+    <div class="expiry-heading"><h3>LICENCES</h3></div>
+    <div class="card" id="expiryLicences"></div>
+  </div>
+
+  <div class="expiry-section">
+    <div class="expiry-heading"><h3>MEDICAL</h3></div>
+    <div class="card" id="expiryMedicals"></div>
+  </div>
+
+  <div class="expiry-section">
+    <div class="expiry-heading"><h3>INSTRUCTOR RATINGS</h3></div>
+    <div class="card" id="expiryInstructorRatings"></div>
+  </div>
+
+  <div class="expiry-section">
+    <div class="expiry-heading"><h3>RECURRENT COURSES</h3></div>
+    <div class="hint">CRM • SMS • GRT • DGR • AVSEC • SEP • FIRST AID • UPRT • EBT/CBTA</div>
+    <div class="card" id="expiryCourses"></div>
+  </div>
+
+  <div class="expiry-section">
+    <div class="expiry-heading"><h3>AIRCRAFT ENDORSED</h3></div>
+    <div class="card" id="expiryAircraft"></div>
+  </div>
+
+  <div class="expiry-section">
+    <div class="expiry-heading"><h3>LPC ENGLISH</h3></div>
+    <div class="card" id="expiryEnglish"></div>
+  </div>
+
+  <div class="expiry-add-wrap">
+    <button class="primary expiry-single-add" type="button" id="expiryAddBtn">＋ ADD</button>
+  </div>
+
+  <div id="expiryAddMenu" class="expiry-sheet-backdrop hidden" aria-hidden="true">
+    <div class="expiry-sheet" role="dialog" aria-modal="true" aria-label="ADD EXPIRY ITEM">
+      <div class="expiry-sheet-title">ADD EXPIRY ITEM</div>
+      <button type="button" data-add-expiry="license">LICENCE</button>
+      <button type="button" data-add-expiry="medical">MEDICAL</button>
+      <button type="button" data-add-expiry="instructor">INSTRUCTOR RATING</button>
+      <button type="button" data-add-expiry="course">RECURRENT COURSE</button>
+      <button type="button" data-add-expiry="aircraft">AIRCRAFT ENDORSED</button>
+      <button type="button" data-add-expiry="english">LPC ENGLISH</button>
+      <button class="secondary" type="button" id="expiryAddCancel">CANCEL</button>
+    </div>
+  </div>
+
+  <div id="expiryEditorWrap" class="hidden">
+    <div class="section-title" id="expiryEditorTitle">ADD EXPIRY</div>
+    <div class="card">
+      <form id="expiryForm">
+        <input type="hidden" id="expiryEditId">
+        <input type="hidden" id="expiryCategory" value="license">
+        <div class="form-grid">
+          <div data-expiry-field><label id="expiryNameLabel">LICENCE / TYPE</label><input id="expiryName" data-upper list="expiryNameSuggestions" placeholder="ATPL"></div>
+          <div data-expiry-field><label>AUTHORITY</label><input id="expiryAuthority" data-upper list="expiryAuthoritySuggestions" placeholder="EASA / GCAA / OTHER"></div>
+          <div data-expiry-field><label id="expiryNumberLabel">LICENCE / CERTIFICATE NUMBER</label><input id="expiryNumber" data-upper></div>
+          <div data-expiry-field><label id="expiryLastCheckLabel">LAST CHECK</label><input id="expiryLastCheck" type="date"></div>
+          <div data-expiry-field><label id="expiryCourseDateLabel">COURSE DATE</label><input id="expiryCourseDate" type="date"></div>
+          <div data-expiry-field><label>MEDICAL CLASS</label><select id="expiryMedicalClass"><option value="">SELECT</option><option value="CLASS 1">CLASS 1</option><option value="CLASS 2">CLASS 2</option></select></div>
+          <div data-expiry-field><label>ENGLISH LEVEL</label><select id="expiryEnglishLevel"><option value="">SELECT</option><option value="4">LEVEL 4</option><option value="5">LEVEL 5</option><option value="6">LEVEL 6</option></select></div>
+          <div data-expiry-field><label>AIRCRAFT ENDORSED</label><input id="expiryAircraftType" data-upper list="aircraftTypeSuggestions" placeholder="A320"></div>
+          <div data-expiry-field><label>ENDORSED BY</label><input id="expiryEndorsedBy" data-upper autocorrect="off" spellcheck="false" autocomplete="off" placeholder="NAME"></div>
+          <div data-expiry-field><label>EXPIRY DATE</label><input id="expiryExpiry" type="date" required><div class="small" id="expiryExpiryHint"></div></div>
+          <div data-expiry-field><label id="expiryIssuerLabel">ISSUED BY</label><input id="expiryIssuer" data-upper></div>
+          <div data-expiry-field class="full expiry-photo-field">
+            <label>PHOTO / DOCUMENT</label>
+            <input id="expiryPhotoInput" type="file" accept="application/pdf,.pdf,image/*" class="hidden">
+            <div class="expiry-photo-actions">
+              <label class="expiry-photo-link" for="expiryPhotoInput">Add PDF / photo</label>
+              <button class="link-button hidden" id="expiryFormPhotoViewBtn" type="button">VIEW</button>
+              <button class="link-button danger-link hidden" id="expiryFormPhotoRemoveBtn" type="button">REMOVE</button>
+            </div>
+            <div id="expiryArchiveActions" class="expiry-photo-actions hidden">
+              <button type="button" class="link-button" data-expiry-archive="save">Save private copy</button>
+              <button type="button" class="link-button" data-expiry-archive="open">Open private copy</button>
+              <button type="button" class="link-button danger-link" data-expiry-archive="remove">Remove private copy</button>
+            </div>
+            <div id="expiryArchiveStatus" role="status"></div>
+            <div class="small">One attachment per item. Choose a PDF (up to 2 MiB) or a photo.</div>
+          </div>
+          <div data-expiry-field class="full"><label>REMARKS</label><input id="expiryRemarks" data-upper></div>
+        </div>
+        <datalist id="expiryAuthoritySuggestions"><option value="EASA"><option value="GCAA"></datalist>
+        <datalist id="expiryNameSuggestions">
+          <option value="ATPL"><option value="CPL"><option value="TRI"><option value="SFI"><option value="CRMI"><option value="TRE">
+          <option value="CRM"><option value="SMS"><option value="GRT"><option value="DGR"><option value="AVSEC"><option value="SEP"><option value="FIRST AID"><option value="UPRT"><option value="EBT/CBTA">
+        </datalist>
+        <div class="actions expiry-editor-actions">
+          <button class="secondary" id="expiryToggleLockBtn" type="button">LOCK</button>
+          <button class="danger" id="expiryDeleteBtn" type="button">DELETE</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="expiryPhotoViewer" class="expiry-photo-viewer hidden" aria-hidden="true">
+    <div class="expiry-photo-dialog" role="dialog" aria-modal="true" aria-label="EXPIRY DOCUMENT">
+      <div class="expiry-photo-dialog-head">
+        <b>EXPIRY DOCUMENT</b>
+        <div class="expiry-photo-toolbar">
+          <button class="secondary" id="expiryPhotoRotateBtn" type="button">Rotate</button>
+          <button class="secondary" id="expiryPhotoShareBtn" type="button">Share</button>
+          <button class="secondary" id="expiryPhotoCloseBtn" type="button">CLOSE</button>
+        </div>
+      </div>
+      <div id="expiryPdfViewer" class="hidden">
+        <div class="expiry-pdf-nav"><button type="button" id="expiryPdfPrevious">Previous</button> <span id="expiryPdfPage" role="status"></span> <button type="button" id="expiryPdfNext">Next</button></div>
+        <div id="expiryPdfCanvas"></div>
+      </div>
+      <div class="expiry-photo-stage"><img id="expiryPhotoViewerImg" alt="EXPIRY ATTACHMENT"></div>
+    </div>
+  </div>
+</section>
+
+<section id="settingsView" class="hidden">
+  <div class="section-title">Settings</div>
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="account">
+    <summary>Account Settings</summary>
+  <div class="card"><form id="appSettingsForm"><div class="form-grid">
+    <div class="full profile-photo-setting">
+      <label>Personal photo</label>
+      <div class="hint">Your photo is included in account sync and appears on other devices after sign-in.</div>
+      <div class="profile-photo-controls">
+        <div class="profile-photo-preview"><img id="profilePhotoPreview" class="hidden" alt="Personal profile photo"><span id="profilePhotoFallback">PilotLog logo</span></div>
+        <label class="filebtn secondary" for="profilePhotoInput">Add / change photo</label>
+        <input id="profilePhotoInput" type="file" accept="image/*" class="hidden">
+        <button class="secondary hidden" id="removeProfilePhoto" type="button">Remove photo</button>
+      </div>
+    </div>
+    <div><label>Your name</label><input id="setProfileName" placeholder="Crew name" autocomplete="name"></div>
+    <div><label>Your role</label><select id="setProfileRole"><option>Captain</option><option>First Officer</option><option>Senior Cabin Crew</option><option>Cabin Crew</option></select></div>
+    <div><label for="setAirportFormat">Airport format</label><select id="setAirportFormat"><option value="IATA">IATA</option><option value="ICAO">ICAO</option></select></div>
+    <div class="full duty-timing-settings">
+      <label>Duty timing (minutes)</label>
+      <div class="hint">Flight / Simulator / Ground course — before report and checkout after arrival. Positioning is unchanged.</div>
+      <div class="duty-timing-grid">
+        <span></span><span>Before</span><span>Checkout</span>
+        <span>Flight</span><input id="setDutyBeforeFlight" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutFlight" type="number" min="0" max="1440" step="5">
+        <span>Simulator</span><input id="setDutyBeforeSimulator" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutSimulator" type="number" min="0" max="1440" step="5">
+        <span>Ground course</span><input id="setDutyBeforeGround" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutGround" type="number" min="0" max="1440" step="5">
+      </div>
+    </div>
+    <div class="full"><label class="check-option"><input id="setShowLayoversOnCalendar" type="checkbox" checked> Layover on calendar</label></div>
+    <div class="full"><label>Email</label><input id="cloudEmail" type="email" autocomplete="email" placeholder="your@email.com"></div>
+      <div class="full"><label>Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Password"><div class="hint">Create account asks you to type the password again. It must be 6 to 10 characters, with one uppercase letter, one lowercase letter, and one number.</div></div>
+    <div class="actions"><button class="primary" id="cloudSignInBtn" type="button">Sign in</button><button class="secondary" id="cloudSignUpBtn" type="button">Create account</button><button class="secondary" id="cloudRecoverBtn" type="button">Forgot password</button><button class="secondary" id="cloudSignOutBtn" type="button">Sign out</button></div>
+    <div class="sync-status" id="cloudStatus">Cloud status loading…</div>
+    </div><div class="actions"><button class="primary" type="submit">Save Settings</button><button class="secondary" type="button" id="refreshAirportsBtn">Refresh airport database</button></div>
+  <div class="hint" id="airportDbStatus">Airport database: checking…</div></form></div>
+  
+  <details class="card" id="activityLabelsPanel"><summary>Activity labels &amp; codes</summary>
+    <p class="hint">Rename menu labels, company codes and colors. Internal types and stored data stay unchanged.</p>
+    <div id="activityLabelsEditor" class="form-grid"></div>
+  </details>
+<details id="equipmentPanel" class="card"><summary>Aircraft &amp; Simulator directory</summary>
+    <form id="equipmentForm" class="form-grid">
+      <label>Category<select id="equipmentKind"><option>Aircraft</option><option>Simulator</option></select></label>
+      <label>Registration or Simulator ID<input id="equipmentReg" required></label>
+      <label>Type<input id="equipmentType"></label><label>Variant<input id="equipmentVariant"></label>
+      <div class="actions"><button type="submit" class="primary">Save</button><button type="submit" value="remove" class="secondary">Remove</button></div>
+    </form><div id="equipmentList"></div>
+  </details>
+  <details id="crewDirectory" class="card crew-directory"><summary>Crew directory</summary>
+    <form id="crewDirectoryForm" class="crew-directory-controls">
+      <label for="crewDirectoryName">Find or add a name</label>
+      <input id="crewDirectoryName" type="search" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button type="submit" class="secondary">Add name</button>
+    </form>
+    <div id="crewDirectoryList"></div>
+    <button id="crewDirectoryMore" type="button" class="secondary hidden">Show more</button>
+  </details>
+  </details>
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="time-groups">
+    <summary>Time Group Settings</summary>
+  <div class="card time-group-settings-card">
+    <div class="hint">No option is selected by default. Auto Sync uses the approved rule for that group and applies to past activities too. A manually saved value always has priority.</div>
+    <div class="time-group-table-wrap">
+      <table class="time-group-table">
+        <thead><tr><th>Time Group</th><th>Show on Total</th><th>Show on Card</th><th>Auto Sync</th></tr></thead>
+        <tbody id="timeGroupSettingsBody"></tbody>
+      </table>
+    </div>
+    <div class="actions"><button class="primary" id="saveTimeGroupSettings" type="button">Save Time Groups</button></div>
+  </div>
+  </details>
+<details class="settings-group" name="pilotlog-settings" data-settings-group="import-export"><summary>Import / Export</summary>
+<details class="settings-submenu"><summary>Import</summary>
+<details class="settings-submenu" id="rosterPortalPanel"><summary>Roster Portal</summary>
+<label>Company / Hub <select id="rosterPortalCompany" aria-label="Roster company or hub"></select></label>
+<label id="rosterPortalMonthWrap">Roster month <input id="rosterPortalMonth" type="month" required></label>
+<button type="button" class="secondary" id="rosterPortalOpen">Open roster portal</button>
+<div class="portal-editor" id="rosterPortalEditor" hidden>
+  <label>Portal address <input id="rosterPortalAddress" type="url" placeholder="https://" required></label>
+  <label><input id="rosterPortalReviewed" type="checkbox"> I verified this address with the airline</label>
+  <button type="button" class="secondary" id="rosterPortalSaveAddress">Save address</button>
+</div>
+<div id="rosterPortalStatus" class="hint" role="status"></div>
+</details>
+<label class="filebtn secondary" for="aerolineRosterFile">Monthly Roster Import</label><input id="aerolineRosterFile" type="file" accept=".json,application/json,text/json" class="hidden"><div id="aerolineImportStatus" class="hint" role="status"></div><details class="settings-submenu"><summary>Import from Screenshot</summary>
+<div class="hint">Choose a roster, LogTen or generic operational screenshot. PilotLog performs OCR in your browser, then shows an editable review. Nothing is saved until you press <b>Import Reviewed</b>.</div><div class="form-grid screenshot-import-controls">
+      <div>
+        <label>Screenshot type</label>
+        <select id="screenshotSource">
+          <option value="auto">Auto detect</option>
+          <option value="roster">Roster</option>
+          <option value="logten">LogTen / logbook</option>
+          <option value="generic">Generic flight / duty</option>
+        </select>
+      </div>
+      <div>
+        <label>Default import target</label>
+        <select id="screenshotTarget">
+          <option value="auto">Auto</option>
+          <option value="roster">Roster</option>
+          <option value="entries">Entries</option>
+        </select>
+      </div>
+      <div class="full">
+        <label class="filebtn primary screenshot-filebtn" for="screenshotFile">Choose Screenshot</label>
+        <input id="screenshotFile" type="file" accept="image/*" class="hidden">
+      </div>
+    </div><div id="screenshotImportStatus" class="hint">No screenshot selected.</div><div id="screenshotPreviewWrap" class="screenshot-preview-wrap hidden">
+      <img id="screenshotPreview" alt="Screenshot preview">
+    </div><div id="screenshotOcrWrap" class="hidden">
+      <label>Recognized text — editable</label>
+      <textarea id="screenshotOcrText" class="screenshot-ocr-text" placeholder="OCR text will appear here. You can correct it before parsing."></textarea>
+      <div class="actions">
+        <button class="secondary" id="parseScreenshotText" type="button">Parse / Re-parse</button>
+      </div>
+    </div><div id="screenshotReviewWrap" class="hidden">
+      <div class="section-title inner">Review Import</div>
+      <div class="hint">PilotLog fills what it can read. Yellow fields need your confirmation or completion. If a roster cell cannot be interpreted it is kept as <b>To complete</b> with the original OCR text in Remarks. Nothing incomplete is imported until you complete it or uncheck that row.</div>
+      <div id="screenshotReviewSummary" class="screenshot-review-summary"></div>
+      <div class="screenshot-review-scroll">
+        <table class="screenshot-review-table">
+          <thead><tr>
+            <th>✓</th><th>Target</th><th>Date</th><th>Type</th><th>Flight</th><th>From</th><th>To</th><th>Start</th><th>End</th><th>Remarks / Course</th>
+          </tr></thead>
+          <tbody id="screenshotReviewBody"></tbody>
+        </table>
+      </div>
+      <div class="actions">
+        <button class="primary" id="importScreenshotReviewed" type="button">Import Reviewed</button>
+        <button class="secondary" id="clearScreenshotReview" type="button">Clear Review</button>
+      </div>
+    </div>
+</details>
+<label class="filebtn primary" for="logTenFullFile">Import Complete LogTen Logbook</label><input id="logTenFullFile" type="file" multiple accept=".pilotlog-logten,.sql,.sql-wal,.sql-shm,application/octet-stream" class="hidden"><label class="filebtn secondary" for="logTenFile">Import LogTen Tab</label><input id="logTenFile" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values" class="hidden"><div class="hint" id="logTenImportStatus">Complete migration imports the usable logbook fields and keeps the original LogTen SQLite database byte-for-byte in local archive storage. Flight Credit H is always calculated from Scheduled Block Hours; imported LogTen Custom Time does not override it. The archive is not uploaded to Cloud Sync.</div><label class="filebtn primary" for="calendarFile">Import Calendar (.ics)</label><input id="calendarFile" type="file" accept=".ics,text/calendar" class="hidden"><div class="hint" id="calendarImportStatus">No calendar imported yet.</div><label class="filebtn secondary" for="rosterFile">Import roster CSV</label><input id="rosterFile" type="file" accept=".csv,text/csv" class="hidden">
+</details>
+<details class="settings-submenu"><summary>Export</summary>
+<button class="secondary" id="exportRoster">Export roster CSV</button>
+<button class="secondary" id="exportCsv">Export Operational CSV</button>
+<button class="secondary" id="exportLogTenArchive" type="button">Export archived LogTen database</button>
+<button class="secondary" id="exportLogTen">Export for LogTen Pro</button>
+<div class="hint" id="logTenArchiveStatus">No complete LogTen database archived yet.</div>
+</details>
+<details class="settings-submenu"><summary>Backup &amp; Restore</summary>
+<button class="secondary" id="exportBackupJson" type="button">Export Full Backup JSON</button><label class="filebtn secondary" for="restoreBackupJsonFile">Restore Full Backup JSON</label><input id="restoreBackupJsonFile" type="file" accept=".json,application/json" class="hidden">
+</details>
+<details class="settings-submenu"><summary>Data Integrity</summary>
+<button class="secondary" id="runIntegrityCheckBtn" type="button">Run Data Integrity Check</button>
+<div class="sync-status" id="integrityStatus">Not checked yet.</div>
+<div id="integrityResults" class="hint spaced"></div><button type="button" id="reviewDuplicates">Review Possible Duplicates</button><details class="settings-submenu"><summary>Review Ambiguous Flight Links</summary>
+<div id="reconciliationReview" class="hint spaced"></div>
+</details>
+<details class="settings-submenu"><summary>Data Maintenance</summary>
+<button class="danger" id="clearRoster" type="button">Clear roster</button>
+<button class="danger" id="deleteAll" type="button">Delete all entries</button><div class="hint">Clear roster removes the complete imported/planned roster, including OFF, DHD/DHP, standby and training activities, while preserving locked Logbook entries. Delete all entries removes the saved log entries. If Cloud Sync is enabled, the deletion is remembered on this device and propagated to your other devices at the next Sync; deleted records should not return.</div>
+</details>
+
+</details>
+
+</details>
+<details class="settings-group" name="pilotlog-settings" data-settings-group="experience"><summary>Professional Experience</summary>
+<details class="settings-submenu"><summary>EASA Logbook PDF</summary>
+<div class="form-grid logbook-export-grid">
+      <div>
+        <label>EASA-style PDF selection</label>
+        <select id="easaExportMode">
+          <option value="last2">Last 2 A/B pairs</option>
+          <option value="last1">Last 1 A/B pair</option>
+          <option value="last3">Last 3 A/B pairs</option>
+          <option value="last5">Last 5 A/B pairs</option>
+          <option value="period">Custom date range</option>
+          <option value="all">All A/B pairs</option>
+        </select>
+      </div>
+      <div><label>From</label><input id="easaFrom" type="date"></div>
+      <div><label>To</label><input id="easaTo" type="date"></div>
+      <div><label>FSTD / Simulator</label><select id="easaIncludeSim"><option value="yes">Include in EASA pages</option><option value="no">Exclude</option></select></div>
+    </div><button class="primary" id="exportEasaPdf" type="button">Export EASA-style PDF</button>
+</details>
+<details class="settings-submenu"><summary>Experience PDF</summary>
+<button class="secondary" id="exportExperiencePdf" type="button">Export Experience PDF</button>
+</details>
+
+</details>
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="payroll">
+    <summary>Payroll</summary>
+  <div class="card"><form id="paySettingsForm">
+    <div id="payProfilePark" class="hidden">
+      <div id="payProfileBasics" class="pay-profile-basics">
+        <div><label for="setHomeBase">Home base</label><input id="setHomeBase" maxlength="4" placeholder="CMN" data-upper></div>
+        <div id="payCurrencies" class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div>
+        <div><label for="setFlightPrefix">Flight number prefix</label><input id="setFlightPrefix" maxlength="6" placeholder="MAC" data-upper></div>
+        <div><label for="setAircraftPrefix">Aircraft id prefix</label><input id="setAircraftPrefix" maxlength="10" placeholder="CN-NM" data-upper></div>
+      </div>
+    </div>
+    <div id="payNightPark" class="hidden">
+      <div id="payNightFields" class="pay-night-fields">
+        <div class="pay-inline">
+          <div><label for="setNightStart">Night window</label><div class="night-window"><input id="setNightStart" type="time" required value="18:00"> <span>–</span> <input aria-label="Night window end" id="setNightEnd" type="time" required value="05:00"></div></div>
+          <div><label for="setNightPremiumPct">Night credit premium (%)</label><input id="setNightPremiumPct" type="number" min="0" max="1000" step="0.01" required value="50"></div>
+        </div>
+      </div>
+    </div>
+    <div id="payrollConfigurator"></div>
+    <div class="payroll-checks" id="nexapayPrivacy">
+      <label class="check-option"><input type="checkbox" id="nexapayIncludeFixed" checked> Include Fixed Salary amounts</label>
+      <label class="check-option"><input type="checkbox" id="nexapayIncludeTax" checked> Include Tax Rates</label>
+    </div>
+    <div class="actions"><button class="primary" type="submit">Save payroll</button><button class="secondary" type="button" id="payrollConfigExport">Export .nexapay</button><label class="filebtn secondary" for="payrollConfigImport">Import .nexapay</label><input id="payrollConfigImport" class="hidden" type="file" accept=".nexapay,application/json,.json"></div>
+    <div class="hint">Published route distances are saved in this configuration and sync with this account. Importing a configuration never changes a frozen month. .nexapay never exports profile, roster, logbook, payslips or layover records.</div>
+  </form></div>
+  </details>
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="backup">
+    <summary>Auto Sync &amp; Weekly Backup</summary>
+  <div class="card">
+    <div class="form-grid">
+      <div>
+        <label>Auto Sync</label>
+        <select id="autoSyncEnabled">
+          <option value="yes">Enabled</option>
+          <option value="no">Disabled</option>
+        </select>
+      </div>
+      <div>
+        <label>Last weekly backup</label>
+        <input id="weeklyBackupStatus" readonly value="No backup yet">
+      </div>
+    </div>
+    <div class="hint">PilotLog keeps one local weekly backup only. Fresh/reset devices start with Auto Sync disabled. Large imports always stay local and also disable Auto Sync until you deliberately re-enable it. Passwords and cloud session tokens are never included.</div>
+    <div class="actions">
+      <button class="secondary" id="backupNowBtn" type="button">Backup now</button>
+      <button class="secondary" id="restoreWeeklyBackupBtn" type="button">Restore weekly backup</button>
+    <div id="syncState" role="status"></div><details><summary>Sync Log</summary><pre id="syncLog"></pre></details><button class="primary" id="syncCloudBtn" type="button">Sync now</button><button class="danger" id="deepResetBtn" type="button">Erase Old Database • Start Clean</button><button class="secondary" id="deepLocalResetBtn" type="button">Reset Local Cache Only</button></div>
+  </div>
+  </details>
+
+    <details class="settings-group" name="pilotlog-settings" data-settings-group="about">
+    <summary>About</summary>
+    <details class="settings-submenu"><summary>Acknowledgements &amp; Licenses</summary>
+      <div class="card"><p>NexA gratefully acknowledges the developers, open-source communities and technology providers whose work contributes to the development and operation of this application.</p><p>We believe that acknowledging the contributions of others is not only a licensing requirement, but also a fundamental principle of integrity, transparency and professional respect.</p><p>All third-party technologies remain the property of their respective copyright holders.</p><h3>Application Libraries &amp; Technologies</h3><p><strong>Supabase</strong> — Cloud database, authentication and synchronization · Supabase</p><p><strong>PostgreSQL</strong> — Database technology underlying Supabase · PostgreSQL Global Development Group · PostgreSQL License</p><p><strong>Electron</strong> — Desktop application · Electron project and contributors · MIT</p><p><strong>Chromium</strong> — Browser engine bundled with Electron · Chromium project and contributors · BSD-3-Clause main license plus bundled third-party licenses</p><p><strong>Node.js</strong> — Runtime bundled with Electron · Node.js project and contributors · MIT plus bundled third-party licenses</p><p><strong>IndexedDB</strong> — Local WebApp persistence · W3C / web platform contributors · Web API; W3C specification document license, not a bundled package license</p><p><strong>PDF.js</strong> — PDF rendering · PDF.js contributors</p><p><strong>Tesseract.js</strong> — Document OCR · Tesseract.js contributors</p><details><summary>OCR / LICENSE-core</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "{}"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright {yyyy} {name of copyright owner}
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+</pre></details><details><summary>OCR / LICENSE-data</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+</pre></details><details><summary>OCR / LICENSE-tesseract</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "{}"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright {yyyy} {name of copyright owner}
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+</pre></details><details><summary>OCR / worker.min.js.LICENSE.txt</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">/*!
+ * The buffer module from node.js, for the browser.
+ *
+ * @author   Feross Aboukhadijeh &lt;https://feross.org&gt;
+ * @license  MIT
+ */
+
+/*! ieee754. BSD-3-Clause License. Feross Aboukhadijeh &lt;https://feross.org/opensource&gt; */
+
+/*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/facebook/regenerator/blob/main/LICENSE */
+
+/** @license zlib.js 2012 - imaya [ https://github.com/imaya/zlib.js ] The MIT License */
+</pre></details><details><summary>PDF.js / LICENSE</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+</pre></details><details><summary>PDF.js / cmaps/LICENSE</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">%%Copyright: -----------------------------------------------------------
+%%Copyright: Copyright 1990-2009 Adobe Systems Incorporated.
+%%Copyright: All rights reserved.
+%%Copyright:
+%%Copyright: Redistribution and use in source and binary forms, with or
+%%Copyright: without modification, are permitted provided that the
+%%Copyright: following conditions are met:
+%%Copyright:
+%%Copyright: Redistributions of source code must retain the above
+%%Copyright: copyright notice, this list of conditions and the following
+%%Copyright: disclaimer.
+%%Copyright:
+%%Copyright: Redistributions in binary form must reproduce the above
+%%Copyright: copyright notice, this list of conditions and the following
+%%Copyright: disclaimer in the documentation and/or other materials
+%%Copyright: provided with the distribution. 
+%%Copyright:
+%%Copyright: Neither the name of Adobe Systems Incorporated nor the names
+%%Copyright: of its contributors may be used to endorse or promote
+%%Copyright: products derived from this software without specific prior
+%%Copyright: written permission. 
+%%Copyright:
+%%Copyright: THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+%%Copyright: CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+%%Copyright: INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+%%Copyright: MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+%%Copyright: DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+%%Copyright: CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+%%Copyright: SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+%%Copyright: NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+%%Copyright: LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+%%Copyright: HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+%%Copyright: CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+%%Copyright: OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+%%Copyright: SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+%%Copyright: -----------------------------------------------------------
+</pre></details><details><summary>PDF.js / standard_fonts/LICENSE_FOXIT</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">// Copyright 2014 PDFium Authors. All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//    * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//    * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//    * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+</pre></details><details><summary>PDF.js / standard_fonts/LICENSE_LIBERATION</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Digitized data copyright (c) 2010 Google Corporation
+	with Reserved Font Arimo, Tinos and Cousine.
+Copyright (c) 2012 Red Hat, Inc.
+	with Reserved Font Name Liberation.
+
+This Font Software is licensed under the SIL Open Font License,
+Version 1.1.
+
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+
+PREAMBLE The goals of the Open Font License (OFL) are to stimulate
+worldwide development of collaborative font projects, to support the font
+creation efforts of academic and linguistic communities, and to provide
+a free and open framework in which fonts may be shared and improved in
+partnership with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves.
+The fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works.  The fonts and derivatives,
+however, cannot be released under any other type of license.  The
+requirement for fonts to remain under this license does not apply to
+any document created using the fonts or their derivatives.
+
+ 
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such.
+This may include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components
+as distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting ? in part or in whole ?
+any of the components of the Original Version, by changing formats or
+by porting the Font Software to a new environment.
+
+"Author" refers to any designer, engineer, programmer, technical writer
+or other person who contributed to the Font Software.
+
+
+PERMISSION &amp; CONDITIONS
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,in
+   Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+   redistributed and/or sold with any software, provided that each copy
+   contains the above copyright notice and this license. These can be
+   included either as stand-alone text files, human-readable headers or
+   in the appropriate machine-readable metadata fields within text or
+   binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+   Name(s) unless explicit written permission is granted by the
+   corresponding Copyright Holder. This restriction only applies to the
+   primary font name as presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+   Software shall not be used to promote, endorse or advertise any
+   Modified Version, except to acknowledge the contribution(s) of the
+   Copyright Holder(s) and the Author(s) or with their explicit written
+   permission.
+
+5) The Font Software, modified or unmodified, in part or in whole, must
+   be distributed entirely under this license, and must not be distributed
+   under any other license. The requirement for fonts to remain under
+   this license does not apply to any document created using the Font
+   Software.
+
+
+ 
+TERMINATION
+This license becomes null and void if any of the above conditions are not met.
+
+ 
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT.  IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER
+DEALINGS IN THE FONT SOFTWARE.
+
+</pre></details><details><summary>PDF.js / wasm/LICENSE_JBIG2</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">// Copyright 2014 The PDFium Authors
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//    * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//    * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//    * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+                                 Apache License
+                           Version 2.0, January 2004
+                        https://www.apache.org/licenses/
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+   1. Definitions.
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+   END OF TERMS AND CONDITIONS
+   APPENDIX: How to apply the Apache License to your work.
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+   Copyright [yyyy] [name of copyright owner]
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+       https://www.apache.org/licenses/LICENSE-2.0
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+</pre></details><details><summary>PDF.js / wasm/LICENSE_OPENJPEG</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">/*
+ * The copyright in this software is being made available under the 2-clauses 
+ * BSD License, included below. This software may be subject to other third 
+ * party and contributor rights, including patent rights, and no such rights
+ * are granted under this license.
+ *
+ * Copyright (c) 2002-2014, Universite catholique de Louvain (UCL), Belgium
+ * Copyright (c) 2002-2014, Professor Benoit Macq
+ * Copyright (c) 2003-2014, Antonin Descampe
+ * Copyright (c) 2003-2009, Francois-Olivier Devaux
+ * Copyright (c) 2005, Herve Drolon, FreeImage Team
+ * Copyright (c) 2002-2003, Yannick Verschueren
+ * Copyright (c) 2001-2003, David Janssens
+ * Copyright (c) 2011-2012, Centre National d'Etudes Spatiales (CNES), France 
+ * Copyright (c) 2012, CS Systemes d'Information, France
+ *
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS `AS IS'
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+</pre></details><details><summary>PDF.js / wasm/LICENSE_PDFJS_JBIG2</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Copyright 2026 Mozilla Foundation
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+</pre></details><details><summary>PDF.js / wasm/LICENSE_PDFJS_OPENJPEG</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Copyright (c) 2024, Mozilla Foundation
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+</pre></details><details><summary>PDF.js / wasm/LICENSE_PDFJS_QCMS</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Copyright (c) 2025, Mozilla Foundation
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+</pre></details><details><summary>PDF.js / wasm/LICENSE_QCMS</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">qcms
+Copyright (C) 2009-2024 Mozilla Corporation
+Copyright (C) 1998-2007 Marti Maria
+
+Permission is hereby granted, free of charge, to any person obtaining 
+a copy of this software and associated documentation files (the "Software"), 
+to deal in the Software without restriction, including without limitation 
+the rights to use, copy, modify, merge, publish, distribute, sublicense, 
+and/or sell copies of the Software, and to permit persons to whom the Software 
+is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in 
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, 
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO 
+THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND 
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE 
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION 
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION 
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+</pre></details><h3>Development &amp; Quality Tools</h3><p><strong>Git</strong> — Local version control and checkpoints · Git project and contributors · GPL-2.0-only as principal project license; check component exceptions</p><p><strong>Xcode</strong> — iOS/iPadOS development and compilation · Apple · Apple proprietary developer tool agreement</p><p><strong>ChatGPT / ChatGPT Work</strong> — Development assistance · OpenAI</p><p><strong>Cursor</strong> — Development assistance · Cursor / Anysphere · Applicable Anysphere service terms, not an application library license</p><p><strong>fast-check 4.11.0</strong> — MIT · Copyright (c) 2017 Nicolas DUBIEN · LICENSE</p><p><strong>dependency-cruiser 18.9.0</strong> — MIT · Copyright (c) 2016–2026 Sander Verweij · LICENSE</p><p><strong>Vitest 5.1.2</strong> — MIT · Copyright (c) 2021–Present VoidZero Inc. and Vitest contributors · LICENSE.md</p><p><strong>jscpd 5.4.3</strong> — MIT · Copyright (c) 2013–2024 Andrey Kucherenko · Mac executable: jscpd-darwin-arm64/LICENSE (5.4.3)</p><p><strong>Knip 6.50.0</strong> — ISC · Copyright 2022–2026 Lars Kappert · LICENSE</p></div>
+    </details>
+  </details>
+</section>
+
+<div id="importProgressModal" class="import-progress-modal hidden" role="dialog" aria-modal="true" aria-labelledby="importProgressTitle">
+  <div class="import-progress-card">
+    <div class="section-title inner" id="importProgressTitle">Importing data…</div>
+    <div class="import-progress-track"><div id="importProgressBar" class="import-progress-bar"></div></div>
+    <div class="import-progress-percent" id="importProgressPercent">0%</div>
+    <div class="hint" id="importProgressDetail">Preparing…</div>
+  </div>
+</div>
+</main>
+
+<nav class="nav" aria-label="Primary navigation">
+  <button data-view="rosterView" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M7 3.5v4M17 3.5v4M3.5 9.5h17M8 13h3M13 13h3M8 16.7h3"/></svg><span>Roster</span></button>
+  <button data-view="flightsView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h5.5a3.5 3.5 0 0 1 3.5 3.5v12H8a3 3 0 0 0-3 3z"/><path d="M19 4.5h-5.5A3.5 3.5 0 0 0 10 8v12h6a3 3 0 0 1 3 3z"/></svg><span>Logbook</span></button>
+  <button data-view="payrollView"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="13" rx="2"/><path d="M3.5 10h17M15 14h2.5"/></svg><span>Payroll</span></button>
+  <button data-view="expiryView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.2c0 4.5-2.9 7.7-7 9.3-4.1-1.6-7-4.8-7-9.3V6z"/><path d="m9.3 12.2 1.8 1.8 3.8-4"/></svg><span>Expiry</span></button>
+  <button data-view="tripsView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15.6 20 8.5M8.5 13.6 6 8l2-1 4 4M15 10.9l2.5 5.5-2 1-4-4"/><path d="M3 20.5h18"/></svg><span>Layovers</span></button>
+  <button data-view="dashboardView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5V12h3v7.5M10.9 19.5V7h3v12.5M17 19.5V4h3v15.6M3 20.5h18"/></svg><span>Totals</span></button>
+  <button data-view="settingsView"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2.8 2.8-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21h-4v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-2.8-2.8.1-.1A1.6 1.6 0 0 0 4.6 15a1.6 1.6 0 0 0-1.5-1H3v-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 2.8-2.8.1.1a1.6 1.6 0 0 0 1.8.3 1.6 1.6 0 0 0 1-1.5V3h4v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 2.8 2.8-.1.1a1.6 1.6 0 0 0-.3 1.8 1.6 1.6 0 0 0 1.5 1h.2v4h-.2a1.6 1.6 0 0 0-1.3 1z"/></svg><span>Settings</span></button>
+</nav>
+<script src="native.js" defer></script>
+<script type="module" src="pilotlog-16.12.js"></script>
+<dialog id="rosterScreenshotDialog" aria-labelledby="rosterScreenshotTitle" style="width:min(94vw,820px);max-height:90vh;overflow:auto;border:1px solid #555;border-radius:16px;padding:20px;background:#fff;color:#111827">
+<h2 id="rosterScreenshotTitle">Entry from screenshots</h2>
+<p>Select Flight Info and Crew screenshots. Review the entries before adding them to your roster.</p>
+<div class="actions"><label class="filebtn secondary" for="rosterScreenshotFiles">Add screenshots</label><input id="rosterScreenshotFiles" class="hidden" type="file" accept="image/*" multiple><button type="button" class="secondary" id="rosterScreenshotAnalyze">Analyze</button><button type="button" class="secondary" id="rosterScreenshotCancel">Cancel</button></div>
+<p id="rosterScreenshotStatus" role="status"></p><div id="rosterScreenshotReview"></div>
+<div class="actions"><button type="button" class="primary hidden" id="rosterScreenshotConfirm">Confirm import</button></div>
+</dialog><div id="payslipViewer" class="payslip-viewer hidden" role="dialog" aria-modal="true" aria-labelledby="payslipViewerTitle">
+  <div class="payslip-viewer-body"><div class="actions"><b id="payslipViewerTitle"></b><button id="payslipViewerClose" class="secondary" type="button">Close</button><button id="payslipViewerExport" class="secondary" type="button">Export</button></div>
+  <div id="payslipPageControls" class="actions"><button id="payslipPrev" type="button" class="secondary">Previous</button><span id="payslipPage"></span><button id="payslipNext" type="button" class="secondary">Next</button></div>
+  <div id="payslipPreviewContent"></div><details><summary>Read text</summary><pre id="payslipViewerText"></pre></details></div>
+</div>
+
+<dialog id="tripConflictDialog" aria-labelledby="tripConflictTitle"><h3 id="tripConflictTitle">Review conflicting versions</h3><p id="tripConflictId"></p><div id="tripConflictComparison"></div><p>Using this device will overwrite the cloud version.</p><form method="dialog" class="actions"><button class="secondary" value="later" autofocus>Decide later</button><button class="secondary" value="local">Use this device</button><button class="primary" value="central">Use cloud</button></form></dialog>
+<dialog id="integrityDialog"><h3>Data Integrity Check</h3><div id="integrityIssueList"></div><button type="button" id="integrityClose">Close</button></dialog>
+<dialog id="newPasswordDialog" aria-labelledby="newPasswordTitle">
+  <form id="newPasswordForm">
+    <h3 id="newPasswordTitle">Create a new password</h3>
+    <p>Choose a new password for this account. It must be 6 to 10 characters and include one uppercase letter, one lowercase letter, and one number.</p>
+    <label for="newPassword">New password</label>
+    <input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="10" required>
+    <label for="newPasswordAgain">Repeat the new password</label>
+    <input id="newPasswordAgain" type="password" autocomplete="new-password" minlength="6" maxlength="10" required>
+    <p id="newPasswordError" role="alert"></p>
+    <div class="actions">
+      <button class="secondary" id="newPasswordCancel" type="button">Cancel</button>
+      <button class="primary" type="submit">Save password</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="distanceOverrideDialog" aria-labelledby="distanceOverrideTitle">
+  <h3 id="distanceOverrideTitle">Save this distance</h3>
+  <p id="distanceOverrideText"></p>
+  <label>Nautical miles<input id="distanceOverrideNm" type="number" min="0" step="0.1"></label>
+  <div class="actions">
+    <button class="secondary" type="button" id="distanceOverrideFlight">This flight</button>
+    <button class="secondary" type="button" id="distanceOverrideRoute">Future same route</button>
+    <button class="secondary" type="button" id="distanceOverrideBoth">Both directions</button>
+    <button class="secondary" type="button" id="distanceOverrideCancel">Cancel</button>
+  </div>
+</dialog>
+<dialog id="acarsPreviewDialog" aria-labelledby="acarsPreviewTitle">
+  <h3 id="acarsPreviewTitle">ACARS FLT LOG</h3>
+  <p id="acarsPreviewText"></p>
+  <div class="actions">
+    <button class="secondary" id="acarsPreviewCancel" type="button">Cancel</button>
+    <button class="primary" id="acarsPreviewConfirm" type="button">Import into this flight</button>
+  </div>
+</dialog>
+<dialog id="accountPasswordDialog" aria-labelledby="accountPasswordTitle">
+  <form id="accountPasswordForm">
+    <h3 id="accountPasswordTitle">Confirm password</h3>
+    <p>Type the same password again before the account is created. It must be 6 to 10 characters and include one uppercase letter, one lowercase letter, and one number.</p>
+    <label for="accountPasswordConfirm">Password</label>
+    <input id="accountPasswordConfirm" type="password" autocomplete="new-password" minlength="6" maxlength="10" required>
+    <p id="accountPasswordError" role="alert"></p>
+    <div class="actions">
+      <button class="secondary" id="accountPasswordCancel" type="button" value="cancel">Cancel</button>
+      <button class="primary" id="accountPasswordConfirmBtn" type="submit" value="confirm">Create account</button>
+    </div>
+  </form>
+</dialog>
+</body></html>
