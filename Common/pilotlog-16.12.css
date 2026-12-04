@@ -1118,8 +1118,21 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #flightForm.duty-layout:is([data-activity-type="Standby"],[data-activity-type="STBY"]) [data-photo-cell="dep"]{grid-column:1;grid-row:3}
 #flightForm.duty-layout:is([data-activity-type="Standby"],[data-activity-type="STBY"]) [data-photo-cell="onDuty"]{grid-column:1;grid-row:4}
 #flightForm.duty-layout:is([data-activity-type="Standby"],[data-activity-type="STBY"]) [data-photo-cell="offDuty"]{grid-column:2;grid-row:4}
-#flightForm.activity-layout[data-activity-type="Ground Course"] [data-photo-cell="onDuty"]{grid-row:3}
-#flightForm.activity-layout[data-activity-type="Ground Course"] [data-photo-cell="offDuty"]{grid-row:3}
+/* Simulator: Date full row alone, then SIM Type|Reg, Location, Sched, Duty On|Off (rest +1) */
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="date"]{grid-column:1/-1;background:#fff;z-index:1}
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="type"]{grid-column:1;grid-row:3}
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="reg"]{grid-column:2;grid-row:3}
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="dep"]{grid-column:1;grid-row:4}
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="schedOut"]{grid-column:1;grid-row:5}
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="schedIn"]{grid-column:2;grid-row:5}
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="onDuty"]{grid-column:1;grid-row:6}
+#flightForm.activity-layout:is([data-activity-type="Simulator"],[data-activity-type="SIM"],[data-activity-type="RT"]) [data-photo-cell="offDuty"]{grid-column:2;grid-row:6}
+/* Ground Duty: Date full row alone, then Ground type|Location, then Duty On|Off */
+#flightForm.activity-layout:is([data-activity-type="Ground Duty"],[data-activity-type="Ground Course"],[data-activity-type="Office Duty"],[data-activity-type="Other Duty"],[data-activity-type="Management"],[data-activity-type="GRT"]) [data-photo-cell="date"]{grid-column:1/-1;background:#fff;z-index:1}
+#flightForm.activity-layout:is([data-activity-type="Ground Duty"],[data-activity-type="Ground Course"],[data-activity-type="Office Duty"],[data-activity-type="Other Duty"],[data-activity-type="Management"],[data-activity-type="GRT"]) [data-entry-field="groundDutyType"]{grid-column:1;grid-row:3}
+#flightForm.activity-layout:is([data-activity-type="Ground Duty"],[data-activity-type="Ground Course"],[data-activity-type="Office Duty"],[data-activity-type="Other Duty"],[data-activity-type="Management"],[data-activity-type="GRT"]) [data-photo-cell="dep"]{grid-column:2;grid-row:3}
+#flightForm.activity-layout:is([data-activity-type="Ground Duty"],[data-activity-type="Ground Course"],[data-activity-type="Office Duty"],[data-activity-type="Other Duty"],[data-activity-type="Management"],[data-activity-type="GRT"]) [data-photo-cell="onDuty"]{grid-column:1;grid-row:4}
+#flightForm.activity-layout:is([data-activity-type="Ground Duty"],[data-activity-type="Ground Course"],[data-activity-type="Office Duty"],[data-activity-type="Other Duty"],[data-activity-type="Management"],[data-activity-type="GRT"]) [data-photo-cell="offDuty"]{grid-column:2;grid-row:4}
 #flightForm.activity-layout [data-time-group="simulatorTime"],#flightForm.activity-layout [data-time-group="groundInstruction"]{order:1}
 #flightForm.activity-layout [data-time-group="sfiSfe"]{order:2}
 #flightForm.activity-layout [data-time-group="credit"]{order:3}
