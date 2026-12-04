@@ -118,6 +118,7 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("A roster portal is already open."); return
             }
             let controller = RosterCaptureController(portal: url, month: month) { [weak self] result in
+                // Drop the secondary portal controller before Cap hands large JSON to the main WebView.
                 self?.rosterCapture = nil
                 switch result {
                 case .cancelled:
@@ -322,7 +323,7 @@ private final class RosterCaptureController: UIViewController, WKNavigationDeleg
     }
 
     deinit {
-        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "nexaRosterCapture")
+        releaseCaptureWebView()
     }
 
     @objc private func closePortal() {
@@ -330,7 +331,7 @@ private final class RosterCaptureController: UIViewController, WKNavigationDeleg
     }
 
     @objc private func manualCapture() {
-        webView.evaluateJavaScript("window.__nexaRosterFlush && window.__nexaRosterFlush()") { _, _ in }
+        webView?.evaluateJavaScript("window.__nexaRosterFlush && window.__nexaRosterFlush()") { _, _ in }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -363,10 +364,22 @@ private final class RosterCaptureController: UIViewController, WKNavigationDeleg
         complete(.failed("Portal page failed to load: \(error.localizedDescription)"))
     }
 
+    /// Tear down the ephemeral capture WKWebView before Cap resolves with large JSON.
+    private func releaseCaptureWebView() {
+        guard let web = webView else { return }
+        web.stopLoading()
+        web.navigationDelegate = nil
+        web.uiDelegate = nil
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "nexaRosterCapture")
+        web.removeFromSuperview()
+        webView = nil
+    }
+
     private func complete(_ outcome: RosterCaptureOutcome) {
         guard !finished else { return }
         finished = true
-        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "nexaRosterCapture")
+        // Release secondary WKWebView memory first; only then dismiss and resolve Cap with capture JSON.
+        releaseCaptureWebView()
         dismiss(animated: true) { self.finish(outcome) }
     }
 
