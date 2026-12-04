@@ -1109,9 +1109,15 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #flightForm.activity-layout [data-photo-cell="onDuty"]{grid-column:1;grid-row:5}
 #flightForm.activity-layout [data-photo-cell="offDuty"]{grid-column:2;grid-row:5}
 #flightForm.activity-layout [data-photo-cell="onDuty"] input,#flightForm.activity-layout [data-photo-cell="offDuty"] input{width:100%;min-height:30px;font-size:16px}
-#flightForm.activity-layout:is([data-activity-type="DHD"],[data-activity-type="DHP"]) [data-photo-cell="date"]{grid-column:1/-1;background:#fff;z-index:1}
-#flightForm.activity-layout:is([data-activity-type="DHD"],[data-activity-type="DHP"]) [data-photo-cell="dep"]{grid-column:1;grid-row:3}
-#flightForm.activity-layout:is([data-activity-type="DHD"],[data-activity-type="DHP"]) [data-photo-cell="arr"]{grid-column:2;grid-row:3}
+/* dataset.activityType is canonical ("Positioning"); legacy DHD/DHP aliases kept for old HTML caches */
+#flightForm.activity-layout:is([data-activity-type="Positioning"],[data-activity-type="DHD"],[data-activity-type="DHP"]) [data-photo-cell="date"]{grid-column:1/-1;background:#fff;z-index:1}
+#flightForm.activity-layout:is([data-activity-type="Positioning"],[data-activity-type="DHD"],[data-activity-type="DHP"]) [data-photo-cell="dep"]{grid-column:1;grid-row:3}
+#flightForm.activity-layout:is([data-activity-type="Positioning"],[data-activity-type="DHD"],[data-activity-type="DHP"]) [data-photo-cell="arr"]{grid-column:2;grid-row:3}
+/* Standby (duty-layout): Date full row alone, then Location, then Duty On|Off (same rule as Positioning) */
+#flightForm.duty-layout:is([data-activity-type="Standby"],[data-activity-type="STBY"]) [data-photo-cell="date"]{grid-column:1/-1;grid-row:2;z-index:1;background:#fff}
+#flightForm.duty-layout:is([data-activity-type="Standby"],[data-activity-type="STBY"]) [data-photo-cell="dep"]{grid-column:1;grid-row:3}
+#flightForm.duty-layout:is([data-activity-type="Standby"],[data-activity-type="STBY"]) [data-photo-cell="onDuty"]{grid-column:1;grid-row:4}
+#flightForm.duty-layout:is([data-activity-type="Standby"],[data-activity-type="STBY"]) [data-photo-cell="offDuty"]{grid-column:2;grid-row:4}
 #flightForm.activity-layout[data-activity-type="Ground Course"] [data-photo-cell="onDuty"]{grid-row:3}
 #flightForm.activity-layout[data-activity-type="Ground Course"] [data-photo-cell="offDuty"]{grid-row:3}
 #flightForm.activity-layout [data-time-group="simulatorTime"],#flightForm.activity-layout [data-time-group="groundInstruction"]{order:1}

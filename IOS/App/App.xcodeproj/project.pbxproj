@@ -316,7 +316,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 18.22;
+				MARKETING_VERSION = 18.23;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -343,7 +343,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 18.22;
+				MARKETING_VERSION = 18.23;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
