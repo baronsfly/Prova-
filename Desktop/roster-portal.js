@@ -155,4 +155,4 @@ async function acquireRoster(owner, address, month) {
   });
 }
 
-module.exports = {acquireRoster, portalUrl, loadContract};
+module.exports = {acquireRoster, loadContract};

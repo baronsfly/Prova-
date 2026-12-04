@@ -50,7 +50,7 @@ export function dutyTimingKey(dutyType){
   return null;
 }
 
-export function dutyTimingFor(dutyType,settings){
+function dutyTimingFor(dutyType,settings){
   const key=dutyTimingKey(dutyType);
   if(!key)return null;
   const all=normalizeDutyTiming(settings?.dutyTiming||settings);

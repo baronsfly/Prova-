@@ -38,6 +38,24 @@ import {
   captureConfirmMessage,
   startAddress as rosterPortalStartAddress
 } from './modules/roster-capture-contract.mjs';
+import {
+  activityDeletionFromLedger as syncActivityDeletionFromLedger,
+  applyLedgerToUnifiedRecords as syncApplyLedgerToUnifiedRecords,
+  baseline as syncBaseline,
+  buildSyncCrossCheck,
+  changesSince as syncChangesSince,
+  effectiveCloudDeletion as syncEffectiveCloudDeletion,
+  ledgerEventTime as syncLedgerEventTime,
+  ledgerTarget as syncLedgerTarget,
+  mergeSyncCollection as syncMergeSyncCollection,
+  mergeSyncLedgers as syncMergeSyncLedgers,
+  mergeUnifiedDatabases as syncMergeUnifiedDatabases,
+  newerSyncRecord as syncNewerSyncRecord,
+  recordMap as syncRecordMap,
+  setReceived as syncSetReceived,
+  syncRecordKey as syncSyncRecordKey
+} from './modules/sync-engine.mjs';
+import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflictReview} from './modules/sync-ui.mjs';
 /*
  PilotLog source map
   01 Core/storage/settings
@@ -54,7 +72,7 @@ import {
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.28';
+const APP_VERSION='18.29';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -4238,8 +4256,32 @@ async function fetchCentralSnapshot(session,meta){
 }
 function loadSyncLedger(){const rows=load(SYNC_LEDGER_KEY);return Array.isArray(rows)?rows:[]}
 function saveSyncLedger(rows){save(SYNC_LEDGER_KEY,Array.isArray(rows)?rows:[])}
+function syncEngineDeps(){return{
+  APP_SETTINGS_KEY,
+  EXPIRY_KEY,
+  FX_KEY,
+  PAY_MONTH_KEY,
+  PAY_SETTINGS_KEY,
+  SYNC_LEDGER_KEY,
+  TRIPS_KEY,
+  directory,
+  expiryTitle,
+  isDutyActivityRecord,
+  isEntryActivityRecord,
+  isFlight,
+  mergeCoreActivities,
+  normalizeCoreActivity,
+  normalizeOperationalDatabase,
+  recordRevision,
+  syncSourceKey
+}}
+function currentSyncCrossCheck(){
+  if(!operationalDatabase?.replica162||!bootKnown)return {ok:true,summary:'',summaries:[]};
+  const report=buildSyncCrossCheck(operationalDatabase,operationalDatabase.replica162,{...syncEngineDeps(),storedHash});
+  return {...report,summary:report.summaries[0]||''};
+}
 function ledgerTarget(kind,item,includeSource=true){
-  const obj=item&&typeof item==='object'?item:null,recordId=obj?.id||String(item||''),sourceKey=includeSource&&obj?syncSourceKey(obj):'';return{collection:String(kind||''),recordId,sourceKey};
+  return syncLedgerTarget(kind,item,includeSource,syncSourceKey);
 }
 function appendSyncLedger(action,kind,item,options={}){
   if(!['delete','delete-collection'].includes(action)&&(!item||item==='*'||!effectiveCloudDeletion(kind,item)))return null;
@@ -4256,77 +4298,28 @@ function loadCloudTombstones(){return loadSyncLedger().filter(x=>x?.action==='de
 function saveCloudTombstones(rows){
   const existing=loadSyncLedger(),known=new Set(existing.map(x=>x.eventId));for(const row of (rows||[])){const e=row?.eventId?row:{eventId:makeId(),action:row?.action||'delete',collection:row?.collection||row?.kind||'',recordId:row?.recordId||row?.id||'',sourceKey:row?.sourceKey||'',at:row?.at||new Date().toISOString(),deviceId:row?.deviceId||syncDeviceId(),recordRev:Number(row?.recordRev)||0};if(!known.has(e.eventId)){existing.push(e);known.add(e.eventId)}}saveSyncLedger(existing);
 }
-function ledgerEventTime(e){return String(e?.at||'')}
-function ledgerMatches(e,kind,item){
-  if(!e||e.collection!==String(kind||''))return false;if(e.recordId==='*')return true;
-  const target=ledgerTarget(kind,item,true);return (!!target.recordId&&e.recordId===target.recordId)||!!(target.sourceKey&&e.sourceKey&&e.sourceKey===target.sourceKey);
-}
+function ledgerEventTime(e){return syncLedgerEventTime(e)}
 function effectiveCloudDeletion(kind,item,ledger=loadSyncLedger()){
-  const events=(ledger||[]).filter(e=>ledgerMatches(e,kind,item)).sort((a,b)=>ledgerEventTime(a).localeCompare(ledgerEventTime(b)));if(!events.length)return null;
-  let deleted=null,specific=false;
-  for(const e of events){
-    if(e.action==='delete'){deleted=e;specific=true;continue}
-    if(e.action==='delete-collection'){deleted=e;specific=false;continue}
-    // A delete is cleared only by a later action for this specific record/source.
-    // Collection-wide maintenance events (for example Lock All) must never resurrect deleted rows.
-    if(deleted&&e.recordId!=='*'&&ledgerEventTime(e)>ledgerEventTime(deleted)){deleted=null;specific=false}
-  }
-  if(deleted&&!specific&&item&&typeof item==='object'&&String(item._updatedAt||'')>ledgerEventTime(deleted))return null;return deleted;
+  return syncEffectiveCloudDeletion(kind,item,ledger,syncEngineDeps());
 }
 function activityDeletionFromLedger(item,ledger=loadSyncLedger()){
-  return effectiveCloudDeletion('activities',item,ledger)||
-    (isEntryActivityRecord(item)&&effectiveCloudDeletion('flights',item,ledger))||
-    (isFlight(item)&&effectiveCloudDeletion('roster',item,ledger))||
-    (isDutyActivityRecord(item)&&effectiveCloudDeletion('duties',item,ledger));
+  return syncActivityDeletionFromLedger(item,ledger,syncEngineDeps());
 }
 function importSuppressedByDeletion(kind,item){return kind==='activities'?!!activityDeletionFromLedger(item):!!effectiveCloudDeletion(kind,item)}
 function deletedByCloudState(kind,item){return kind==='activities'?!!activityDeletionFromLedger(item):!!effectiveCloudDeletion(kind,item)}
-function mergeSyncLedgers(a,b){const out=[],seen=new Set();for(const e of [...(a||[]),...(b||[])]){if(!e||!e.eventId||seen.has(e.eventId))continue;seen.add(e.eventId);out.push(e)}return out.sort((x,y)=>ledgerEventTime(x).localeCompare(ledgerEventTime(y)))}
-function syncRecordKey(kind,row){const sk=syncSourceKey(row);return sk?`${kind}|source|${sk}`:`${kind}|id|${row?.id||''}`}
+function mergeSyncLedgers(a,b){return syncMergeSyncLedgers(a,b)}
+function syncRecordKey(kind,row){return syncSyncRecordKey(kind,row,syncSourceKey)}
 function newerSyncRecord(a,b){
-  if(!a)return b;if(!b)return a;const ta=String(a._updatedAt||''),tb=String(b._updatedAt||'');if(ta!==tb)return ta>tb?a:b;const ra=recordRevision(a),rb=recordRevision(b);return ra>=rb?a:b;
+  return syncNewerSyncRecord(a,b,recordRevision);
 }
 function mergeSyncCollection(kind,localRows,remoteRows,ledger){
-  const map=new Map();for(const row of [...(remoteRows||[]),...(localRows||[])]){if(!row)continue;const k=syncRecordKey(kind,row);map.set(k,newerSyncRecord(map.get(k),row))}
-  return [...map.values()].filter(row=>!effectiveCloudDeletion(kind,row,ledger));
+  return syncMergeSyncCollection(kind,localRows,remoteRows,ledger,syncEngineDeps());
 }
 function applyLedgerToUnifiedRecords(records,ledger){
-  const out=[];
-  for(const source of (records||[])){
-    const row=normalizeCoreActivity(source,source?.activityCategory==='DUTY'?'duties':'');
-    const deleted=effectiveCloudDeletion('activities',row,ledger)||
-      (isEntryActivityRecord(row)&&effectiveCloudDeletion('flights',row,ledger))||
-      (isFlight(row)&&effectiveCloudDeletion('roster',row,ledger))||
-      (isDutyActivityRecord(row)&&effectiveCloudDeletion('duties',row,ledger));
-    if(!deleted)out.push(row);
-  }
-  return out;
+  return syncApplyLedgerToUnifiedRecords(records,ledger,syncEngineDeps());
 }
 function mergeUnifiedDatabases(localDatabase,remoteDatabase){
-  const local=normalizeOperationalDatabase(localDatabase),remote=normalizeOperationalDatabase(remoteDatabase),ledger=mergeSyncLedgers(local.values[SYNC_LEDGER_KEY]||[],remote.values[SYNC_LEDGER_KEY]||[]),map=new Map();
-  for(const row of [...(remote.records||[]),...(local.records||[])]){
-    if(!row)continue;const key=syncRecordKey('activities',row),prior=map.get(key),newer=newerSyncRecord(prior,row),older=newer===row?prior:row;
-    map.set(key,older?mergeCoreActivities(older,newer):normalizeCoreActivity(newer,newer?.activityCategory==='DUTY'?'duties':''));
-  }
-  const values={...remote.values,...local.values,[SYNC_LEDGER_KEY]:ledger};
-  // Keep validated months from either device; an explicit unlock has its own later revision.
-  const localMonths=local.values[PAY_MONTH_KEY]||{},remoteMonths=remote.values[PAY_MONTH_KEY]||{},months={...remoteMonths,...localMonths};
-  for(const month of new Set([...Object.keys(localMonths),...Object.keys(remoteMonths)])){
-    if(!/^\d{4}-\d{2}$/.test(month))continue;
-    const l=localMonths[month]||{},r=remoteMonths[month]||{};
-    const winner=String(l.validationUpdatedAt||'')>=String(r.validationUpdatedAt||'')?l:r;
-    months[month]={...r,...l,...(winner.validationUpdatedAt?{validated:winner.validated??null,validationUpdatedAt:winner.validationUpdatedAt}:r.validated?{validated:r.validated,validationUpdatedAt:r.validationUpdatedAt||r.validated.validatedAt}:{})};
-  }
-  values[PAY_MONTH_KEY]=months;
-  const localSettings=local.values[APP_SETTINGS_KEY]||{},remoteSettings=remote.values[APP_SETTINGS_KEY]||{};
-  const localPhotoRevision=String(localSettings.profilePhotoUpdatedAt||''),remotePhotoRevision=String(remoteSettings.profilePhotoUpdatedAt||'');
-  const photoWinner=localPhotoRevision||remotePhotoRevision
-    ?(localPhotoRevision>=remotePhotoRevision?localSettings:remoteSettings)
-    :(remoteSettings.profilePhotoData&&!localSettings.profilePhotoData?remoteSettings:localSettings);
-  values[APP_SETTINGS_KEY]={...remoteSettings,...localSettings,profilePhotoData:photoWinner.profilePhotoData||'',profilePhotoUpdatedAt:photoWinner.profilePhotoUpdatedAt||''};
-  values[TRIPS_KEY]=mergeSyncCollection('trips',local.values[TRIPS_KEY]||[],remote.values[TRIPS_KEY]||[],ledger);
-  values[EXPIRY_KEY]=mergeSyncCollection('expiry',local.values[EXPIRY_KEY]||[],remote.values[EXPIRY_KEY]||[],ledger);
-  return normalizeOperationalDatabase({...local,records:applyLedgerToUnifiedRecords([...map.values()],ledger),values,updatedAt:new Date().toISOString()});
+  return syncMergeUnifiedDatabases(localDatabase,remoteDatabase,syncEngineDeps());
 }
 function mergeSnapshotsForSync(local,remote){
   const localDb=migrateSnapshotToOperationalDatabase(local),remoteDb=migrateSnapshotToOperationalDatabase(remote);
@@ -4336,40 +4329,16 @@ function mergeSnapshotsForSync(local,remote){
 // database transaction with the Core. A server tombstone has a null value.
 
 function recordMap(db){
-  const map=new Map(),put=(kind,id,value)=>{
-    if(!id)throw Error('Missing record identity: '+kind);
-    const key=JSON.stringify([kind,String(id)]);
-    if(map.has(key))throw Error('Duplicate record identity: '+key);
-    map.set(key,value);
-  };
-  for(const row of db.records)if(row.activityStatus!=='DRAFT')put('activity',row.id,row);
-  for(const kind of [TRIPS_KEY,EXPIRY_KEY])for(const row of db.values[kind]||[])put(kind,row.id,row);
-  for(const row of db.values[SYNC_LEDGER_KEY]||[])if(row.eventId&&['delete','delete-collection','restore162'].includes(row.action))put(SYNC_LEDGER_KEY,row.eventId,row);
-  for(const kind of [FX_KEY,PAY_MONTH_KEY])for(const [id,value] of Object.entries(db.values[kind]||{}))if(id!=='_updatedAt')put(kind,id,value);
-  for(const kind of [APP_SETTINGS_KEY,PAY_SETTINGS_KEY])if(db.values[kind])put(kind,'settings',db.values[kind]);
-  return map;
+  return syncRecordMap(db,syncEngineDeps());
 }
 function baseline(map){
-  return Object.fromEntries([...map].map(([k,v])=>[k,{hash:storedHash(v),rev:0}]));
+  return syncBaseline(map,storedHash);
 }
 function changesSince(map,state){
-  const keys=new Set([...map.keys(),...Object.keys(state.known)]);
-  return [...keys].filter(k=>storedHash(map.get(k))!==(state.known[k]?.hash??null));
+  return syncChangesSince(map,state,storedHash);
 }
 function setReceived(db,key,value){
-  const [kind,id]=JSON.parse(key);
-  if(['activity',TRIPS_KEY,EXPIRY_KEY,SYNC_LEDGER_KEY].includes(kind)){
-    const rows=kind==='activity'?db.records:(db.values[kind]??=[]),field=kind===SYNC_LEDGER_KEY?'eventId':'id';
-    if(value&&String(value[field])!==id)throw Error('Remote record identity mismatch: '+key);
-    const i=rows.findIndex(r=>String(r[field])===id);
-    if(kind==='activity')directory.replaceRow(rows,rows[i],value);
-    if(i>=0){if(value==null)rows.splice(i,1);else rows[i]=value}
-    else if(value!=null)rows.push(value);
-  }else if([FX_KEY,PAY_MONTH_KEY].includes(kind)){
-    const obj=db.values[kind]??={};if(value==null)delete obj[id];else obj[id]=value;
-  }else if([APP_SETTINGS_KEY,PAY_SETTINGS_KEY].includes(kind)&&id==='settings'){
-    if(value==null)delete db.values[kind];else db.values[kind]=value;
-  }else throw Error('Unknown remote record: '+key);
+  return syncSetReceived(db,key,value,{...syncEngineDeps(),directory});
 }
 let bootKnown=null,legacyDirty=false;
 function syncDirty(){
@@ -4457,41 +4426,7 @@ async function attachReplica(session,meta){
   await persistReplica();return db.replica162;
 }
 async function reviewRecordConflict(kind,id,local,central){
-  function describe(row){
-    if(!row)return 'Absent';
-    if(kind==='activity')return [row.date, row.flightNo||row.dutyType,row.dep,row.arr].filter(Boolean).join(' · ');
-    if(kind===TRIPS_KEY)return [row.stations||'Trip',row.start,row.end].filter(Boolean).join(' · ');
-    if(kind===EXPIRY_KEY)return [expiryTitle(row),row.expiry].filter(Boolean).join(' · ');
-    if(kind===APP_SETTINGS_KEY)return 'Account settings';
-    if(kind===PAY_SETTINGS_KEY)return 'Payroll settings';
-    return [kind===FX_KEY?'Exchange rate':kind===PAY_MONTH_KEY?'Payroll month':'Record',id].join(' · ');
-  }
-  const heading=describe(local||central);
-  const dialog=$('tripConflictDialog');
-  const warning='Using this device will overwrite the cloud version.';
-  if(!dialog?.showModal){
-    const answer=window.prompt(heading+'\n'+warning+'\nType DEVICE or CLOUD. Cancel to decide later.','');
-    return ({DEVICE:'local',CLOUD:'central'})[String(answer).trim().toUpperCase()]||'later';
-  }
-  $('tripConflictId').textContent=heading;
-  const cells=$('tripConflictComparison');cells.replaceChildren();
-  const keys=Object.keys({...central,...local}).filter(key=>!['id','_syncRev','_updatedAt'].includes(key)&&contentHash(local?.[key])!==contentHash(central?.[key]));
-  for(const [label,row] of [['This device',local],['Cloud',central]]){
-    const section=document.createElement('section'),title=document.createElement('b');
-    title.textContent=label;section.append(title);
-    const summary=document.createElement('p');summary.textContent=describe(row);section.append(summary);
-    for(const key of keys){
-      const line=document.createElement('div'),value=row?.[key];
-      line.textContent=key+': '+(value==null?'—':/photoData/i.test(key)?'Attachment present':typeof value==='object'?JSON.stringify(value):String(value));
-      section.append(line);
-    }
-    cells.append(section);
-  }
-  dialog.returnValue='later';
-  return new Promise(resolve=>{
-    dialog.addEventListener('close',()=>resolve(dialog.returnValue||'later'),{once:true});
-    dialog.showModal();
-  });
+  return showSyncConflictReview(kind,id,local,central,{$,APP_SETTINGS_KEY,EXPIRY_KEY,FX_KEY,PAY_MONTH_KEY,PAY_SETTINGS_KEY,TRIPS_KEY,contentHash,expiryTitle});
 }
 async function syncRecordChanges(session,meta,manual){
   const state=await attachReplica(session,meta);
@@ -4604,18 +4539,24 @@ async function syncRecordChanges(session,meta,manual){
 }
 
 function drawSyncState(){
-  const signed=cloudStoredSession(),last=localStorage.getItem('pilotlog7_last_cloud_sync');
-  const dirty=localStorage.getItem(CLOUD_DIRTY_KEY)==='1',failed=localStorage.getItem('pilotlog7_sync_failure_16');
-  const unverified=legacyDirty&&!operationalDatabase?.replica162&&bootKnown&&!changesSince(recordMap(operationalDatabase),{known:bootKnown}).length;
-  const review=failed?.includes('both copies retained. Use Sync Now to review.')&&Object.keys(operationalDatabase?.replica162?.conflicts||{}).length;
-  const state=review?'pending':failed?'error':dirty&&!unverified?'pending':'ok';
-  const title=review?'Sync now to review '+review+' unresolved record(s)':failed?'Sync failed — Local data protected':unverified?'Checking previous sync':dirty?'Local changes pending':last?'Database synchronized':'Awaiting first sync';
-  for(const id of ['cloudStatus','syncState']){
-    const el=$(id);if(!el)continue;
-    el.dataset.state=state;el.textContent=[signed?'':'Not signed in',title,review?'':failed,last?'Last successful sync '+new Date(last).toLocaleString('en-GB'):''].filter(Boolean).join(' · ');
-  }
-  const log=$('syncLog');
-  if(log)log.textContent=syncHistory().slice().reverse().map(entry=>new Date(entry.date).toLocaleString('en-GB')+' · '+entry.reason+' · '+(entry.ms/1000).toFixed(1)+' s · '+(entry.error||entry.result)).join('\n');
+  return renderSyncState({
+    $,
+    APP_SETTINGS_KEY,
+    CLOUD_DIRTY_KEY,
+    EXPIRY_KEY,
+    FX_KEY,
+    PAY_MONTH_KEY,
+    PAY_SETTINGS_KEY,
+    TRIPS_KEY,
+    bootKnown:()=>bootKnown,
+    changesSince,
+    cloudStoredSession,
+    getCrossCheck:currentSyncCrossCheck,
+    getDatabase:()=>operationalDatabase,
+    legacyDirty:()=>legacyDirty,
+    recordMap,
+    syncHistory
+  });
 }
 function syncHistory(){try{return JSON.parse(localStorage.getItem(SYNC_LOG)||'[]')}catch{return []}}
 function logSync(start,reason,result,error){
