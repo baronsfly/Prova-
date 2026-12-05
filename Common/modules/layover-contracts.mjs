@@ -4,14 +4,12 @@
  */
 
 /** Persistence trips key (Main `TRIPS_KEY`): pilotlog7_trips_v1 — single collection name. */
-/** Imported Layover amounts frozen through 30/11/2026 inclusive; December uses new Layover. */
-const HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH = '2026-11-30';
-
-/** True when trip start is on/before 30/11/2026 — amounts stay frozen (display from stored/16.12 carriers). */
-export function isHistoricalLayover(tripOrStart){
-  const start = typeof tripOrStart === 'string' ? tripOrStart : tripOrStart?.start;
-  const day = String(start || '').slice(0, 10);
-  return !!day && day <= HISTORICAL_LAYOVER_AMOUNT_FREEZE_THROUGH;
+/**
+ * Historical amount freeze removed — old layovers are fully editable.
+ * Kept as a no-op export so callers compile; always false.
+ */
+export function isHistoricalLayover(_tripOrStart){
+  return false;
 }
 
 /**
@@ -67,6 +65,13 @@ export function toPersistedTripRecord({
       ? `${q.payableQuantity} ${q.payableQuantity === 1 ? 'Day' : 'Days'}`
       : `${q.payableQuantity} ${q.payableQuantity === 1 ? 'Night' : 'Nights'}`;
 
+  const prevSnap = existing?.universalLayover || null;
+  const prevAllowance = Number(existing?.allowance);
+  const preserveAllowance = Number.isFinite(prevAllowance) && prevAllowance > 0;
+  const prevGross = Number(prevSnap?.grossTotal);
+  const preserveGross = Number.isFinite(prevGross) && prevGross > 0;
+  const preserveComponents = Array.isArray(prevSnap?.components) && prevSnap.components.length > 0;
+
   const snap = q ? {
     engine: 'layover-lego',
     tripMinutes: q.totalDurationMinutes,
@@ -77,8 +82,12 @@ export function toPersistedTripRecord({
     quantityText,
     payslip: payslipInclusion === 'outside' ? 'excluded' : 'included',
     warnings: q.warnings || [],
-    included: q.included || []
-  } : existing?.universalLayover || null;
+    included: q.included || [],
+    // Guard M08 wipe: keep prior money carriers on re-save.
+    ...(preserveGross ? {grossTotal: prevGross} : {}),
+    ...(prevSnap?.currency ? {currency: String(prevSnap.currency).toUpperCase()} : {}),
+    ...(preserveComponents ? {components: prevSnap.components} : {})
+  } : prevSnap;
 
   return stamp({
     ...existing,
@@ -91,8 +100,11 @@ export function toPersistedTripRecord({
     trip: q?.tripMinutes ?? existing?.trip ?? 0,
     duty: q?.dutyMinutes ?? existing?.duty ?? 0,
     layover: q?.layoverMinutes ?? existing?.layover ?? 0,
-    allowance: 0,
-    allowanceCurrency: '',
+    // Guard M08 wipe: do not force allowance:0 over stored money.
+    allowance: preserveAllowance ? prevAllowance : 0,
+    allowanceCurrency: preserveAllowance
+      ? String(existing?.allowanceCurrency || '').toUpperCase()
+      : '',
     universalLayover: snap,
     layoverQuantities: q || existing?.layoverQuantities || null,
     payslipInclusion,

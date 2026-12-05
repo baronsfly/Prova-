@@ -8,6 +8,7 @@ import {
   isHistoricalLayover,
   resolveLayoverDisplay,
   mainLayoverCard,
+  detailsLayoverView,
   stubPayrollLayoverAmount,
   toPayrollLayoverInput,
   toPersistedTripRecord,
@@ -20,10 +21,10 @@ test('legacy trip-projection createTripProjection is disabled',()=>{
   assert.throws(()=>createTripProjection(),/LEGACY_LAYOVER_DISABLED/);
 });
 
-test('layover amounts frozen through 30/11/2026 inclusive',()=>{
-  assert.equal(isHistoricalLayover({start:'2026-11-30T10:00'}),true);
+test('historical freeze removed — isHistoricalLayover always false',()=>{
+  assert.equal(isHistoricalLayover({start:'2026-11-30T10:00'}),false);
   assert.equal(isHistoricalLayover({start:'2026-12-01T00:00'}),false);
-  assert.equal(isHistoricalLayover('2026-11-29'),true);
+  assert.equal(isHistoricalLayover('2026-11-29'),false);
   assert.equal(isHistoricalLayover({start:'2026-12-15T10:00'}),false);
 });
 
@@ -49,7 +50,67 @@ test('main card display falls back to 16.12 carriers when new fields are 0',()=>
   const card=mainLayoverCard(trip,{currency:'MAD',rate:25});
   assert.equal(card.totalPayableTime,'10:00');
   assert.match(card.amount,/250\.00 MAD/);
-  assert.equal(card.amountFrozen,true);
+  assert.equal(card.amountFrozen,false);
+  assert.equal(card.readOnly,false);
+});
+
+test('cash XOR payslip — cash>0 hides payslip amount on card and details',()=>{
+  const trip={
+    id:'cash1',
+    start:'2026-11-10T08:00',
+    end:'2026-11-11T08:00',
+    stations:'TNG',
+    layover:600,
+    allowance:250,
+    allowanceCurrency:'MAD',
+    cashAmount:80,
+    cashCurrency:'EUR',
+    universalLayover:{paidLayoverMinutes:600,grossTotal:250,currency:'MAD'}
+  };
+  const card=mainLayoverCard(trip,{currency:'MAD',rate:25});
+  assert.match(card.amount,/80\.00 EUR/);
+  assert.equal(card.cash,'');
+  const details=detailsLayoverView(trip,{currency:'MAD',rate:25});
+  assert.match(details.amount,/80\.00 EUR/);
+  assert.equal(details.cashReceived,'');
+  assert.equal(details.canEdit,true);
+  const payslipOnly=mainLayoverCard({...trip,cashAmount:0,cashCurrency:''},{currency:'MAD',rate:25});
+  assert.match(payslipOnly.amount,/250\.00 MAD/);
+  assert.equal(payslipOnly.cash,'');
+});
+
+test('persisted re-save preserves existing allowance and money snap carriers',()=>{
+  const settings=normalizeLayoverSettings({enabled:true,paidBy:'hours',rate:25,currency:'MAD'});
+  const q=computeLayoverQuantities({start:'2026-11-10T08:00',end:'2026-11-11T08:00',settings});
+  const existing={
+    id:'legacy-money',
+    createdDate:'2026-11-10',
+    base:'CMN',
+    stations:'TNG',
+    start:'2026-11-10T08:00',
+    end:'2026-11-11T08:00',
+    trip:1440,
+    duty:0,
+    layover:600,
+    allowance:250,
+    allowanceCurrency:'MAD',
+    universalLayover:{
+      engine:'legacy',
+      paidLayoverMinutes:600,
+      grossTotal:250,
+      currency:'MAD',
+      components:[{gross:250}]
+    }
+  };
+  const row=toPersistedTripRecord({
+    existing,id:existing.id,createdDate:existing.createdDate,base:'CMN',stations:'TNG',
+    start:existing.start,end:existing.end,quantities:q
+  });
+  assert.equal(row.allowance,250);
+  assert.equal(row.allowanceCurrency,'MAD');
+  assert.equal(row.universalLayover.grossTotal,250);
+  assert.equal(row.universalLayover.currency,'MAD');
+  assert.equal(row.universalLayover.components.length,1);
 });
 
 test('new non-zero layoverQuantities win over legacy carriers',()=>{

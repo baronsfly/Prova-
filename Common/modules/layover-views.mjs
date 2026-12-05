@@ -5,7 +5,7 @@
  */
 
 import {formatDurationText, formatPayableText} from './layover-quantities.mjs';
-import {isHistoricalLayover, toPayrollLayoverInput} from './layover-contracts.mjs';
+import {toPayrollLayoverInput} from './layover-contracts.mjs';
 import {projectPayrollLayoverAmount} from './universal-payroll.mjs';
 
 function monthYearFromStart(start){
@@ -102,6 +102,10 @@ export function resolveLayoverDisplay(trip = {}, opts = {}){
     currency = String(snap?.currency || opts.currency || '').toUpperCase();
   }
 
+  const cashText = positiveNumber(trip?.cashAmount) > 0
+    ? moneyText(trip.cashAmount, trip.cashCurrency)
+    : '';
+
   return {
     payableMins,
     payableText,
@@ -110,18 +114,24 @@ export function resolveLayoverDisplay(trip = {}, opts = {}){
     amountValue,
     amountText: moneyText(amountValue, currency),
     currency,
-    cashText: positiveNumber(trip?.cashAmount) > 0
-      ? moneyText(trip.cashAmount, trip.cashCurrency)
-      : '',
+    cashText,
     notReceived,
-    amountFrozen: isHistoricalLayover(trip)
+    // Historical freeze removed — always editable.
+    amountFrozen: false
   };
+}
+
+/** Cash XOR payslip: one money language — cash currency if cash>0, else payslip amount. */
+function xorDisplayMoney(display){
+  if(display.cashText) return {amount: display.cashText, cash: ''};
+  return {amount: display.amountText || '', cash: ''};
 }
 
 /** §01 Main card row */
 export function mainLayoverCard(trip, opts = {}){
   const name = opts.name || trip.stations || 'LAYOVER';
   const display = resolveLayoverDisplay(trip, opts);
+  const money = xorDisplayMoney(display);
   return {
     id: trip.id,
     name,
@@ -129,19 +139,19 @@ export function mainLayoverCard(trip, opts = {}){
     start: trip.start,
     end: trip.end,
     totalPayableTime: display.payableText,
-    amount: display.amountText,
-    cash: display.cashText,
+    amount: money.amount,
+    cash: money.cash,
     payableMins: display.payableMins,
-    amountValue: display.amountValue,
-    amountFrozen: display.amountFrozen,
-    // Compat: callers that still read readOnly mean amount-freeze window (no UI badge).
-    readOnly: display.amountFrozen
+    amountValue: display.cashText ? positiveNumber(trip?.cashAmount) : display.amountValue,
+    amountFrozen: false,
+    readOnly: false
   };
 }
 
 /** §03 Details */
 export function detailsLayoverView(trip, opts = {}){
   const display = resolveLayoverDisplay(trip, opts);
+  const money = xorDisplayMoney(display);
   return {
     id: trip.id,
     name: opts.name || trip.stations || 'LAYOVER',
@@ -149,12 +159,13 @@ export function detailsLayoverView(trip, opts = {}){
     end: trip.end,
     totalDuration: display.durationText,
     totalPayableTime: display.payableText,
-    amount: display.amountText,
-    cashReceived: display.cashText,
+    amount: money.amount,
+    // No separate "Cash Received" row — XOR folds cash into Amount.
+    cashReceived: '',
     remarks: trip.remarks || '',
-    amountFrozen: display.amountFrozen,
-    readOnly: display.amountFrozen,
-    canEdit: !display.amountFrozen,
+    amountFrozen: false,
+    readOnly: false,
+    canEdit: true,
     canDelete: true
   };
 }

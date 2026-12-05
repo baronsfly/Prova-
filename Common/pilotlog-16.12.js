@@ -10,7 +10,7 @@ import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
 import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,payrollDisplayLines,offsetMonth,validateUniversalConfig,syncProgressiveTiersFromUpTo,payBasisPartForDuty,sumPayBasisParts} from './modules/universal-payroll.mjs';
 import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,ACTIVITY_RULES,DUTY_TYPE_ALIASES,canonicalDutyType as menuCanonicalDutyType,activityRule as menuActivityRule,inferGroundDutyType,migrateActivityFields,mergeActivityMeta,activityDisplayLabel,groundSubtypeDisplayLabel,isAbsenceType} from './modules/activity-menu.mjs';
-import {createLayoverEngine,normalizeLayoverSettings,layoverFormVisibility,applyLayoverSettingsToPayrollConfig,isHistoricalLayover,resolveLayoverDisplay,mainLayoverCard,detailsLayoverView,includedEntriesView,pdfLayoverRows,formatDurationText,formatPayableText} from './modules/layover-engine.mjs';
+import {createLayoverEngine,normalizeLayoverSettings,layoverFormVisibility,applyLayoverSettingsToPayrollConfig,mainLayoverCard,detailsLayoverView,includedEntriesView,pdfLayoverRows,formatDurationText,formatPayableText} from './modules/layover-engine.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
 import {createRosterPlanning} from './modules/roster-planning.mjs';
 import {createOperationalPersist,emptyOperationalDatabase,isOperationalDatabase,createDatabaseAdapter,createDatabaseValues} from './modules/operational-persist.mjs';
@@ -1563,21 +1563,6 @@ function tripCalc(){
   syncLayoverFormVisibility();
   const start=$('tripStart')?.value||'',end=$('tripEnd')?.value||'';
   const existing=$('tripEditId')?.value?load(TRIPS_KEY).find(t=>t.id===$('tripEditId').value):null;
-  if(existing&&isHistoricalLayover(existing)){
-    const display=resolveLayoverDisplay(existing,{currency:universalConfig().currency||appCurrency(),rate:engineLayoverConfig().rate,payrollConfig:universalConfig()});
-    tripPreview=existing.universalLayover||null;
-    renderTripProjection({
-      tripMinutes:display.durationMins||Number(existing.trip)||0,
-      layover:display.payableMins,
-      paidLayoverMinutes:display.payableMins,
-      allowance:display.amountValue,
-      currency:display.currency||appCurrency(),
-      quantities:existing.layoverQuantities||null,
-      grossTotal:display.amountValue
-    });
-    ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripCreditHours','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=true});
-    return tripPreview;
-  }
   ['tripStations','tripStart','tripEnd','tripCashAmount','tripCashCurrency','tripCreditHours','tripRemarks','tripNotReceived','tripPaidInCash','tripHoliday','tripOff'].forEach(id=>{const el=$(id);if(el)el.disabled=false});
   if(existing&&!tripForceLive&&existing.start===start&&existing.end===end){
     const live=layoverRemunerationForTrip(existing);
@@ -4993,8 +4978,7 @@ function toggleSummary(button){
   if(kind==='trip'){
     const trip=tripRowsForView.get(id);
     if(!trip)return;
-    const canEdit=!isHistoricalLayover(trip);
-    html=tripInspectorHtml(trip)+'<div class="list-actions">'+(canEdit?detailButton('edit-trip',id,'Edit'):'')+detailButton('delete-trip',id,'Delete','danger')+'</div>';
+    html=tripInspectorHtml(trip)+'<div class="list-actions">'+detailButton('edit-trip',id,'Edit')+detailButton('delete-trip',id,'Delete','danger')+'</div>';
   }else if(kind==='expiry'){
     const item=load(EXPIRY_KEY).find(x=>x.id===id);
     if(!item)return;
@@ -5731,7 +5715,6 @@ function tripInspectorHtml(t){
      <div class="stat-row"><span>Total Duration</span><b>${esc(details.totalDuration)}</b></div>
      <div class="stat-row"><span>Total Payable Time</span><b>${esc(details.totalPayableTime)}</b></div>
      ${details.amount?`<div class="stat-row"><span>Amount</span><b>${esc(details.amount)}</b></div>`:''}
-     ${details.cashReceived?`<div class="stat-row"><span>Cash Received</span><b>${esc(details.cashReceived)}</b></div>`:''}
      ${details.remarks?`<div class="small">${esc(details.remarks)}</div>`:''}
      <div class="section-title inner">Included entries</div>
      ${rows||'<div class="empty">No entries found for this trip.</div>'}`);
@@ -5765,15 +5748,16 @@ function tripDisplayMoney(t){
     payrollConfig:universalConfig()
   });
   const outside=t.notReceived||t.paidInCash||t.payslipInclusion==='outside'||t.paidOutsidePayslip||t.universalLayover?.payslip==='excluded';
+  // Cash XOR payslip already applied in mainLayoverCard — single money line only.
   return {
-    cashPart:card.cash||'',
+    cashPart:'',
     allowanceText:card.amount||'',
     payableMins:Number(card.payableMins)||0,
     payableText:card.totalPayableTime,
     payableMoneyText:card.amount||'',
-    hasCash:!!card.cash,
+    hasCash:Number(t.cashAmount||0)>0,
     outside:!!outside,
-    amountFrozen:!!card.amountFrozen
+    amountFrozen:false
   };
 }
 function renderTrips(){
@@ -5792,8 +5776,7 @@ function renderTrips(){
       try{
         const m=tripDisplayMoney(t);
         const moneyLine=m.payableMoneyText?`<br><span class="small">${esc(m.payableMoneyText)}</span>`:'';
-        const cashLine=m.cashPart?`<br><span class="small">${esc(m.cashPart)}</span>`:'';
-        return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${esc(m.payableText||fmt(m.payableMins))}</b>${moneyLine}${cashLine}</div></div>`;
+        return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t.id)}><div><b>${esc(tripDisplayName(t,sourceEntries,sourceLookup)||'LAYOVER')}</b><div class="small">${esc(displayDateTime(t.start))} → ${esc(displayDateTime(t.end))}</div></div><div class="meta"><b>${esc(m.payableText||fmt(m.payableMins))}</b>${moneyLine}</div></div>`;
       }catch(error){
         console.error('renderTrips card failed',t?.id,error);
         return `<div class="rowitem trip-summary" ${summaryAttrs('trip',t?.id||'')}><div><b>LAYOVER</b><div class="small">Display unavailable</div></div></div>`;
@@ -6847,9 +6830,6 @@ document.addEventListener('DOMContentLoaded',async()=>{
       if(editId&&tripBaseline===tripContent()){closeTripForm();return}
       const rows=load(TRIPS_KEY),id=editId||makeId(),index=rows.findIndex(row=>String(row.id)===String(id));
       const existing=index>=0?rows[index]:null;
-      if(existing&&isHistoricalLayover(existing)){
-        return;
-      }
       const start=$('tripStart').value,end=$('tripEnd').value;
       if(!start||!end)return alert('Enter a valid Layover start and Layover end.');
       const flags=tripFlagsFromForm();
@@ -7099,7 +7079,6 @@ document.addEventListener('DOMContentLoaded',async()=>{
       const view=tripRowsForView.get(b.dataset.editTrip)||tripRowsForView.get(editKey);
       const t=saved||view;
       if(!t)return;
-      if(isHistoricalLayover(t)){return}
       // Prefer DB row so tripEditId matches the collection key used on Save upsert.
       fillTripFormForEdit(saved||t);
       $('tripForm').scrollIntoView({behavior:'smooth',block:'start'});
