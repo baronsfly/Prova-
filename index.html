@@ -27,7 +27,7 @@
         <p id="appTagline">PilotLog — your personal LogBook</p>
       </div>
     </div>
-    <span class="version-badge">18.27 · 450b0cd1303c6834-fbf34b5</span>
+    <span class="version-badge">18.34 · e4c4b8c43bb99564-5183c30</span>
   </div>
 </header>
 <div id="nexaBoot" role="status" aria-live="polite" aria-label="Loading NexA">
@@ -155,7 +155,7 @@
 <section id="tripsView" class="hidden">
   <button class="secondary" type="button" id="addTripButton" aria-expanded="false" aria-controls="tripFormWrap">＋ Add Layover</button>
   <div id="tripFormWrap" class="card spaced hidden"><form id="tripForm"><input type="hidden" id="tripEditId"><div class="form-grid">
-    <div><label>Name</label><input id="tripStations" placeholder="TNG, SAW..." data-upper></div>
+    <div><label>Name</label><input id="tripName" placeholder="TNG, SAW..." data-upper></div>
     <div><label>Start Date / Time</label><input id="tripStart" type="datetime-local" required></div>
     <div><label>End Date / Time</label><input id="tripEnd" type="datetime-local" required></div>
     <div class="full small" id="tripPayModeHint"></div>
@@ -188,7 +188,7 @@
   <div class="card payslip-card">
     <h3>Payslips · selected month</h3>
     <p id="payslipCompareHint" class="small"></p>
-    <div class="actions"><label class="filebtn secondary" for="payslipFile">Import PDF / photo</label><input id="payslipFile" class="hidden" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"><label class="filebtn secondary" for="payslipCamera">Camera</label><input id="payslipCamera" class="hidden" type="file" accept="image/*" capture="environment"></div>
+    <div class="actions"><button id="payslipImport" type="button" class="secondary">Import</button><label class="filebtn secondary hidden" for="payslipFileOption" id="payslipFileOptionLabel">File</label><input id="payslipFileOption" class="hidden" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"><label class="filebtn secondary hidden" for="payslipCamera" id="payslipCameraLabel">Camera</label><input id="payslipCamera" class="hidden" type="file" accept="image/*" capture="environment"><label class="filebtn secondary hidden" for="payslipGallery" id="payslipGalleryLabel">Rullino</label><input id="payslipGallery" class="hidden" type="file" accept="image/*"></div>
     <p id="payslipStatus" role="status" aria-live="polite"></p>
     <div id="payslipReview" class="hidden">
       <p id="payslipFileSummary"></p>
@@ -197,12 +197,10 @@
       <details><summary>Read text</summary><textarea id="payslipText" readonly aria-label="Extracted payslip text"></textarea></details>
       <div class="actions"><button id="payslipPreviewDraft" type="button" class="secondary">Preview</button><button id="payslipSave" type="button" class="primary">Save</button><button id="payslipCancel" type="button" class="secondary">Cancel</button></div>
     </div>
-    <div class="actions"><button id="payslipSync" type="button" class="secondary">Refresh / upload local copies</button></div><div id="payslipArchive"></div>
-  <details id="payslipChecks"><summary>Payslip review</summary>
+    <div id="payslipArchive"></div>
     <div class="actions"><button id="payslipCompare" type="button" class="secondary">Compare next month's payslip</button></div>
     <div id="payslipComparison" role="status" aria-live="polite"></div>
-</details>
-    <div class="actions payroll-check"><button class="primary" type="button" id="validatePayroll">Freeze</button><button class="secondary" type="button" id="payrollCheckPdf">Payroll check PDF</button><button class="secondary hidden" type="button" id="unlockPayroll">Unlock payslip</button><span id="payrollValidationStatus" role="status"></span></div>
+    <div class="actions payroll-check"><button class="primary" type="button" id="validatePayroll">Checked and approved</button><button class="secondary" type="button" id="payrollCheckPdf">Print report</button><button class="secondary hidden" type="button" id="unlockPayroll">Unlock payslip</button><span id="payrollValidationStatus" role="status"></span></div>
   </div>
 </section>
 
@@ -325,23 +323,25 @@
   </div>
 </section>
 
-<section id="settingsView" class="hidden">
-  <div class="section-title">Settings</div>
-  <details class="settings-group" name="pilotlog-settings" data-settings-group="account">
-    <summary>Account Settings</summary>
-  <div class="card"><form id="appSettingsForm"><div class="form-grid">
-    <div class="full profile-photo-setting">
-      <label>Personal photo</label>
-      <div class="hint">Your photo is included in account sync and appears on other devices after sign-in.</div>
-      <div class="profile-photo-controls">
-        <div class="profile-photo-preview"><img id="profilePhotoPreview" class="hidden" alt="Personal profile photo"><span id="profilePhotoFallback">PilotLog logo</span></div>
-        <label class="filebtn secondary" for="profilePhotoInput">Add / change photo</label>
-        <input id="profilePhotoInput" type="file" accept="image/*" class="hidden">
-        <button class="secondary hidden" id="removeProfilePhoto" type="button">Remove photo</button>
-      </div>
-    </div>
-    <div><label>Your name</label><input id="setProfileName" placeholder="Crew name" autocomplete="name"></div>
+<section id="settingsView" class="hidden" aria-label="Settings">
+  <form id="appSettingsForm">
+    <details class="settings-group" name="pilotlog-settings" data-settings-group="account">
+      <summary>Account Settings</summary>
+      <div class="card form-grid">
+        <div class="full profile-photo-setting">
+          <button id="profilePhotoButton" class="profile-photo-preview" type="button" aria-label="Choose profile photo"><img id="profilePhotoPreview" class="hidden" alt=""><span id="profilePhotoFallback">PilotLog logo</span></button>
+          <input id="profilePhotoInput" type="file" accept="image/*" class="hidden">
+        </div>
+        <div><label for="setProfileName">Name Surname</label><input id="setProfileName" autocomplete="name"></div>
     <div><label>Your role</label><select id="setProfileRole"><option>Captain</option><option>First Officer</option><option>Senior Cabin Crew</option><option>Cabin Crew</option></select></div>
+        <div class="full"><label for="cloudEmail">Email</label><input id="cloudEmail" type="email" autocomplete="email" placeholder="your@email.com"></div>
+        <div class="full"><label for="cloudPassword">Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Password"></div>
+        <div class="actions"><button class="primary" id="cloudSignInBtn" type="button">Sign in</button><button class="secondary" id="cloudRecoverBtn" type="button">Forgot password</button><button class="secondary" type="submit">Save profile</button></div>
+      </div>
+    </details>
+    <details class="settings-group" name="pilotlog-settings" data-settings-group="app">
+      <summary>App Settings</summary>
+      <div class="card form-grid">
     <div><label for="setAirportFormat">Airport format</label><select id="setAirportFormat"><option value="IATA">IATA</option><option value="ICAO">ICAO</option></select></div>
     <div class="full duty-timing-settings">
       <label>Duty timing (minutes)</label>
@@ -354,35 +354,31 @@
       </div>
     </div>
     <div class="full"><label class="check-option"><input id="setShowLayoversOnCalendar" type="checkbox" checked> Layover on calendar</label></div>
-    <div class="full"><label>Email</label><input id="cloudEmail" type="email" autocomplete="email" placeholder="your@email.com"></div>
-      <div class="full"><label>Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Password"><div class="hint">Create account asks you to type the password again. It must be 6 to 10 characters, with one uppercase letter, one lowercase letter, and one number.</div></div>
-    <div class="actions"><button class="primary" id="cloudSignInBtn" type="button">Sign in</button><button class="secondary" id="cloudSignUpBtn" type="button">Create account</button><button class="secondary" id="cloudRecoverBtn" type="button">Forgot password</button><button class="secondary" id="cloudSignOutBtn" type="button">Sign out</button></div>
-    <div class="sync-status" id="cloudStatus">Cloud status loading…</div>
-    </div><div class="actions"><button class="primary" type="submit">Save Settings</button><button class="secondary" type="button" id="refreshAirportsBtn">Refresh airport database</button></div>
-  <div class="hint" id="airportDbStatus">Airport database: checking…</div></form></div>
-  
+        <div><label for="setDurationFormat">Duration format</label><select id="setDurationFormat"><option value="clock">HH:MM</option><option value="decimal">Decimal hours</option></select></div>
+        <div><label for="setDateFormat">Date format</label><select id="setDateFormat"><option value="short">DD/MM/YY</option><option value="day-first">DD/MM/YYYY</option><option value="month-first">MM/DD/YYYY</option><option value="iso">YYYY-MM-DD</option></select></div>
+      </div>
   <details class="card" id="activityLabelsPanel"><summary>Activity labels &amp; codes</summary>
     <p class="hint">Rename menu labels, company codes and colors. Internal types and stored data stay unchanged.</p>
     <div id="activityLabelsEditor" class="form-grid"></div>
   </details>
-<details id="equipmentPanel" class="card"><summary>Aircraft &amp; Simulator directory</summary>
-    <form id="equipmentForm" class="form-grid">
-      <label>Category<select id="equipmentKind"><option>Aircraft</option><option>Simulator</option></select></label>
-      <label>Registration or Simulator ID<input id="equipmentReg" required></label>
-      <label>Type<input id="equipmentType"></label><label>Variant<input id="equipmentVariant"></label>
-      <div class="actions"><button type="submit" class="primary">Save</button><button type="submit" value="remove" class="secondary">Remove</button></div>
-    </form><div id="equipmentList"></div>
-  </details>
-  <details id="crewDirectory" class="card crew-directory"><summary>Crew directory</summary>
-    <form id="crewDirectoryForm" class="crew-directory-controls">
-      <label for="crewDirectoryName">Find or add a name</label>
-      <input id="crewDirectoryName" type="search" autocomplete="off" autocorrect="off" spellcheck="false">
-      <button type="submit" class="secondary">Add name</button>
-    </form>
-    <div id="crewDirectoryList"></div>
-    <button id="crewDirectoryMore" type="button" class="secondary hidden">Show more</button>
-  </details>
-  </details>
+      <details class="card" id="logbookSettingsPanel">
+        <summary>Logbook Settings</summary>
+        <label for="setLogbookAuthority">Regulatory profile</label>
+        <select id="setLogbookAuthority"><option>EASA</option><option value="GCAA">UAE GCAA</option><option>FAA</option></select>
+        <label class="check-option"><input id="setLogbookShowIcao" type="checkbox" checked> Show ICAO type designators</label>
+      <details>
+      <summary>Regulatory references</summary>
+      <ul>
+        <li><a href="https://www.easa.europa.eu/en/downloads/115485/en#page=133" target="_blank" rel="noopener noreferrer">EASA AMC1 FCL.050</a></li>
+        <li><a href="https://www.gcaa.gov.ae/en/epublication/EPublications/Civil%20Aviation%20Regulations%20%28CARs%29/CAR%20II%20-%20LICENSING%20AND%20TRAINING%20ORGANISATION%20REGULATIONS/CAR-FCL%20FLIGHT%20CREW%20LICENSING%20-%20ISSUE05.pdf#page=44" target="_blank" rel="noopener noreferrer">UAE GCAA CAR-FCL AMC1 FCL.050</a></li>
+        <li><a href="https://www.icao.int/operational-safety/doc-8643-aircraft-type-designators" target="_blank" rel="noopener noreferrer">ICAO Doc 8643</a></li>
+        <li><a href="https://www.ecfr.gov/current/title-14/section-61.51#p-61.51(b)(1)(iv)" target="_blank" rel="noopener noreferrer">FAA 14 CFR § 61.51(b)(1)(iv)</a></li>
+      </ul>
+    </details>
+      </details>
+      <div class="actions"><button class="primary" type="submit">Save App Settings</button></div>
+    </details>
+  </form>
   <details class="settings-group" name="pilotlog-settings" data-settings-group="time-groups">
     <summary>Time Group Settings</summary>
   <div class="card time-group-settings-card">
@@ -508,6 +504,45 @@
 </details>
 
 </details>
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="credit-hours">
+    <summary>Credit Hours</summary>
+    <div class="card"><form id="creditHoursForm">
+      <p class="hint">Credit Hours assigns the saved Credit. Payroll amounts stay in Payroll. Nothing here is selected until you choose it.</p>
+      <h3>Flight</h3>
+      <label>Calculation Basis<select id="chFlightBasis"><option value="">Choose basis</option><option value="scheduledBlock">Scheduled Block</option><option value="actualBlock">Actual Block</option><option value="airTime">Air Time</option></select></label>
+      <label class="check-option"><input id="chFlightRounding" type="checkbox"> Rounding</label>
+      <div id="chFlightRoundingFields">
+        <label>Direction<select id="chFlightDirection"><option value="">Choose direction</option><option value="up">Round up to the next</option><option value="down">Round down to the previous</option></select></label>
+        <label>Minutes<input id="chFlightMinutes" type="number" min="1" step="1" inputmode="numeric"></label>
+      </div>
+      <h3>Additional Credit</h3>
+      <label class="check-option"><input id="chAdditional" type="checkbox"> Enable Additional Credit</label>
+      <div id="chAdditionalFields">
+        <label>Additional Credit (%)<input id="chAdditionalPercent" type="number" min="0" step="0.01" inputmode="decimal"></label>
+        <label>Applicable to departures from<select id="chAdditionalScope"><option value="">Choose</option><option value="all">All Airports</option><option value="countries">Selected Countries</option><option value="airports">Selected Airports</option></select></label>
+        <label>Countries<input id="chAdditionalCountries" placeholder="MA, FR"></label>
+        <label>Airports<input id="chAdditionalAirports" placeholder="CMN, CDG"></label>
+        <label class="check-option"><input id="chAdditionalTime" type="checkbox"> Departure Time Restriction</label>
+        <label>From (UTC)<input id="chAdditionalFrom" type="time"></label>
+        <label>Until (UTC)<input id="chAdditionalUntil" type="time"></label>
+      </div>
+      <h3>Simulator</h3>
+      <div id="chSimulatorRoles"></div>
+      <h3>Positioning</h3>
+      <label>Calculation Basis<select id="chPositionBasis"><option value="">Choose basis</option><option value="scheduledBlock">Scheduled Block</option><option value="actualBlock">Actual Block</option><option value="airTime">Air Time</option><option value="fixed">Fixed Credit</option></select></label>
+      <label class="check-option"><input id="chPositionRounding" type="checkbox"> Rounding</label>
+      <label>Direction<select id="chPositionDirection"><option value="">Choose direction</option><option value="up">Round up to the next</option><option value="down">Round down to the previous</option></select></label>
+      <label>Minutes<input id="chPositionMinutes" type="number" min="1" step="1" inputmode="numeric"></label>
+      <label>Credit per sector (HH:MM)<input id="chPositionFixed" placeholder="0:00"></label>
+      <h3>Standby</h3>
+      <label>Calculation Basis<select id="chStandbyBasis"><option value="">Choose basis</option><option value="duration">Standby Duration</option><option value="percentage">Percentage of Standby Duration</option><option value="fixed">Fixed Credit</option></select></label>
+      <label>Credit Percentage<input id="chStandbyPercent" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      <label>Credit per Standby (HH:MM)<input id="chStandbyFixed" placeholder="0:00"></label>
+      <h3>Ground Duty</h3>
+      <div id="chGroundDuties"></div>
+      <div class="actions"><button class="primary" type="submit">Save Credit Hours</button></div>
+    </form></div>
+  </details>
   <details class="settings-group" name="pilotlog-settings" data-settings-group="payroll">
     <summary>Payroll</summary>
   <div class="card"><form id="paySettingsForm">
@@ -556,14 +591,130 @@
     <div class="actions">
       <button class="secondary" id="backupNowBtn" type="button">Backup now</button>
       <button class="secondary" id="restoreWeeklyBackupBtn" type="button">Restore weekly backup</button>
-    <div id="syncState" role="status"></div><details><summary>Sync Log</summary><pre id="syncLog"></pre></details><button class="primary" id="syncCloudBtn" type="button">Sync now</button><button class="danger" id="deepResetBtn" type="button">Erase Old Database • Start Clean</button><button class="secondary" id="deepLocalResetBtn" type="button">Reset Local Cache Only</button></div>
+    <div id="cloudStatus" class="sync-status" hidden></div><div id="syncState" role="status"></div><details><summary>Sync Log</summary><pre id="syncLog"></pre></details><button class="primary" id="syncCloudBtn" type="button">Sync now</button><button class="danger" id="deepResetBtn" type="button">Erase Old Database • Start Clean</button><button class="secondary" id="deepLocalResetBtn" type="button">Reset Local Cache Only</button></div>
   </div>
   </details>
 
     <details class="settings-group" name="pilotlog-settings" data-settings-group="about">
     <summary>About</summary>
     <details class="settings-submenu"><summary>Acknowledgements &amp; Licenses</summary>
-      <div class="card"><p>NexA gratefully acknowledges the developers, open-source communities and technology providers whose work contributes to the development and operation of this application.</p><p>We believe that acknowledging the contributions of others is not only a licensing requirement, but also a fundamental principle of integrity, transparency and professional respect.</p><p>All third-party technologies remain the property of their respective copyright holders.</p><h3>Application Libraries &amp; Technologies</h3><p><strong>Supabase</strong> — Cloud database, authentication and synchronization · Supabase</p><p><strong>PostgreSQL</strong> — Database technology underlying Supabase · PostgreSQL Global Development Group · PostgreSQL License</p><p><strong>Electron</strong> — Desktop application · Electron project and contributors · MIT</p><p><strong>Chromium</strong> — Browser engine bundled with Electron · Chromium project and contributors · BSD-3-Clause main license plus bundled third-party licenses</p><p><strong>Node.js</strong> — Runtime bundled with Electron · Node.js project and contributors · MIT plus bundled third-party licenses</p><p><strong>IndexedDB</strong> — Local WebApp persistence · W3C / web platform contributors · Web API; W3C specification document license, not a bundled package license</p><p><strong>PDF.js</strong> — PDF rendering · PDF.js contributors</p><p><strong>Tesseract.js</strong> — Document OCR · Tesseract.js contributors</p><details><summary>OCR / LICENSE-core</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">                                 Apache License
+      <div class="card"><p>NexA gratefully acknowledges the developers, open-source communities and technology providers whose work contributes to the development and operation of this application.</p><p>We believe that acknowledging the contributions of others is not only a licensing requirement, but also a fundamental principle of integrity, transparency and professional respect.</p><p>All third-party technologies remain the property of their respective copyright holders.</p><h3>Application Libraries &amp; Technologies</h3><p><strong>Supabase</strong> — Cloud database, authentication and synchronization · Supabase</p><p><strong>PostgreSQL</strong> — Database technology underlying Supabase · PostgreSQL Global Development Group · PostgreSQL License</p><p><strong>Electron</strong> — Desktop application · Electron project and contributors · MIT</p><p><strong>Chromium</strong> — Browser engine bundled with Electron · Chromium project and contributors · BSD-3-Clause main license plus bundled third-party licenses</p><p><strong>Node.js</strong> — Runtime bundled with Electron · Node.js project and contributors · MIT plus bundled third-party licenses</p><p><strong>IndexedDB</strong> — Local WebApp persistence · W3C / web platform contributors · Web API; W3C specification document license, not a bundled package license</p><p><strong>PDF.js</strong> — PDF rendering · PDF.js contributors</p><p><strong>Tesseract.js</strong> — Document OCR · Tesseract.js contributors</p><p><strong>Natural Earth</strong> — ADS-B Desktop basemap. Natural Earth HYP_LR_SR_OB_DR v2.0.0 (hypsometric tints, shaded relief, ocean bottom and drainages), converted from the supplied TIFF to a 5400 × 2700 overview and on-demand detail tiles at the original 16,200 × 8,100 resolution. Bundled locally; no fees, account, network request or additional library. · Tom Patterson, Nathaniel Vaughn Kelso and contributors · Public domain. Attribution optional.</p><p><strong>adsb.lol</strong> — Upstream open historical aircraft traces used by Desktop ADS-B through adsb.aero. · adsb.lol contributors · ODbL 1.0 historical database</p><p><strong>adsb.aero</strong> — Desktop-only historical lookup over HTTPS on flight selection. Sends aircraft registration and a UTC departure window; no account, key, bundled dependency or background polling. · adsb.aero project · Public read-only API; upstream historical data ODbL 1.0</p><p><strong>mwgg/Airports</strong> — Existing airport source. Desktop downloads its listing only when the user updates the airports used in the logbook and stores just those airports in the existing local cache. No account, fees or flight data in the request. · mwgg and contributors · MIT</p><p><strong>OpenFreeMap Liberty</strong> — Online Desktop ADS-B basemap. HTTPS tile requests disclose the viewed map area and ordinary connection metadata. No route geometry or flight identity is sent to the map host. No subscription or API key. · OpenFreeMap, OpenMapTiles and OpenStreetMap contributors · Free public tiles under service terms; OpenStreetMap data under ODbL</p><p><strong>MapLibre GL JS 6.21.0</strong> — Bundled WebGL renderer and module worker in NexA Desktop. · MapLibre contributors · BSD 3-Clause</p><details><summary>MapLibre GL JS 6.21.0</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Copyright (c) 2023, MapLibre contributors
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+    * Neither the name of MapLibre GL JS nor the names of its contributors
+      may be used to endorse or promote products derived from this software
+      without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+-------------------------------------------------------------------------------
+
+Contains code from mapbox-gl-js v1.13 and earlier
+
+Version v1.13 of mapbox-gl-js and earlier are licensed under a BSD-3-Clause license
+
+Copyright (c) 2020, Mapbox
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+* Neither the name of Mapbox GL JS nor the names of its contributors
+  may be used to endorse or promote products derived from this software
+  without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
+EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+-------------------------------------------------------------------------------
+
+Contains code from glfx.js
+
+Copyright (C) 2011 by Evan Wallace
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Contains a portion of d3-color https://github.com/d3/d3-color
+
+Copyright 2010-2016 Mike Bostock
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the author nor the names of contributors may be used to
+  endorse or promote products derived from this software without specific prior
+  written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+</pre></details><details><summary>OCR / LICENSE-core</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -1907,6 +2058,15 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <div class="actions">
     <button class="secondary" id="acarsPreviewCancel" type="button">Cancel</button>
     <button class="primary" id="acarsPreviewConfirm" type="button">Import into this flight</button>
+  </div>
+</dialog>
+<dialog id="acarsPrintDialog" aria-labelledby="acarsPrintTitle">
+  <h3 id="acarsPrintTitle">ACARS print</h3>
+  <p id="acarsPrintText" style="white-space:pre-wrap"></p>
+  <div class="actions">
+    <button class="secondary" id="acarsPrintCancel" type="button">Cancel</button>
+    <button class="secondary" id="acarsPrintRescan" type="button">Scan again</button>
+    <button class="primary" id="acarsPrintConfirm" type="button">Import into roster</button>
   </div>
 </dialog>
 <dialog id="accountPasswordDialog" aria-labelledby="accountPasswordTitle">

@@ -1371,10 +1371,86 @@
     web: () => Promise.resolve().then(() => (init_web4(), web_exports4)).then((m) => new m.NetworkWeb())
   });
 
+  // Common/modules/record-digest.mjs
+  function stableHash128(value) {
+    const s2 = String(value || "");
+    let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
+    for (let i = 0, k; i < s2.length; i++) {
+      k = s2.charCodeAt(i);
+      h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+      h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+      h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+      h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+    }
+    h1 = Math.imul(h3 ^ h1 >>> 18, 597399067);
+    h2 = Math.imul(h4 ^ h2 >>> 22, 2869860233);
+    h3 = Math.imul(h1 ^ h3 >>> 17, 951274213);
+    h4 = Math.imul(h2 ^ h4 >>> 19, 2716044179);
+    const out = [(h1 ^ h2 ^ h3 ^ h4) >>> 0, (h2 ^ h1) >>> 0, (h3 ^ h1) >>> 0, (h4 ^ h1) >>> 0];
+    return out.map((v) => v.toString(16).padStart(8, "0")).join("");
+  }
+
+  // Common/modules/database-journal.mjs
+  function valuesStamp(values) {
+    return stableHash128(JSON.stringify(values ?? null));
+  }
+  function captureBase(database, generation) {
+    const records = /* @__PURE__ */ new Map();
+    for (const row of database?.records || []) {
+      if (!row?.id) return null;
+      records.set(row.id, row);
+    }
+    return { records, valuesStamp: valuesStamp(database.values), updatedAt: database.updatedAt, generation };
+  }
+  function planDatabaseWrite(base, database) {
+    if (!base) return { kind: "snapshot" };
+    const upserts = [], deletedIds = [], live = /* @__PURE__ */ new Set();
+    for (const row of database.records) {
+      if (!row?.id) return { kind: "snapshot" };
+      live.add(row.id);
+      if (base.records.get(row.id) !== row) upserts.push(row);
+    }
+    for (const id of base.records.keys()) if (!live.has(id)) deletedIds.push(id);
+    const values = valuesStamp(database.values) !== base.valuesStamp ? database.values : null;
+    const recordChanges = upserts.length + deletedIds.length;
+    if (recordChanges === 0 && values == null) return { kind: "skip" };
+    if (base.records.size === 0 || recordChanges / Math.max(base.records.size, 1) > 0.25) return { kind: "snapshot" };
+    return { kind: "journal", journal: {
+      schema: "PilotLog Operational Journal",
+      schemaVersion: 1,
+      baseGeneration: base.generation,
+      baseUpdatedAt: base.updatedAt,
+      upserts,
+      deletedIds,
+      values,
+      updatedAt: database.updatedAt
+    } };
+  }
+  function journalMatches(journal, generation, updatedAt) {
+    return !!journal && journal.schema === "PilotLog Operational Journal" && journal.schemaVersion === 1 && journal.baseGeneration === generation && journal.baseUpdatedAt === updatedAt && Array.isArray(journal.upserts) && Array.isArray(journal.deletedIds);
+  }
+  function applyDatabaseJournal(database, journal) {
+    const deleted = new Set(journal.deletedIds);
+    const upserts = /* @__PURE__ */ new Map();
+    for (const row of journal.upserts) {
+      if (!row || typeof row !== "object" || Array.isArray(row) || !row.id || deleted.has(row.id)) throw Error("Invalid journal record");
+      upserts.set(row.id, row);
+    }
+    const records = [], seen = /* @__PURE__ */ new Set();
+    for (const row of database.records) {
+      if (deleted.has(row.id)) continue;
+      records.push(upserts.get(row.id) || row);
+      if (row.id) seen.add(row.id);
+    }
+    for (const [id, row] of upserts) if (!seen.has(id)) records.push(row);
+    return { ...database, records, values: journal.values == null ? database.values : journal.values, updatedAt: journal.updatedAt || database.updatedAt };
+  }
+
   // Common/src/storage.mjs
   function createDatabaseStore(fs, directory, encoding) {
-    let generation = 0;
+    let generation = 0, base = null, openedSnapshot = null;
     const path = (n) => `pilotlog/database-${n}.json`;
+    const journalPath = "pilotlog/journal.json";
     const valid = (db) => db?.schema === "PilotLog Operational Database" && Number(db.schemaVersion) === 1 && Array.isArray(db.records) && db.values && typeof db.values === "object" && !Array.isArray(db.values) && db.records.every((row) => row && typeof row === "object" && !Array.isArray(row));
     async function readDatabase() {
       const candidates = [];
@@ -1398,16 +1474,63 @@
       candidates.sort((a, b) => b.generation - a.generation);
       if (candidates.length) {
         generation = candidates[0].generation;
-        return candidates[0].database;
+        const snapshot = candidates[0].database;
+        openedSnapshot = snapshot;
+        const journal = await readJournal();
+        const live = journal && journalMatches(journal, generation, snapshot.updatedAt) ? applyDatabaseJournal(snapshot, journal) : snapshot;
+        base = captureBase(snapshot, generation);
+        return live;
       }
       if (damaged) throw Error("Archivio locale non leggibile. Ripristinare un backup prima di continuare.");
       return null;
     }
-    async function writeDatabase(database) {
-      if (!valid(database)) throw Error("Invalid PilotLog database");
+    async function readText(target) {
+      try {
+        return (await fs.readFile({ path: target, directory, encoding })).data;
+      } catch (error) {
+        if (missing2(error)) return null;
+        throw error;
+      }
+    }
+    async function readJournal() {
+      const text = await readText(journalPath);
+      const source = text == null ? await readText(journalPath + ".pending") : text;
+      if (source == null) return null;
+      try {
+        return JSON.parse(source);
+      } catch {
+        if (text == null) return null;
+        throw Error("Il giornale locale non \xE8 leggibile. Lo snapshot precedente \xE8 stato conservato.");
+      }
+    }
+    async function deleteJournal() {
+      for (const target of [journalPath, journalPath + ".pending"]) {
+        try {
+          await fs.deleteFile({ path: target, directory });
+        } catch (error) {
+          if (!missing2(error)) throw error;
+        }
+      }
+    }
+    function remember(database, slot) {
+      base = captureBase(database, slot);
+    }
+    async function writeSnapshot(database) {
       const next = generation + 1;
       await writeVerified(path(next % 2), JSON.stringify({ generation: next, database }));
       generation = next;
+      remember(database, generation);
+      await deleteJournal();
+    }
+    async function writeDatabase(database) {
+      if (!valid(database)) throw Error("Invalid PilotLog database");
+      const plan = planDatabaseWrite(base, database);
+      if (plan.kind === "skip") return;
+      if (plan.kind === "journal") {
+        await writeVerified(journalPath, JSON.stringify(plan.journal));
+        return;
+      }
+      await writeSnapshot(database);
     }
     async function writeVerified(target, data) {
       const pending = target + ".pending";
@@ -1461,7 +1584,7 @@
       await writeVerified(vaultPath, JSON.stringify(vault));
     }
     async function clearDatabase() {
-      for (const target of [path(0), path(1), vaultPath, previousVault].flatMap((name) => [name, name + ".pending"])) {
+      for (const target of [path(0), path(1), journalPath, vaultPath, previousVault].flatMap((name) => [name, name + ".pending"])) {
         try {
           await fs.deleteFile({ path: target, directory });
         } catch (error) {
@@ -1469,8 +1592,10 @@
         }
       }
       generation = 0;
+      base = null;
+      openedSnapshot = null;
     }
-    return { readDatabase, writeDatabase, clearDatabase, readAccountVault, writeAccountVault };
+    return { readDatabase, writeDatabase, clearDatabase, readAccountVault, writeAccountVault, snapshotDatabase: () => openedSnapshot };
   }
 
   // Common/src/payslip-storage.mjs
@@ -1613,16 +1738,18 @@
     const bytes = await crypto.subtle.encrypt(parameters(purpose, iv), key, plain);
     return { format, version: 1, iv: toBase64(iv), data: toBase64(new Uint8Array(bytes)) };
   }
-  async function unseal(value, key, purpose) {
+  async function openBytes(value, key, purpose) {
     if (!isEncrypted(value) || value.version !== 1) throw Error("Unsupported protected format.");
     const iv = fromBase64(value.iv);
     if (iv.length !== 12) throw Error("Invalid encryption parameters.");
-    const bytes = await crypto.subtle.decrypt(parameters(purpose, iv), key, fromBase64(value.data));
-    return JSON.parse(decoder.decode(bytes));
+    return crypto.subtle.decrypt(parameters(purpose, iv), key, fromBase64(value.data));
+  }
+  async function unseal(value, key, purpose) {
+    return JSON.parse(decoder.decode(await openBytes(value, key, purpose)));
   }
   async function protect(value, purpose) {
     const key = await deviceKey(true), envelope = await seal(value, key, purpose);
-    await unseal(envelope, key, purpose);
+    await openBytes(envelope, key, purpose);
     return envelope;
   }
   async function reveal(value, purpose) {
@@ -1684,7 +1811,7 @@
   var keyPlugin = registerPlugin(Capacitor.getPlatform() === "ios" ? "NexaNative" : "NexaLocalProtection");
   async function migrateProtectedFiles() {
     const directory = Directory.Data, encoding = Encoding.UTF8;
-    for (const name of ["database-0.json", "database-1.json", "account-vault.json", "account-vault.json.previous"]) {
+    for (const name of ["database-0.json", "database-1.json", "journal.json", "account-vault.json", "account-vault.json.previous"]) {
       for (const ending of ["", ".pending"]) await secureFiles.migrate({ path: "pilotlog/" + name + ending, directory, encoding });
     }
     let folders;
