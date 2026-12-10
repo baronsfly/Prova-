@@ -1,6 +1,6 @@
 /** Shared roster-portal capture contract (Desktop Electron + Capacitor native). */
 
-export const ROSTER_PORTAL_LIMIT_BYTES = 8 * 1024 * 1024;
+const ROSTER_PORTAL_LIMIT_BYTES = 8 * 1024 * 1024;
 
 export const ROSTER_PORTAL_HUBS = [
   {id: 'aeroline-mac', label: 'AeroLINE MAC', url: 'https://cesarmaroc.airarabia.com/#/login'},
@@ -61,7 +61,7 @@ export function acceptRosterCapture(jsonText, month, limit = ROSTER_PORTAL_LIMIT
   return {json: text, summary, payload};
 }
 
-export function hubByValue(value) {
+function hubByValue(value) {
   const raw = String(value || '');
   return ROSTER_PORTAL_HUBS.find(h => h.url === raw || h.id === raw)
     || ROSTER_PORTAL_PENDING.find(h => h.id === raw)

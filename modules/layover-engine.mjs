@@ -8,10 +8,10 @@ import {computeLayoverQuantities, formatPayableText, formatDurationText} from '.
 import {
   isHistoricalLayover,
   toPayrollLayoverInput,
-  stubPayrollLayoverAmount,
   toPersistedTripRecord,
   fromCoreIncludedActivities
 } from './layover-contracts.mjs';
+import {normalizeStoredTrip, projectPayrollLayoverAmount} from './universal-payroll.mjs';
 import {
   resolveLayoverDisplay,
   mainLayoverCard,
@@ -30,7 +30,6 @@ export {
   formatDurationText,
   isHistoricalLayover,
   toPayrollLayoverInput,
-  stubPayrollLayoverAmount,
   toPersistedTripRecord,
   resolveLayoverDisplay,
   mainLayoverCard,
@@ -38,6 +37,14 @@ export {
   includedEntriesView,
   pdfLayoverRows
 };
+
+export function stubPayrollLayoverAmount(payrollInput, settings){
+  const cfg=normalizeLayoverSettings(settings, {currency: settings?.currency});
+  return projectPayrollLayoverAmount({
+    config: {currency: cfg.currency, layover: applyLayoverSettingsToPayrollConfig({currency: cfg.currency}, cfg).layover},
+    input: payrollInput
+  });
+}
 
 /**
  * Wire-time factory used by the app shell.
@@ -99,7 +106,7 @@ export function createLayoverEngine({
       });
       if(!quantities) return null;
       const payrollInput = toPayrollLayoverInput({start, end, ...flags, cashAmount: flags.cashAmount, cashCurrency: flags.cashCurrency}, quantities);
-      const payrollAmount = stubPayrollLayoverAmount(payrollInput, cfg);
+      const payrollAmount = projectPayrollLayoverAmount({config: {currency: cfg.currency, layover: applyLayoverSettingsToPayrollConfig({currency: cfg.currency}, cfg).layover}, input: payrollInput});
       return {quantities, payrollAmount, settings: cfg, projection: addLayoverProjectionView(quantities, payrollAmount, {currency: cfg.currency})};
     }catch(error){
       console.error('layover calculate failed', error);
@@ -124,15 +131,16 @@ export function createLayoverEngine({
         id: input.id,
         createdDate: input.createdDate,
         base: input.base,
-        stations: input.stations,
+        name: input.name,
         start: input.start,
+        allowance: result.payrollAmount && Number.isFinite(Number(result.payrollAmount.amount)) ? Number(result.payrollAmount.amount) : null,
+        allowanceCurrency: result.payrollAmount?.currency ?? null,
         end: input.end,
         remarks: input.remarks,
         cashAmount: input.cashAmount,
         cashCurrency: input.cashCurrency,
         creditMins: input.creditMins,
         quantities: result.quantities,
-        payrollAmount: result.payrollAmount,
         stamp: stamp || ((row) => row)
       });
     }catch(error){
@@ -143,13 +151,13 @@ export function createLayoverEngine({
 
   function listSaved(){
     const trips = typeof readTrips === 'function' ? readTrips() : [];
-    return (trips || []).slice().sort((a, b) => String(b.start).localeCompare(String(a.start)));
+    return (trips || []).filter(Boolean).map(normalizeStoredTrip).sort((a, b) => String(b.start).localeCompare(String(a.start)));
   }
 
   function mainCards(nameOf){
     const cfg = currentSettings();
     return listSaved().map(trip => mainLayoverCard(trip, {
-      name: typeof nameOf === 'function' ? nameOf(trip) : trip.stations,
+      name: typeof nameOf === 'function' ? nameOf(trip) : trip.name,
       currency: cfg.currency,
       rate: cfg.rate
     }));
@@ -166,7 +174,7 @@ export function createLayoverEngine({
       const cfg = currentSettings();
       return detailsLayoverView(trip, {name, currency: cfg.currency, rate: cfg.rate});
     },
-    included: (entries, quantities) => includedEntriesView(entries, quantities),
+    included: (entries, quantities) => includedEntriesView(entries, quantities, currentSettings().deduct),
     pdfRows: (trips) => {
       const cfg = currentSettings();
       return pdfLayoverRows(trips, {currency: cfg.currency, rate: cfg.rate});

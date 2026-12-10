@@ -69,12 +69,13 @@ export function createActivityEngine({
       case'dualReceived':return isFlight(entry)?block:0;
       case'groundInstruction':return 0;
       case'stbyTime':return isStby(entry)&&entry?.onDuty&&entry?.offDuty?timeSpanMins(entry.onDuty,entry.offDuty):0;
-      case'credit':return policy.creditMinsForEntry(entry,allEntries);
+      case'credit':return policy.creditMinsForEntry(entry);
       case'totalDuty':return entryDutyMins(entry);
       default:return 0;
     }
   }
   function timeGroupFinalValue(entry,key,allEntries=null){
+    if(key==='credit')return policy.creditMinsForEntry(entry);
     if(key==='totalInstrument'){const value=Object.prototype.hasOwnProperty.call(entry||{},key)?entry[key]:entry?.logtenCustom?.totalInstrument;return numericTime(value)??0}
     if(!timeGroupKeys.has(key))return 0;
     if(key==='totalDuty'&&(controlledDuty(entry)||isManualFlight(entry)))return entryDutyMins(entry);
@@ -94,16 +95,13 @@ export function createActivityEngine({
     const flightMins=flight&&f?.off&&f?.on?timeSpanMins(f.off,f.on):0;
     const simulatorTime=sim?resolvedSimulatorTimeMins(f):0;
     const totalDuty=entryDutyMins(f);
-    const credit=policy.creditMinsForEntry({...f,dutyType,schedBlock,simulatorTime},allEntries);
+    const credit=policy.creditMinsForEntry({...f,dutyType});
     return{dutyType,schedBlock,block,airTime:flightMins,simulatorTime,totalDuty,credit};
   }
 
   return {
     creditPolicy:policy,
     isMoroccoCode:policy.isMoroccoCode,
-    qualifiesMoroccoNightCredit:policy.qualifiesMoroccoNightCredit,
-    flightCreditMins:policy.flightCreditMins,
-    dutyGetsMoroccoNightPremium:policy.dutyGetsMoroccoNightPremium,
     creditMinsForEntry:policy.creditMinsForEntry,
     positioningCashEligible:policy.positioningCashEligible,
     entryScheduleTotalMins,
