@@ -1,4 +1,55 @@
 import {normalizeStoredTrip} from './universal-payroll.mjs';
+import {contentHash} from './record-digest.mjs';
+
+export function settingsContentHash(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const {_settingsConfirmed,...settings}=value;
+  return contentHash(settings);
+}
+
+export function settingsAreConfirmed(value){
+  const hash=settingsContentHash(value);
+  return hash!==null&&value._settingsConfirmed===hash;
+}
+
+export function settingsReplicaHash(value){
+  return settingsContentHash(value);
+}
+
+function settingsObject(value){
+  return value&&typeof value==='object'&&!Array.isArray(value)?value:null;
+}
+
+function settingsCore(value){
+  const {_settingsConfirmed,profilePhotoData,profilePhotoUpdatedAt,...rest}=value;
+  return rest;
+}
+
+export function newerSettings(local,remote){
+  const left=settingsObject(local);
+  const right=settingsObject(remote);
+  if(!left)return right||{};
+  if(!right)return left;
+  const leftPhoto=String(left.profilePhotoUpdatedAt||'');
+  const rightPhoto=String(right.profilePhotoUpdatedAt||'');
+  const photoWinner=leftPhoto||rightPhoto
+    ?(leftPhoto>=rightPhoto?left:right)
+    :(right.profilePhotoData&&!left.profilePhotoData?right:left);
+  let winner=left;
+  if(settingsContentHash(settingsCore(left))!==settingsContentHash(settingsCore(right))){
+    const leftTime=String(left._updatedAt||'');
+    const rightTime=String(right._updatedAt||'');
+    if(leftTime!==rightTime)winner=rightTime>leftTime?right:left;
+    else if(settingsAreConfirmed(right)!==settingsAreConfirmed(left))winner=settingsAreConfirmed(right)?right:left;
+    else winner=right;
+  }
+  const photo={};
+  if(Object.hasOwn(photoWinner,'profilePhotoData')||photoWinner.profilePhotoUpdatedAt){
+    photo.profilePhotoData=photoWinner.profilePhotoData||'';
+    photo.profilePhotoUpdatedAt=photoWinner.profilePhotoUpdatedAt||'';
+  }
+  return {...winner,...photo};
+}
 
 export function ledgerTarget(kind,item,includeSource=true,syncSourceKey=()=> ''){
   const obj=item&&typeof item==='object'?item:null;
@@ -54,6 +105,7 @@ export function syncRecordKey(kind,row,syncSourceKey){
 export function newerSyncRecord(a,b,recordRevision){
   if(!a)return b;
   if(!b)return a;
+  if(contentHash(a)===contentHash(b))return a;
   const ta=String(a._updatedAt||'');
   const tb=String(b._updatedAt||'');
   if(ta!==tb)return ta>tb?a:b;
@@ -128,19 +180,8 @@ export function mergeUnifiedDatabases(localDatabase,remoteDatabase,deps){
     };
   }
   values[deps.PAY_MONTH_KEY]=months;
-  const localSettings=local.values[deps.APP_SETTINGS_KEY]||{};
-  const remoteSettings=remote.values[deps.APP_SETTINGS_KEY]||{};
-  const localPhotoRevision=String(localSettings.profilePhotoUpdatedAt||'');
-  const remotePhotoRevision=String(remoteSettings.profilePhotoUpdatedAt||'');
-  const photoWinner=localPhotoRevision||remotePhotoRevision
-    ?(localPhotoRevision>=remotePhotoRevision?localSettings:remoteSettings)
-    :(remoteSettings.profilePhotoData&&!localSettings.profilePhotoData?remoteSettings:localSettings);
-  values[deps.APP_SETTINGS_KEY]={
-    ...remoteSettings,
-    ...localSettings,
-    profilePhotoData:photoWinner.profilePhotoData||'',
-    profilePhotoUpdatedAt:photoWinner.profilePhotoUpdatedAt||''
-  };
+  values[deps.PAY_SETTINGS_KEY]=newerSettings(local.values[deps.PAY_SETTINGS_KEY]||{},remote.values[deps.PAY_SETTINGS_KEY]||{});
+  values[deps.APP_SETTINGS_KEY]=newerSettings(local.values[deps.APP_SETTINGS_KEY]||{},remote.values[deps.APP_SETTINGS_KEY]||{});
   values[deps.TRIPS_KEY]=mergeSyncCollection('trips',local.values[deps.TRIPS_KEY]||[],remote.values[deps.TRIPS_KEY]||[],ledger,deps).map(row=>normalizeStoredTrip(row));
   values[deps.EXPIRY_KEY]=mergeSyncCollection('expiry',local.values[deps.EXPIRY_KEY]||[],remote.values[deps.EXPIRY_KEY]||[],ledger,deps);
   return deps.normalizeOperationalDatabase({
@@ -168,7 +209,7 @@ export function recordMap(db,deps){
 }
 
 export function baseline(map,storedHash){
-  return Object.fromEntries([...map].map(([key,value])=>[key,{hash:storedHash(value),rev:0}]));
+  return Object.fromEntries([...map].map(([key,value])=>[key,{hash:storedHash(value,key),rev:0}]));
 }
 
 export function changesSince(map,state,storedHash){
@@ -191,6 +232,7 @@ export function setReceived(db,key,value,deps){
     const field=kind===deps.SYNC_LEDGER_KEY?'eventId':'id';
     if(value&&String(value[field])!==id)throw Error('Remote record identity mismatch: '+key);
     const index=rows.findIndex(row=>String(row[field])===id);
+    if(kind===deps.EXPIRY_KEY&&value&&index>=0&&rows[index]?.photoData&&!value.photoData)value={...value,photoData:rows[index].photoData};
     if(kind==='activity')deps.directory.replaceRow(rows,rows[index],value);
     if(index>=0){
       if(value==null)rows.splice(index,1);
@@ -204,7 +246,13 @@ export function setReceived(db,key,value,deps){
     else obj[id]=value;
   }else if([deps.APP_SETTINGS_KEY,deps.PAY_SETTINGS_KEY].includes(kind)&&id==='settings'){
     if(value==null)delete db.values[kind];
-    else db.values[kind]=value;
+    else{
+      const local=db.values[kind];
+      if(kind===deps.APP_SETTINGS_KEY&&local?.profilePhotoData&&!Object.hasOwn(value,'profilePhotoData')&&
+        (!value.profilePhotoUpdatedAt||value.profilePhotoUpdatedAt===local.profilePhotoUpdatedAt))
+        value={...value,profilePhotoData:local.profilePhotoData};
+      db.values[kind]=value;
+    }
   }else{
     throw Error('Unknown remote record: '+key);
   }
@@ -226,18 +274,26 @@ export function buildSyncCrossCheck(db,state,options){
   const known=state?.known||{};
   const mismatches=[];
   for(const key of new Set([...map.keys(),...Object.keys(known)])){
-    const actual=options.storedHash(map.get(key));
+    const value=map.get(key);
+    const actual=options.storedHash(value);
     const expected=known[key]?.hash??null;
-    if(actual!==expected)mismatches.push({key,summary:summarizeSyncMismatch(key,map.get(key),known[key],options)});
+    if(actual===expected)continue;
+    const [kind,id]=JSON.parse(key);
+    if(id==='settings'&&(kind===options.APP_SETTINGS_KEY||kind===options.PAY_SETTINGS_KEY)){
+      const wire=settingsReplicaHash(value);
+      if(wire===expected)continue;
+      if(options.storedHash(value)===expected)continue;
+      if(wire!==null&&options.storedHash({...value,_settingsConfirmed:wire})===expected)continue;
+    }
+    mismatches.push({key,summary:summarizeSyncMismatch(key,value,known[key],options)});
   }
-  const pendingLocal=changesSince(map,state||{known},options.storedHash);
   const sent=Object.keys(state?.sent||{});
   const conflicts=Object.keys(state?.conflicts||{});
-  const ok=!pendingLocal.length&&!sent.length&&!conflicts.length&&!mismatches.length;
+  const ok=!sent.length&&!conflicts.length&&!mismatches.length;
   return {
     ok,
     mismatchCount:mismatches.length,
-    pendingCount:pendingLocal.length,
+    pendingCount:mismatches.length,
     sentCount:sent.length,
     conflictCount:conflicts.length,
     summaries:[...new Set([
@@ -311,10 +367,28 @@ export function planRosterReconciliation({existing=[],incoming=[],today,allowDel
   return {updates,inserts,deletions,kept};
 }
 
+export function rosterOperationalSignature(row,hash=contentHash){
+  return hash({
+    date:row?.date||'',
+    dutyType:row?.dutyType||'',
+    flightNo:row?.flightNo||'',
+    dep:row?.dep||'',
+    arr:row?.arr||'',
+    schedOut:row?.schedOut||row?.std||'',
+    schedIn:row?.schedIn||row?.sta||'',
+    onDuty:row?.onDuty||'',
+    offDuty:row?.offDuty||'',
+    aerolineKey:row?.aerolineKey||'',
+    aerolineFlightLegId:row?.aerolineFlightLegId||''
+  });
+}
+
 export function resolveReplicatedActivity(left,right,{today,tombstoned=false,companyRoster=()=>false,hash}={}){
   if(tombstoned)return {winner:null,conflict:false,deleted:true};
   if(!left)return {winner:right||null,conflict:false,deleted:false};
   if(!right)return {winner:left,conflict:false,deleted:false};
+  const digest=hash||contentHash;
+  if(digest(left)===digest(right))return {winner:left,conflict:false,deleted:false};
   const pastManual=row=>rosterPeriod(row?.date,today)==='past'&&activityPilotModified(row);
   const leftPast=pastManual(left),rightPast=pastManual(right);
   if(leftPast!==rightPast)return {winner:leftPast?left:right,conflict:false,deleted:false};
@@ -327,6 +401,5 @@ export function resolveReplicatedActivity(left,right,{today,tombstoned=false,com
   if(leftTime!==rightTime)return {winner:leftTime>rightTime?left:right,conflict:false,deleted:false};
   const leftRev=Number(left._syncRev||0),rightRev=Number(right._syncRev||0);
   if(leftRev!==rightRev)return {winner:leftRev>rightRev?left:right,conflict:false,deleted:false};
-  if(!hash||hash(left)===hash(right))return {winner:left,conflict:false,deleted:false};
   return {winner:null,conflict:true,deleted:false};
 }

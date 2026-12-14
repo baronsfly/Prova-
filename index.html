@@ -27,13 +27,23 @@
         <p id="appTagline">PilotLog — your personal LogBook</p>
       </div>
     </div>
-    <span class="version-badge">18.34 · e4c4b8c43bb99564-5183c30</span>
+    <span class="version-badge">18.34 · c90fe746d6fc4d1c-5183c30</span>
   </div>
 </header>
 <div id="nexaBoot" role="status" aria-live="polite" aria-label="Loading NexA">
-  <img class="nexa-boot-mark" src="nexa-wordmark.png" alt="nexA">
+  <picture class="nexa-boot-picture">
+    <source media="(min-width: 700px)" srcset="nexa-splash-ipad.svg">
+    <img class="nexa-boot-mark" src="nexa-splash-phone.svg" alt="nexA">
+  </picture>
 </div>
 <main>
+<section id="todayView" class="hidden" aria-label="Today">
+  <div class="today-pager" id="todayPager">
+    <article class="today-page" id="todayPage0" data-today-offset="0"></article>
+    <article class="today-page" id="todayPage1" data-today-offset="1"></article>
+  </div>
+  <div class="today-dots" aria-hidden="true"><i data-today-dot="0" class="is-on"></i><i data-today-dot="1"></i></div>
+</section>
 <section id="dashboardView">
   <div class="section-title">Today Duty</div>
   <div class="card" id="dashboardTodayDuty"></div>
@@ -45,7 +55,7 @@
 </section>
 
 <section id="addView" class="hidden">
-  <div class="section-title" id="entryTitle">Add Duty / Activity</div>
+  <div class="section-title" id="entryTitle">Add Entry</div>
   <div class="card">
     <div id="activityTypePicker" class="hidden"><p>Choose activity type</p><div class="activity-type-options"><button type="button" class="secondary" data-new-activity="Flight">Flight</button><button type="button" class="secondary" data-new-activity="Simulator">Simulator</button><button type="button" class="secondary" data-new-activity="Standby">Standby</button><button type="button" class="secondary" data-new-activity="Positioning">Positioning</button><button type="button" class="secondary" data-new-activity="Ground Duty">Ground Duty</button><button type="button" class="secondary" data-new-activity="Day Off">Day Off</button><button type="button" class="secondary" data-new-activity="Sick Leave">Sick Leave</button><button type="button" class="secondary" data-new-activity="Annual Leave">Annual Leave</button><button type="button" class="secondary" data-new-activity="Other Leave">Other Leave</button></div></div>
     <form id="flightForm">
@@ -57,9 +67,11 @@
       <input type="hidden" id="seatPosition">
             <input type="hidden" id="ifr">
       <input type="hidden" id="pf">
-<div class="duty-management hidden"><label for="dutyTarget">Duty to correct</label><select id="dutyTarget"></select><span id="dutyState" role="status"></span></div><div class="entry-primary-grid"><div data-photo-cell="dutyTypeFlight"><label>Duty type</label><select id="dutyTypeFlight" aria-label="Type of Duty" title="Type of Duty"><option>Flight</option><option>Simulator</option><option>Standby</option><option>Positioning</option><option>Ground Duty</option><option>Day Off</option><option>Sick Leave</option><option>Annual Leave</option><option>Other Leave</option></select></div><div data-entry-field="groundDutyType" class="hidden"><label for="groundDutyType">Ground type</label><select id="groundDutyType" aria-label="Ground Duty type"><option>Ground Training</option><option>Office Duty</option><option>Management</option><option>Other Duty</option></select></div><div data-photo-cell="flightNo" data-entry-field="flightNo"><label>Flight number</label><div class="prefix-input"><span id="flightPrefixLabel">MAC</span><input id="flightNo" aria-label="Flight number" title="Flight number" placeholder="457" autocomplete="off"></div></div><div data-photo-cell="date"><label>Date (Zulu)</label><input id="date" aria-label="Date (Zulu)" title="Date (Zulu)" type="date" required></div><div data-photo-cell="type" data-entry-field="type"><label id="typeLabel">Aircraft type</label><input id="type" aria-label="Aircraft type" title="Aircraft type" placeholder="A320" data-upper list="aircraftTypeSuggestions" autocomplete="off"><datalist id="aircraftTypeSuggestions"></datalist></div><div data-photo-cell="reg" data-entry-field="reg"><label id="regLabel">Aircraft ID</label><div class="prefix-input"><span id="aircraftPrefixLabel">CN-NM</span><input id="reg" aria-label="Aircraft registration" title="Aircraft registration" maxlength="10" placeholder="Q" autocomplete="off"></div></div><div data-photo-cell="variant" data-entry-field="variant"><label>Aircraft Variant</label><input id="variant" aria-label="Aircraft variant" title="Aircraft variant" placeholder="A320-214" data-upper autocomplete="off"></div><div data-photo-cell="dep" data-entry-field="dep"><label id="depLabel">From — IATA/ICAO</label><input id="dep" aria-label="From" title="From" maxlength="20" placeholder="CMN" data-upper autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text"><div class="airport-info" id="depInfo"></div></div><div data-photo-cell="out" data-entry-field="out"><label>OUT (Z)</label><input id="out" aria-label="Actual OUT (Zulu)" title="Actual OUT (Zulu)" type="time"></div><div data-photo-cell="schedOut" data-entry-field="schedOut"><label id="schedOutLabel">Schedule OUT (Z)</label><input id="schedOut" aria-label="Scheduled departure (Zulu)" title="Scheduled departure (Zulu)" type="time"></div><div data-photo-cell="off" data-entry-field="off"><label>OFF / Take-off (Z)</label><input id="off" aria-label="Actual take-off (Zulu)" title="Actual take-off (Zulu)" type="time"></div><div data-photo-cell="arr" data-entry-field="arr"><label>To — IATA/ICAO</label><input id="arr" aria-label="To" title="To" maxlength="4" placeholder="BGY" data-upper autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text"><div class="airport-info" id="arrInfo"></div></div><div data-photo-cell="on" data-entry-field="on"><label>ON / Landing (Z)</label><input id="on" aria-label="Actual landing (Zulu)" title="Actual landing (Zulu)" type="time"></div><div data-photo-cell="schedIn" data-entry-field="schedIn"><label id="schedInLabel">Schedule IN (Z)</label><input id="schedIn" aria-label="Scheduled arrival (Zulu)" title="Scheduled arrival (Zulu)" type="time"></div><div data-photo-cell="in" data-entry-field="in"><label>IN (Z)</label><input id="in" aria-label="Actual IN (Zulu)" title="Actual IN (Zulu)" type="time"></div><div data-photo-cell="onDuty" data-entry-field="onDuty"><label id="onDutyLabel">On Duty (Z)</label><input id="onDuty" aria-label="Duty start (Zulu)" title="Duty start (Zulu)" type="time"><button type="button" class="secondary duty-control" id="dutyOnBtn">▶ DUTY ON</button><input id="dutyStartDate" type="date" aria-label="Duty start date" hidden></div><div data-photo-cell="offDuty" data-entry-field="offDuty"><label id="offDutyLabel">Off Duty (Z)</label><input id="offDuty" aria-label="Duty end (Zulu)" title="Duty end (Zulu)" type="time"><button type="button" class="secondary duty-control" id="dutyOffBtn">■ DUTY OFF</button><input id="dutyEndDate" type="date" aria-label="Duty end date" hidden></div></div>
+<div class="duty-management hidden"><label for="dutyTarget">Duty to correct</label><select id="dutyTarget"></select><span id="dutyState" role="status"></span></div><div class="entry-primary-grid"><div data-photo-cell="dutyTypeFlight"><label>Duty type</label><select id="dutyTypeFlight" aria-label="Type of Duty" title="Type of Duty"><option>Flight</option><option>Simulator</option><option>Standby</option><option>Positioning</option><option>Ground Duty</option><option>Day Off</option><option>Sick Leave</option><option>Annual Leave</option><option>Other Leave</option></select></div><div data-entry-field="groundDutyType" class="hidden"><label for="groundDutyType">Ground type</label><select id="groundDutyType" aria-label="Ground Duty type"><option>Ground Training</option><option>Office Duty</option><option>Management</option><option>Other Duty</option></select></div><div data-photo-cell="flightNo" data-entry-field="flightNo"><label>Flight number</label><div class="prefix-input"><span id="flightPrefixLabel">MAC</span><input id="flightNo" aria-label="Flight number" title="Flight number" placeholder="000" autocomplete="off"></div></div><div data-photo-cell="date"><label>Date (Zulu)</label><input id="date" aria-label="Date (Zulu)" title="Date (Zulu)" type="date" required></div><div data-photo-cell="type" data-entry-field="type"><label id="typeLabel">Aircraft type</label><input id="type" aria-label="Aircraft type" title="Aircraft type" placeholder="Aircraft type" data-upper list="aircraftTypeSuggestions" autocomplete="off"><datalist id="aircraftTypeSuggestions"></datalist></div><div data-photo-cell="reg" data-entry-field="reg"><label id="regLabel">Aircraft ID</label><div class="prefix-input"><span id="aircraftPrefixLabel">CN-NM</span><input id="reg" aria-label="Aircraft registration" title="Aircraft registration" maxlength="10" placeholder="Registration" autocomplete="off"></div></div><div data-photo-cell="variant" data-entry-field="variant"><label>Aircraft Variant</label><input id="variant" aria-label="Aircraft variant" title="Aircraft variant" placeholder="Aircraft variant" data-upper autocomplete="off"></div><div data-photo-cell="dep" data-entry-field="dep"><label id="depLabel">From — IATA/ICAO</label><input id="dep" aria-label="From" title="From" maxlength="20" placeholder="Departure" data-upper autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text"><div class="airport-info" id="depInfo"></div></div><div data-photo-cell="out" data-entry-field="out"><label>OUT (Z)</label><input id="out" aria-label="Actual OUT (Zulu)" title="Actual OUT (Zulu)" type="time"></div><div data-photo-cell="schedOut" data-entry-field="schedOut"><label id="schedOutLabel">Schedule OUT (Z)</label><input id="schedOut" aria-label="Scheduled departure (Zulu)" title="Scheduled departure (Zulu)" type="time"></div><div data-photo-cell="off" data-entry-field="off"><label>OFF / Take-off (Z)</label><input id="off" aria-label="Actual take-off (Zulu)" title="Actual take-off (Zulu)" type="time"></div><div data-photo-cell="arr" data-entry-field="arr"><label>To — IATA/ICAO</label><input id="arr" aria-label="To" title="To" maxlength="4" placeholder="Arrival" data-upper autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text"><div class="airport-info" id="arrInfo"></div></div><div data-photo-cell="on" data-entry-field="on"><label>ON / Landing (Z)</label><input id="on" aria-label="Actual landing (Zulu)" title="Actual landing (Zulu)" type="time"></div><div data-photo-cell="schedIn" data-entry-field="schedIn"><label id="schedInLabel">Schedule IN (Z)</label><input id="schedIn" aria-label="Scheduled arrival (Zulu)" title="Scheduled arrival (Zulu)" type="time"></div><div data-photo-cell="in" data-entry-field="in"><label>IN (Z)</label><input id="in" aria-label="Actual IN (Zulu)" title="Actual IN (Zulu)" type="time"></div><div data-photo-cell="onDuty" data-entry-field="onDuty"><label id="onDutyLabel">On Duty (Z)</label><input id="onDuty" aria-label="Duty start (Zulu)" title="Duty start (Zulu)" type="time"><button type="button" class="secondary duty-control" id="dutyOnBtn">▶ DUTY ON</button><input id="dutyStartDate" type="date" aria-label="Duty start date" hidden></div><div data-photo-cell="offDuty" data-entry-field="offDuty"><label id="offDutyLabel">Off Duty (Z)</label><input id="offDuty" aria-label="Duty end (Zulu)" title="Duty end (Zulu)" type="time"><button type="button" class="secondary duty-control" id="dutyOffBtn">■ DUTY OFF</button><input id="dutyEndDate" type="date" aria-label="Duty end date" hidden></div></div>
       <div class="section-title inner" id="breakdownTitle">Time groups</div>
       <div class="entry-time-rows" id="breakdownGrid">
+        <div data-time-group="schedBlock" data-entry-field="schedBlock"><label>Schedule Block</label><input id="schedBlockDisplay" readonly></div>
+        <div data-time-group="block" data-entry-field="block"><label>Block</label><input id="blockDisplay" type="time" step="60"></div>
         <div data-time-group="totalFlightTime"><label>Total Flight Time</label><input id="totalFlightTimeDisplay" type="time" step="60"></div>
         <div data-time-group="multiPilot"><label>Multi-pilot</label><input id="multiPilotDisplay" type="time" step="60"></div>
         <div data-time-group="pic"><label>PIC</label><input id="picDisplay" type="time" step="60"></div>
@@ -96,10 +108,10 @@
         
       </div>
 
-      <div class="entry-crew-rows"><div data-entry-field="picName"><label>PIC</label><input id="picName" placeholder="CAPTAIN NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="sicName"><label>SIC</label><input id="sicName" placeholder="FIRST OFFICER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div>
+      <div class="entry-crew-rows"><div data-entry-field="picName"><label>PIC</label><input id="picName" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="sicName"><label>SIC</label><input id="sicName" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div>
           
-          <div data-entry-field="instructorName"><label>Instructor</label><input id="instructorName" placeholder="INSTRUCTOR NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="soName"><label>SO Name</label><input id="soName" placeholder="SECOND OFFICER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="purserName"><label>Purser</label><input id="purserName" placeholder="PURSER NAME" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant1Name"><label>Cabin Crew 1</label><input id="attendant1Name" placeholder="ATTENDANT 1" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant2Name"><label>Cabin Crew 2</label><input id="attendant2Name" placeholder="ATTENDANT 2" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant3Name"><label>Cabin Crew 3</label><input id="attendant3Name" placeholder="ATTENDANT 3" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div></div><div class="entry-fuel-rows"><div data-pay-field="distance" id="payDistanceRow" class="hidden"><label>Distance</label><output id="payDistanceDisplay">—</output><button class="secondary" type="button" id="payDistanceOverride">Override</button><input id="distanceNm" type="hidden"></div><div data-entry-field="pax"><label>PAX</label><input id="pax" type="number" min="0" step="1"></div><div data-entry-field="fuelAboard"><label>Fuel Aboard</label><input id="fuelAboard" type="number" min="0" step="0.1"></div><div data-entry-field="fuelBurned"><label>Fuel Burned</label><input id="fuelBurned" type="number" min="0" step="0.1"></div><div data-entry-field="fuelMinimum"><label>Minimum Fuel</label><input id="fuelMinimum" type="number" min="0" step="0.1"></div></div><div class="full" id="remarksWrap"><label>Remarks</label><textarea id="remarks"></textarea></div>
-      <div data-entry-field="trainerType" class="hidden"><label>Ground role</label><select id="trainerTypeInput"><option value="">—</option><option value="GI">Instructor (GI)</option><option value="SOD">SOD / Office</option><option value="TNE">Trainee (TNE)</option></select></div><details class="entry-additional"><summary>Additional details</summary><div class="entry-extra-grid"><div><label>Source</label><input id="entrySourceDisplay" readonly value="Manual"></div><div data-entry-field="courseType" class="hidden"><label>Course type</label><input id="courseType" placeholder="GRT MOD 3 / CRM / SEP..." data-upper></div><div data-entry-field="schedBlock"><label>Schedule Block</label><input id="schedBlockDisplay" readonly></div><div data-entry-field="block"><label>Block</label><input id="blockDisplay" type="time" step="60"></div></div></details><div class="totals" id="calcPreview">Schedule Block 0:00 • Actual Block 0:00 • Flight 0:00 • Credit 0:00</div>
+          <div data-entry-field="instructorName"><label>Instructor</label><input id="instructorName" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="soName"><label>SO Name</label><input id="soName" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="purserName"><label>Purser</label><input id="purserName" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant1Name"><label>Cabin Crew 1</label><input id="attendant1Name" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant2Name"><label>Cabin Crew 2</label><input id="attendant2Name" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div><div data-entry-field="attendant3Name"><label>Cabin Crew 3</label><input id="attendant3Name" placeholder="Name" data-upper autocorrect="off" spellcheck="false" autocomplete="off"></div></div><div class="entry-fuel-rows"><div data-pay-field="distance" id="payDistanceRow" class="hidden"><label>Distance</label><output id="payDistanceDisplay">—</output><button class="secondary" type="button" id="payDistanceOverride">Override</button><input id="distanceNm" type="hidden"></div><div data-entry-field="pax"><label>PAX</label><input id="pax" type="number" min="0" step="1"></div><div data-entry-field="fuelAboard"><label>Fuel Aboard</label><input id="fuelAboard" type="number" min="0" step="0.1"></div><div data-entry-field="fuelBurned"><label>Fuel Burned</label><input id="fuelBurned" type="number" min="0" step="0.1"></div><div data-entry-field="fuelMinimum"><label>Minimum Fuel</label><input id="fuelMinimum" type="number" min="0" step="0.1"></div></div><div class="full" id="remarksWrap"><label>Remarks</label><textarea id="remarks"></textarea></div>
+      <div data-entry-field="trainerType" class="hidden"><label>Ground role</label><select id="trainerTypeInput"><option value="">—</option><option value="GI">Instructor (GI)</option><option value="SOD">SOD / Office</option><option value="TNE">Trainee (TNE)</option></select></div><details class="entry-additional"><summary>Additional details</summary><div class="entry-extra-grid"><div><label>Source</label><input id="entrySourceDisplay" readonly value="Manual"></div><div data-entry-field="courseType" class="hidden"><label>Course type</label><input id="courseType" placeholder="Course type" data-upper></div></div></details><div class="totals" id="calcPreview">Schedule Block 0:00 • Actual Block 0:00 • Flight 0:00 • Credit 0:00</div>
       <div class="hint" id="nightStatus">Night time uses airport coordinates, solar ephemerides and the OUT–IN interval.</div>
       <div class="entry-capture-row"><button class="secondary hidden" type="button" id="acarsImportBtn">ACARS FLT LOG</button><button class="secondary hidden" type="button" id="completeEntryScreenshot">📷 entry</button></div>
       <div class="actions"><button class="secondary hidden" type="button" id="entryBackBtn">← Back</button><span class="small" id="coreIdDisplay"></span><button class="danger" type="button" id="entryDeleteBtn">Delete activity</button><button class="primary lock-button" type="button" id="lockEntryBtn">🔒 Lock</button><button class="danger hidden" type="button" id="entryRosterDeleteBtn">Delete duty</button><button class="secondary" type="button" id="returnFlight">Return Flight</button></div>
@@ -111,7 +123,7 @@
 <section id="flightsView" class="hidden">
   <div class="view-toolbar logbook-toolbar">
     <div class="logbook-toolbar-actions"><button class="secondary" id="lockAllEntriesBtn" type="button">🔒 Lock all entries</button></div>
-    <button class="primary view-add-btn" id="logbookAddBtn" aria-expanded="false" type="button">＋ Add Flight</button>
+    <button class="primary view-add-btn" id="logbookAddBtn" aria-expanded="false" type="button">＋ Add Entry</button>
   </div>
 </div>
   <div class="card spaced logbook-search-card">
@@ -130,8 +142,6 @@
       <label>When<select id="rosterAlarmMode"><option value="reporting">Before reporting time</option><option value="manual">Manual time, layover zone</option></select></label>
       <label>Minutes before report<input id="rosterAlarmLead" type="number" min="0" max="720" step="5" value="90"></label>
       <label>Manual time<input id="rosterAlarmManual" type="time" value="05:30"></label>
-      <label class="check-option"><input id="rosterAlarmSecond" type="checkbox"> Second alarm</label>
-      <label>Second, minutes before report<input id="rosterAlarmSecondLead" type="number" min="0" max="720" step="5" value="150"></label>
       <div class="roster-alarm-actions">
         <button class="primary" type="button" id="rosterAlarmProgramFlight">This flight</button>
         <button class="secondary" type="button" id="rosterAlarmProgram">All month</button>
@@ -326,62 +336,96 @@
 <section id="settingsView" class="hidden" aria-label="Settings">
   <form id="appSettingsForm">
     <details class="settings-group" name="pilotlog-settings" data-settings-group="account">
-      <summary>Account Settings</summary>
+      <summary>Account</summary>
       <div class="card form-grid">
         <div class="full profile-photo-setting">
           <button id="profilePhotoButton" class="profile-photo-preview" type="button" aria-label="Choose profile photo"><img id="profilePhotoPreview" class="hidden" alt=""><span id="profilePhotoFallback">PilotLog logo</span></button>
           <input id="profilePhotoInput" type="file" accept="image/*" class="hidden">
         </div>
-        <div><label for="setProfileName">Name Surname</label><input id="setProfileName" autocomplete="name"></div>
-    <div><label>Your role</label><select id="setProfileRole"><option>Captain</option><option>First Officer</option><option>Senior Cabin Crew</option><option>Cabin Crew</option></select></div>
+        <div><label for="setProfileName">Name Surname</label><input id="setProfileName" autocomplete="name" placeholder="Name and Surname"></div>
+        <div><label>Your role</label><select id="setProfileRole"><option>Captain</option><option>First Officer</option><option>Senior Cabin Crew</option><option>Cabin Crew</option></select></div>
+        <div><label for="setAirline">Airline</label><input id="setAirline" maxlength="4" data-upper placeholder="ICAO"></div>
+        <div><label for="setHomeBase">Base</label><input id="setHomeBase" maxlength="4" data-upper></div>
+        <div class="full payroll-checks">
+          <label class="check-option"><input id="setFnManager" type="checkbox"> Manager</label>
+          <label class="check-option"><input id="setFnTrainer" type="checkbox"> Trainer</label>
+          <label class="check-option"><input id="setFnOffice" type="checkbox"> Office</label>
+          <label class="check-option"><input id="setFnCustom" type="checkbox"> Custom Function</label>
+        </div>
+        <div class="full" id="setCustomFunctionWrap"><label for="setCustomFunctionName">Custom function name</label><input id="setCustomFunctionName"></div>
         <div class="full"><label for="cloudEmail">Email</label><input id="cloudEmail" type="email" autocomplete="email" placeholder="your@email.com"></div>
         <div class="full"><label for="cloudPassword">Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Password"></div>
-        <div class="actions"><button class="primary" id="cloudSignInBtn" type="button">Sign in</button><button class="secondary" id="cloudRecoverBtn" type="button">Forgot password</button><button class="secondary" type="submit">Save profile</button></div>
+        <div class="actions"><button class="primary" id="cloudSignInBtn" type="button">Sign in</button><button class="secondary" id="cloudSignUpBtn" type="button">Sign up</button><button class="secondary" id="cloudRecoverBtn" type="button">Forgot password</button></div>
       </div>
     </details>
     <details class="settings-group" name="pilotlog-settings" data-settings-group="app">
       <summary>App Settings</summary>
       <div class="card form-grid">
-    <div><label for="setAirportFormat">Airport format</label><select id="setAirportFormat"><option value="IATA">IATA</option><option value="ICAO">ICAO</option></select></div>
-    <div class="full duty-timing-settings">
-      <label>Duty timing (minutes)</label>
-      <div class="hint">Flight / Simulator / Ground course — before report and checkout after arrival. Positioning is unchanged.</div>
-      <div class="duty-timing-grid">
-        <span></span><span>Before</span><span>Checkout</span>
-        <span>Flight</span><input id="setDutyBeforeFlight" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutFlight" type="number" min="0" max="1440" step="5">
-        <span>Simulator</span><input id="setDutyBeforeSimulator" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutSimulator" type="number" min="0" max="1440" step="5">
-        <span>Ground course</span><input id="setDutyBeforeGround" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutGround" type="number" min="0" max="1440" step="5">
-      </div>
-    </div>
-    <div class="full"><label class="check-option"><input id="setShowLayoversOnCalendar" type="checkbox" checked> Layover on calendar</label></div>
+        <div><label for="setAirportFormat">Airport format</label><select id="setAirportFormat"><option value="IATA">IATA</option><option value="ICAO">ICAO</option></select></div>
         <div><label for="setDurationFormat">Duration format</label><select id="setDurationFormat"><option value="clock">HH:MM</option><option value="decimal">Decimal hours</option></select></div>
         <div><label for="setDateFormat">Date format</label><select id="setDateFormat"><option value="short">DD/MM/YY</option><option value="day-first">DD/MM/YYYY</option><option value="month-first">MM/DD/YYYY</option><option value="iso">YYYY-MM-DD</option></select></div>
       </div>
-  <details class="card" id="activityLabelsPanel"><summary>Activity labels &amp; codes</summary>
-    <p class="hint">Rename menu labels, company codes and colors. Internal types and stored data stay unchanged.</p>
-    <div id="activityLabelsEditor" class="form-grid"></div>
-  </details>
-      <details class="card" id="logbookSettingsPanel">
-        <summary>Logbook Settings</summary>
-        <label for="setLogbookAuthority">Regulatory profile</label>
-        <select id="setLogbookAuthority"><option>EASA</option><option value="GCAA">UAE GCAA</option><option>FAA</option></select>
-        <label class="check-option"><input id="setLogbookShowIcao" type="checkbox" checked> Show ICAO type designators</label>
-      <details>
-      <summary>Regulatory references</summary>
-      <ul>
-        <li><a href="https://www.easa.europa.eu/en/downloads/115485/en#page=133" target="_blank" rel="noopener noreferrer">EASA AMC1 FCL.050</a></li>
-        <li><a href="https://www.gcaa.gov.ae/en/epublication/EPublications/Civil%20Aviation%20Regulations%20%28CARs%29/CAR%20II%20-%20LICENSING%20AND%20TRAINING%20ORGANISATION%20REGULATIONS/CAR-FCL%20FLIGHT%20CREW%20LICENSING%20-%20ISSUE05.pdf#page=44" target="_blank" rel="noopener noreferrer">UAE GCAA CAR-FCL AMC1 FCL.050</a></li>
-        <li><a href="https://www.icao.int/operational-safety/doc-8643-aircraft-type-designators" target="_blank" rel="noopener noreferrer">ICAO Doc 8643</a></li>
-        <li><a href="https://www.ecfr.gov/current/title-14/section-61.51#p-61.51(b)(1)(iv)" target="_blank" rel="noopener noreferrer">FAA 14 CFR § 61.51(b)(1)(iv)</a></li>
-      </ul>
-    </details>
-      </details>
-      <div class="actions"><button class="primary" type="submit">Save App Settings</button></div>
     </details>
   </form>
-  <details class="settings-group" name="pilotlog-settings" data-settings-group="time-groups">
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="roster">
+    <summary>Roster Settings</summary>
+    <div class="card form-grid">
+      <div class="full duty-timing-settings">
+        <label>Reporting Time</label>
+        <div class="duty-timing-grid">
+          <span></span><span>Before</span><span>Checkout</span>
+          <span>Flight</span><input id="setDutyBeforeFlight" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutFlight" type="number" min="0" max="1440" step="5">
+          <span>Simulator</span><input id="setDutyBeforeSimulator" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutSimulator" type="number" min="0" max="1440" step="5">
+          <span>Ground Course</span><input id="setDutyBeforeGround" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutGround" type="number" min="0" max="1440" step="5">
+          <span>Positioning</span><input id="setDutyBeforePositioning" type="number" min="0" max="1440" step="5"><input id="setDutyCheckoutPositioning" type="number" min="0" max="1440" step="5">
+        </div>
+      </div>
+      <div class="full today-briefing-settings">
+        <label>Today briefing</label>
+        <div class="duty-timing-grid">
+          <span></span><span>Wake</span><span>Leave</span>
+          <span>Home</span><input id="setTodayHomeWake" type="number" min="0" max="1440" step="5" aria-label="Home wake minutes before report"><input id="setTodayHomeLeave" type="number" min="0" max="1440" step="5" aria-label="Home leave minutes before report">
+          <span>Hotel</span><input id="setTodayHotelWake" type="number" min="0" max="1440" step="5" aria-label="Hotel wake minutes before report"><input id="setTodayHotelLeave" type="number" min="0" max="1440" step="5" aria-label="Hotel leave minutes before report">
+        </div>
+        <p class="hint">Minutes before reporting time. Phone Today shows local clocks only and does not write Core.</p>
+      </div>
+      <div class="full"><label class="check-option"><input id="setShowLayoversOnCalendar" type="checkbox" checked> Layover on calendar</label></div>
+    </div>
+    <details class="card" id="activityLabelsPanel"><summary>Activity labels &amp; codes</summary>
+      <p class="hint">Rename menu labels, company codes and colors. Internal types and stored data stay unchanged.</p>
+      <div id="activityLabelsEditor" class="form-grid"></div>
+    </details>
+    <details class="card" id="logbookSettingsPanel">
+      <summary>Logbook Legislation</summary>
+      <label for="setLogbookAuthority">Regulatory profile</label>
+      <select id="setLogbookAuthority"><option>EASA</option><option value="GCAA">UAE GCAA</option><option>FAA</option><option value="DGCA">Morocco — DGCA</option></select>
+    </details>
+    <details class="card">
+      <summary>Flight &amp; Duty Time Limitations</summary>
+      <label for="setFtlAuthority">Applicable Authority</label>
+      <select id="setFtlAuthority"><option>EASA</option><option>GCAA</option><option>DGCA</option></select>
+      <p class="hint">EASA limits are calculated. GCAA and DGCA are stored for the forthcoming regulatory database.</p>
+    </details>
+  </details>
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="logbook">
+    <summary>Logbook</summary>
+    <div class="card form-grid">
+      <div><label for="setAircraftPrefix">Aircraft Registration Prefix</label><input id="setAircraftPrefix" maxlength="10" data-upper></div>
+      <div><label for="setFlightPrefix">Flight Number Prefix</label><input id="setFlightPrefix" maxlength="6" data-upper></div>
+      <div class="full"><label class="check-option"><input id="setShowPax" type="checkbox"> PAX</label></div>
+      <div class="full"><label class="check-option"><input id="setShowFuel" type="checkbox"> Fuel</label></div>
+      <div class="full" id="entryCrewDisplaySettings">
+        <label>Crew members</label>
+        <label class="check-option"><input id="setCrewInstructor" type="checkbox" data-entry-crew="instructorName"> Instructor</label>
+        <label class="check-option"><input id="setCrewSo" type="checkbox" data-entry-crew="soName"> SO Name</label>
+        <label class="check-option"><input id="setCrewPurser" type="checkbox" data-entry-crew="purserName"> Purser</label>
+        <label class="check-option"><input id="setCrewAttendant1" type="checkbox" data-entry-crew="attendant1Name"> Cabin Crew 1</label>
+        <label class="check-option"><input id="setCrewAttendant2" type="checkbox" data-entry-crew="attendant2Name"> Cabin Crew 2</label>
+        <label class="check-option"><input id="setCrewAttendant3" type="checkbox" data-entry-crew="attendant3Name"> Cabin Crew 3</label>
+      </div>
+    </div>
+  <details class="card time-group-settings-card">
     <summary>Time Group Settings</summary>
-  <div class="card time-group-settings-card">
     <div class="hint">No option is selected by default. Auto Sync uses the approved rule for that group and applies to past activities too. A manually saved value always has priority.</div>
     <div class="time-group-table-wrap">
       <table class="time-group-table">
@@ -389,8 +433,7 @@
         <tbody id="timeGroupSettingsBody"></tbody>
       </table>
     </div>
-    <div class="actions"><button class="primary" id="saveTimeGroupSettings" type="button">Save Time Groups</button></div>
-  </div>
+  </details>
   </details>
 <details class="settings-group" name="pilotlog-settings" data-settings-group="import-export"><summary>Import / Export</summary>
 <details class="settings-submenu"><summary>Import</summary>
@@ -504,70 +547,55 @@
 </details>
 
 </details>
-  <details class="settings-group" name="pilotlog-settings" data-settings-group="credit-hours">
-    <summary>Credit Hours</summary>
-    <div class="card"><form id="creditHoursForm">
-      <p class="hint">Credit Hours assigns the saved Credit. Payroll amounts stay in Payroll. Nothing here is selected until you choose it.</p>
-      <h3>Flight</h3>
-      <label>Calculation Basis<select id="chFlightBasis"><option value="">Choose basis</option><option value="scheduledBlock">Scheduled Block</option><option value="actualBlock">Actual Block</option><option value="airTime">Air Time</option></select></label>
-      <label class="check-option"><input id="chFlightRounding" type="checkbox"> Rounding</label>
-      <div id="chFlightRoundingFields">
-        <label>Direction<select id="chFlightDirection"><option value="">Choose direction</option><option value="up">Round up to the next</option><option value="down">Round down to the previous</option></select></label>
-        <label>Minutes<input id="chFlightMinutes" type="number" min="1" step="1" inputmode="numeric"></label>
-      </div>
-      <h3>Additional Credit</h3>
-      <label class="check-option"><input id="chAdditional" type="checkbox"> Enable Additional Credit</label>
-      <div id="chAdditionalFields">
-        <label>Additional Credit (%)<input id="chAdditionalPercent" type="number" min="0" step="0.01" inputmode="decimal"></label>
-        <label>Applicable to departures from<select id="chAdditionalScope"><option value="">Choose</option><option value="all">All Airports</option><option value="countries">Selected Countries</option><option value="airports">Selected Airports</option></select></label>
-        <label>Countries<input id="chAdditionalCountries" placeholder="MA, FR"></label>
-        <label>Airports<input id="chAdditionalAirports" placeholder="CMN, CDG"></label>
-        <label class="check-option"><input id="chAdditionalTime" type="checkbox"> Departure Time Restriction</label>
-        <label>From (UTC)<input id="chAdditionalFrom" type="time"></label>
-        <label>Until (UTC)<input id="chAdditionalUntil" type="time"></label>
-      </div>
-      <h3>Simulator</h3>
-      <div id="chSimulatorRoles"></div>
-      <h3>Positioning</h3>
-      <label>Calculation Basis<select id="chPositionBasis"><option value="">Choose basis</option><option value="scheduledBlock">Scheduled Block</option><option value="actualBlock">Actual Block</option><option value="airTime">Air Time</option><option value="fixed">Fixed Credit</option></select></label>
-      <label class="check-option"><input id="chPositionRounding" type="checkbox"> Rounding</label>
-      <label>Direction<select id="chPositionDirection"><option value="">Choose direction</option><option value="up">Round up to the next</option><option value="down">Round down to the previous</option></select></label>
-      <label>Minutes<input id="chPositionMinutes" type="number" min="1" step="1" inputmode="numeric"></label>
-      <label>Credit per sector (HH:MM)<input id="chPositionFixed" placeholder="0:00"></label>
-      <h3>Standby</h3>
-      <label>Calculation Basis<select id="chStandbyBasis"><option value="">Choose basis</option><option value="duration">Standby Duration</option><option value="percentage">Percentage of Standby Duration</option><option value="fixed">Fixed Credit</option></select></label>
-      <label>Credit Percentage<input id="chStandbyPercent" type="number" min="0" step="0.01" inputmode="decimal"></label>
-      <label>Credit per Standby (HH:MM)<input id="chStandbyFixed" placeholder="0:00"></label>
-      <h3>Ground Duty</h3>
-      <div id="chGroundDuties"></div>
-      <div class="actions"><button class="primary" type="submit">Save Credit Hours</button></div>
-    </form></div>
-  </details>
   <details class="settings-group" name="pilotlog-settings" data-settings-group="payroll">
     <summary>Payroll</summary>
   <div class="card"><form id="paySettingsForm">
     <div id="payProfilePark" class="hidden">
       <div id="payProfileBasics" class="pay-profile-basics">
-        <div><label for="setHomeBase">Home base</label><input id="setHomeBase" maxlength="4" placeholder="CMN" data-upper></div>
         <div id="payCurrencies" class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div>
-        <div><label for="setFlightPrefix">Flight number prefix</label><input id="setFlightPrefix" maxlength="6" placeholder="MAC" data-upper></div>
-        <div><label for="setAircraftPrefix">Aircraft id prefix</label><input id="setAircraftPrefix" maxlength="10" placeholder="CN-NM" data-upper></div>
+      </div>
+    </div>
+    <div id="payCreditPark" class="hidden">
+      <div id="creditHoursForm">
+        <label>Calculation Basis<select id="chFlightBasis"><option value="">Choose basis</option><option value="scheduledBlock">Scheduled Time</option><option value="actualBlock">Block Time</option><option value="airTime">Air Time</option><option value="creditHours">Credit Hours</option></select></label>
+        <label class="check-option"><input id="chFlightRounding" type="checkbox"> Rounding</label>
+        <div id="chFlightRoundingFields">
+          <label>Rounding Direction<select id="chFlightDirection"><option value="">Choose direction</option><option value="up">Round up to the next</option><option value="down">Round down to the previous</option></select></label>
+          <label>Rounding Minutes<input id="chFlightMinutes" type="number" min="1" step="1" inputmode="numeric"></label>
+        </div>
+        <div id="chSimulatorRoles"></div>
+        <label>Calculation Basis<select id="chPositionBasis"><option value="">Choose basis</option><option value="scheduledBlock">Scheduled Time</option><option value="actualBlock">Block Time</option><option value="airTime">Air Time</option><option value="fixed">Fixed Credit</option></select></label>
+        <label class="check-option"><input id="chPositionRounding" type="checkbox"> Rounding</label>
+        <label>Direction<select id="chPositionDirection"><option value="">Choose direction</option><option value="up">Round up to the next</option><option value="down">Round down to the previous</option></select></label>
+        <label>Minutes<input id="chPositionMinutes" type="number" min="1" step="1" inputmode="numeric"></label>
+        <label>Credit per sector (HH:MM)<input id="chPositionFixed" placeholder="0:00"></label>
+        <div id="chStandbyHome"></div>
+        <div id="chStandbyAirport"></div>
+        <div id="chGroundDuties"></div>
+        <label class="check-option"><input id="chAdditional" type="checkbox"> Company Night Window</label>
+        <div id="chAdditionalFields">
+          <label>Time Zone Reference<select id="chNightTz"><option value="utcOffset">Fixed UTC Offset</option><option value="departure">Departure Airport</option><option value="arrival">Arrival Airport</option></select></label>
+          <label>Fixed UTC Offset<input id="chNightUtc" type="number" min="-12" max="12" step="1" value="0"></label>
+          <label>From<input id="chAdditionalFrom" type="time"></label>
+          <label>To<input id="chAdditionalUntil" type="time"></label>
+          <label>Percentage<input id="chAdditionalPercent" type="number" min="0" step="0.01" inputmode="decimal"></label>
+          <label>Application Rule<select id="chNightRule"><option value="">Choose</option><option value="timeWithin">Time Within Window</option><option value="departureWithin">Departure Within Window</option><option value="arrivalWithin">Arrival Within Window</option></select></label>
+          <label class="check-option"><input id="chNightReturn" type="checkbox"> Include Return Sector</label>
+          <label>Applicable to departures from<select id="chAdditionalScope"><option value="">Choose</option><option value="all">All Airports</option><option value="countries">Selected Countries</option><option value="airports">Selected Airports</option></select></label>
+          <label>Countries<input id="chAdditionalCountries" placeholder="MA, FR"></label>
+          <label>Airports<input id="chAdditionalAirports" placeholder="CMN, CDG"></label>
+        </div>
       </div>
     </div>
     <div id="payNightPark" class="hidden">
-      <div id="payNightFields" class="pay-night-fields">
-        <div class="pay-inline">
-          <div><label for="setNightStart">Night window</label><div class="night-window"><input id="setNightStart" type="time" required value="18:00"> <span>–</span> <input aria-label="Night window end" id="setNightEnd" type="time" required value="05:00"></div></div>
-          <div><label for="setNightPremiumPct">Night credit premium (%)</label><input id="setNightPremiumPct" type="number" min="0" max="1000" step="0.01" required value="50"></div>
-        </div>
-      </div>
+      <div id="payNightFields" class="pay-night-fields"></div>
     </div>
     <div id="payrollConfigurator"></div>
     <div class="payroll-checks" id="nexapayPrivacy">
       <label class="check-option"><input type="checkbox" id="nexapayIncludeFixed" checked> Include Fixed Salary amounts</label>
       <label class="check-option"><input type="checkbox" id="nexapayIncludeTax" checked> Include Tax Rates</label>
     </div>
-    <div class="actions"><button class="primary" type="submit">Save payroll</button><button class="secondary" type="button" id="payrollConfigExport">Export .nexapay</button><label class="filebtn secondary" for="payrollConfigImport">Import .nexapay</label><input id="payrollConfigImport" class="hidden" type="file" accept=".nexapay,application/json,.json"></div>
+    <div class="actions"><button class="secondary" type="button" id="payrollConfigExport">Export .nexapay</button><label class="filebtn secondary" for="payrollConfigImport">Import .nexapay</label><input id="payrollConfigImport" class="hidden" type="file" accept=".nexapay,application/json,.json"></div>
     <div class="hint">Published route distances are saved in this configuration and sync with this account. Importing a configuration never changes a frozen month. .nexapay never exports profile, roster, logbook, payslips or layover records.</div>
   </form></div>
   </details>
@@ -595,9 +623,20 @@
   </div>
   </details>
 
+  <details class="settings-group" name="pilotlog-settings" data-settings-group="notifications">
+    <summary>Notifications</summary>
+    <div class="card form-grid">
+      <div class="full"><label class="check-option"><input id="setNotifyExpiry" type="checkbox"> Expiry Reminder</label>
+        <label>Minutes before<input id="setNotifyExpiryLead" type="number" min="0" max="43200" step="60" value="10080"></label></div>
+      <div class="full"><label class="check-option"><input id="setNotifyFtl" type="checkbox"> Flight &amp; Duty Time Limits</label></div>
+      <div class="full"><label class="check-option"><input id="setNotifySync" type="checkbox"> Sync Errors</label></div>
+      <p class="hint">Reporting Time and Standby Reminder stay in Roster. These switches store preference only until the matching channel is connected.</p>
+    </div>
+  </details>
     <details class="settings-group" name="pilotlog-settings" data-settings-group="about">
     <summary>About</summary>
-    <details class="settings-submenu"><summary>Acknowledgements &amp; Licenses</summary>
+    <div class="card"><p>Version <span id="aboutVersion">18.3(122026)</span></p></div>
+    <details class="settings-submenu"><summary>Acknowledgements</summary>
       <div class="card"><p>NexA gratefully acknowledges the developers, open-source communities and technology providers whose work contributes to the development and operation of this application.</p><p>We believe that acknowledging the contributions of others is not only a licensing requirement, but also a fundamental principle of integrity, transparency and professional respect.</p><p>All third-party technologies remain the property of their respective copyright holders.</p><h3>Application Libraries &amp; Technologies</h3><p><strong>Supabase</strong> — Cloud database, authentication and synchronization · Supabase</p><p><strong>PostgreSQL</strong> — Database technology underlying Supabase · PostgreSQL Global Development Group · PostgreSQL License</p><p><strong>Electron</strong> — Desktop application · Electron project and contributors · MIT</p><p><strong>Chromium</strong> — Browser engine bundled with Electron · Chromium project and contributors · BSD-3-Clause main license plus bundled third-party licenses</p><p><strong>Node.js</strong> — Runtime bundled with Electron · Node.js project and contributors · MIT plus bundled third-party licenses</p><p><strong>IndexedDB</strong> — Local WebApp persistence · W3C / web platform contributors · Web API; W3C specification document license, not a bundled package license</p><p><strong>PDF.js</strong> — PDF rendering · PDF.js contributors</p><p><strong>Tesseract.js</strong> — Document OCR · Tesseract.js contributors</p><p><strong>Natural Earth</strong> — ADS-B Desktop basemap. Natural Earth HYP_LR_SR_OB_DR v2.0.0 (hypsometric tints, shaded relief, ocean bottom and drainages), converted from the supplied TIFF to a 5400 × 2700 overview and on-demand detail tiles at the original 16,200 × 8,100 resolution. Bundled locally; no fees, account, network request or additional library. · Tom Patterson, Nathaniel Vaughn Kelso and contributors · Public domain. Attribution optional.</p><p><strong>adsb.lol</strong> — Upstream open historical aircraft traces used by Desktop ADS-B through adsb.aero. · adsb.lol contributors · ODbL 1.0 historical database</p><p><strong>adsb.aero</strong> — Desktop-only historical lookup over HTTPS on flight selection. Sends aircraft registration and a UTC departure window; no account, key, bundled dependency or background polling. · adsb.aero project · Public read-only API; upstream historical data ODbL 1.0</p><p><strong>mwgg/Airports</strong> — Existing airport source. Desktop downloads its listing only when the user updates the airports used in the logbook and stores just those airports in the existing local cache. No account, fees or flight data in the request. · mwgg and contributors · MIT</p><p><strong>OpenFreeMap Liberty</strong> — Online Desktop ADS-B basemap. HTTPS tile requests disclose the viewed map area and ordinary connection metadata. No route geometry or flight identity is sent to the map host. No subscription or API key. · OpenFreeMap, OpenMapTiles and OpenStreetMap contributors · Free public tiles under service terms; OpenStreetMap data under ODbL</p><p><strong>MapLibre GL JS 6.21.0</strong> — Bundled WebGL renderer and module worker in NexA Desktop. · MapLibre contributors · BSD 3-Clause</p><details><summary>MapLibre GL JS 6.21.0</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Copyright (c) 2023, MapLibre contributors
 
 All rights reserved.
@@ -1990,6 +2029,13 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     </details>
   </details>
 </section>
+<div id="settingsSaveDialog" class="import-progress-modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsSaveTitle">
+  <div class="import-progress-card">
+    <p id="settingsSaveTitle"><b>Save Changes?</b></p>
+    <p id="settingsSaveMessage">Would you like to save your changes before leaving Settings?</p>
+    <div class="actions"><button class="primary" type="button" id="settingsSaveYes">Yes</button><button class="secondary" type="button" id="settingsSaveNo">No</button></div>
+  </div>
+</div>
 
 <div id="importProgressModal" class="import-progress-modal hidden" role="dialog" aria-modal="true" aria-labelledby="importProgressTitle">
   <div class="import-progress-card">
@@ -2009,7 +2055,15 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <button data-view="tripsView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15.6 20 8.5M8.5 13.6 6 8l2-1 4 4M15 10.9l2.5 5.5-2 1-4-4"/><path d="M3 20.5h18"/></svg><span>Layovers</span></button>
   <button data-view="dashboardView"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5V12h3v7.5M10.9 19.5V7h3v12.5M17 19.5V4h3v15.6M3 20.5h18"/></svg><span>Totals</span></button>
   <button data-view="settingsView"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2.8 2.8-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21h-4v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-2.8-2.8.1-.1A1.6 1.6 0 0 0 4.6 15a1.6 1.6 0 0 0-1.5-1H3v-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 2.8-2.8.1.1a1.6 1.6 0 0 0 1.8.3 1.6 1.6 0 0 0 1-1.5V3h4v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 2.8 2.8-.1.1a1.6 1.6 0 0 0-.3 1.8 1.6 1.6 0 0 0 1.5 1h.2v4h-.2a1.6 1.6 0 0 0-1.3 1z"/></svg><span>Settings</span></button>
+  <button data-view="todayView"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.2"/><path d="M12 3.2v1.6M12 19.2v1.6M3.2 12h1.6M19.2 12h1.6M5.6 5.6l1.2 1.2M17.2 17.2l1.2 1.2M18.4 5.6l-1.2 1.2M6.8 17.2l-1.2 1.2"/></svg><span>Today</span></button>
+  <button type="button" data-phone-more aria-haspopup="dialog" aria-expanded="false" aria-controls="phoneMoreSheet"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="17.5" cy="12" r="1.6"/></svg><span>More</span></button>
 </nav>
+<div id="phoneMoreSheet" class="phone-more-sheet hidden" role="dialog" aria-label="More">
+  <button type="button" data-view="expiryView">Expiry</button>
+  <button type="button" data-view="tripsView">Layovers</button>
+  <button type="button" data-view="dashboardView">Totals</button>
+  <button type="button" data-view="settingsView">Settings</button>
+</div>
 <script src="native.js" defer></script>
 <script type="module" src="pilotlog-16.12.js"></script>
 <dialog id="rosterScreenshotDialog" aria-labelledby="rosterScreenshotTitle" style="width:min(94vw,820px);max-height:90vh;overflow:auto;border:1px solid #555;border-radius:16px;padding:20px;background:#fff;color:#111827">
@@ -2069,11 +2123,31 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <button class="primary" id="acarsPrintConfirm" type="button">Import into roster</button>
   </div>
 </dialog>
+<dialog id="protectedDownloadDialog" aria-labelledby="protectedDownloadTitle">
+  <form id="protectedDownloadForm" method="dialog">
+    <h3 id="protectedDownloadTitle">Confirm protected download</h3>
+    <p id="protectedDownloadText"></p>
+    <label for="protectedDownloadPassword">Account password</label>
+    <input id="protectedDownloadPassword" type="password" autocomplete="current-password" required>
+    <p id="protectedDownloadError" role="alert"></p>
+    <div class="actions">
+      <button class="secondary" id="protectedDownloadCancel" type="button" value="cancel">Cancel</button>
+      <button class="primary" value="ok">Confirm</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="accountPasswordDialog" aria-labelledby="accountPasswordTitle">
   <form id="accountPasswordForm">
     <h3 id="accountPasswordTitle">Confirm password</h3>
+    <fieldset id="secondAccountFields" class="hidden" disabled>
+      <p>The account already open will stay signed in.</p>
+      <label for="secondAccountEmail">New account email</label>
+      <input id="secondAccountEmail" type="email" autocomplete="email" required>
+      <label for="secondAccountPassword">New account password</label>
+      <input id="secondAccountPassword" type="password" autocomplete="new-password" minlength="6" maxlength="10" required>
+    </fieldset>
     <p>Type the same password again before the account is created. It must be 6 to 10 characters and include one uppercase letter, one lowercase letter, and one number.</p>
-    <label for="accountPasswordConfirm">Password</label>
+    <label for="accountPasswordConfirm">Confirm password</label>
     <input id="accountPasswordConfirm" type="password" autocomplete="new-password" minlength="6" maxlength="10" required>
     <p id="accountPasswordError" role="alert"></p>
     <div class="actions">

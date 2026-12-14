@@ -18,6 +18,9 @@ export function displayRows(rows){
   });
 }
 export function editableRows(rows){return(rows||[]).filter(x=>x?.recordKind==='activity').map(copyJson)}
+export function editableWhere(rows,match){
+  return (rows||[]).filter(x=>x?.recordKind==='activity'&&match(x)).map(copyJson);
+}
 export function editableActivity(rows,id){
   if(!id)return undefined;
   const row=rows?.find(record=>record.id===id&&isEntryActivityRecord(record));

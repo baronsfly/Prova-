@@ -9,14 +9,14 @@ export const PAY_FUNCTIONS=[
   {id:'custom',label:'Custom Function'}
 ];
 
-export const TIME_BASES=[
+const TIME_BASES=[
   {id:'airTime',label:'Air Time'},
   {id:'scheduledBlock',label:'Scheduled Block'},
   {id:'actualBlock',label:'Actual Block'},
   {id:'creditHours',label:'Credit Hours'}
 ];
 
-export const DISTANCE_BASES=[
+const DISTANCE_BASES=[
   {id:'greatCircle',label:'Great Circle Distance'},
   {id:'published',label:'Company Published Distance'}
 ];
@@ -36,7 +36,18 @@ const GROUND_DUTY_PAY=[
 
 const REMUNERATION_BASES=['perHour','perSector','perSession','perDay','perDuty'];
 const NIGHT_HOUR_BASES=['actualNightHours','scheduledNightHours','nightCreditHours'];
-const AIRPORT_BASES=['takeoff','landing','sector'];
+const AIRPORT_BASES=['departure','arrival','both'];
+function normalizeAirportBasis(basis){
+  if(basis==='takeoff'||basis==='departure')return'departure';
+  if(basis==='landing'||basis==='arrival')return'arrival';
+  return'both';
+}
+function airportCountKey(basis){
+  const id=normalizeAirportBasis(basis);
+  if(id==='departure')return'takeoff';
+  if(id==='arrival')return'landing';
+  return'sector';
+}
 
 function moneyBox(){return {enabled:false,amount:'',taxPct:''}}
 function emptyTier(){return {from:0,to:'',rate:'',taxPct:'',unlimited:false}}
@@ -51,7 +62,7 @@ function layoverComponent(defaults={}){return {enabled:false,rate:'',taxPct:'',.
 export function defaultUniversalConfig(){
   return {
     version:3,
-    currency:'MAD',
+    currency:'',
     currency2:'',
     distanceUnit:'NM',
     profile:{rank:'',secondCurrency:false,customFunctionName:'',functions:{management:false,training:false,office:false,custom:false}},
@@ -81,7 +92,10 @@ export function defaultUniversalConfig(){
       custom:multiModeBox({basis:'perHour'}),
       otherDuty:multiModeBox({basis:'perHour'})
     },
+    paymentTiers:tierBox(),
     standbyPay:multiModeBox({basis:'perHour'}),
+    standbyPayHome:multiModeBox({basis:'perHour'}),
+    standbyPayAirport:multiModeBox({basis:'perHour'}),
     nightPay:multiModeBox({basis:'actualNightHours',creditBasis:'actualNightHours'}),
     holidayDuty:{...multiModeBox({basis:'perDay'}),dates:[]},
     callFromDayOff:multiModeBox({basis:'perDay'}),
@@ -100,7 +114,7 @@ export function defaultUniversalConfig(){
         offDaysAway:layoverComponent(),
         workingDaysAway:layoverComponent(),
         tripDays:layoverComponent({basis:'calendar'}),
-        nights:layoverComponent({start:'00:01',end:'05:00'}),
+        nights:layoverComponent(),
         perTrip:layoverComponent()
       }
     },
@@ -146,6 +160,41 @@ function normalizeMultiMode(base,src){
   return out;
 }
 
+function paymentTiersConfigured(raw){
+  if(!raw||typeof raw!=='object')return false;
+  if(raw.enabled===true)return true;
+  const tiers=Array.isArray(raw.tiers)?raw.tiers:[];
+  return tiers.some(tier=>tier&&((tier.rate!==''&&tier.rate!=null)||tier.unlimited||(tier.to!==''&&tier.to!=null)||(tier.upTo!==''&&tier.upTo!=null)));
+}
+
+function pickPaymentTiers(src,variable){
+  const empty={enabled:false,period:'monthly',tierCount:1,tiers:[emptyTier()],taxPct:''};
+  const raw=src?.paymentTiers;
+  if(paymentTiersConfigured(raw)){
+    const requested=Math.max(1,Number(raw.tierCount)||raw.tiers.length||1);
+    return {
+      enabled:raw.enabled===true||variable?.time?.enabled===true,
+      period:raw.period==='annual'?'annual':'monthly',
+      tiers:normalizeTier(raw.tiers,requested,raw.thenRate),
+      tierCount:Math.max(requested,raw.tiers.length),
+      taxPct:raw.taxPct??''
+    };
+  }
+  const enabled=['time','distance','sector'].filter(key=>variable?.[key]?.enabled);
+  if(!enabled.length)return empty;
+  const first=variable[enabled[0]];
+  if(enabled.length===1||enabled.every(key=>JSON.stringify(variable[key].tiers||[])===JSON.stringify(first.tiers||[]))){
+    return {
+      enabled:true,
+      period:first.period==='annual'?'annual':'monthly',
+      tiers:first.tiers||[emptyTier()],
+      tierCount:first.tierCount||(first.tiers||[]).length||1,
+      taxPct:first.taxPct??''
+    };
+  }
+  return empty;
+}
+
 export function normalizeConfig(raw){
   const base=defaultUniversalConfig();
   const src=raw&&typeof raw==='object'?raw:{};
@@ -173,10 +222,7 @@ export function normalizeConfig(raw){
     const requested=Math.max(1,Number(box.tierCount)||(Array.isArray(rawTiers)?rawTiers.length:1)||1);
     box.tiers=normalizeTier(rawTiers,requested,box.thenRate);
     box.tierCount=Math.max(requested,box.tiers.length);
-    if(key==='time'){
-      const basis=String(box.basis||'creditHours');
-      box.basis=TIME_BASES.some(item=>item.id===basis)?basis:'creditHours';
-    }
+    if(key==='time')box.basis='creditHours';
     if(key==='distance'){
       const basis=String(box.basis||'greatCircle');
       box.basis=DISTANCE_BASES.some(item=>item.id===basis)?basis:'greatCircle';
@@ -193,6 +239,8 @@ export function normalizeConfig(raw){
   for(const id of ['management','office','custom','otherDuty'])additionalVariable[id]=normalizeMultiMode(base.additionalVariable[id],src.additionalVariable?.[id]);
 
   const standbyPay=normalizeMultiMode(base.standbyPay,src.standbyPay);
+  const standbyPayHome=normalizeMultiMode(base.standbyPayHome,src.standbyPayHome||(!src.standbyPayHome&&src.standbyPay?src.standbyPay:undefined));
+  const standbyPayAirport=normalizeMultiMode(base.standbyPayAirport,src.standbyPayAirport||(!src.standbyPayAirport&&src.standbyPay?src.standbyPay:undefined));
   const nightPay=normalizeMultiMode(base.nightPay,src.nightPay);
   const holidayDuty=normalizeMultiMode(base.holidayDuty,src.holidayDuty);
   holidayDuty.dates=Array.isArray(src.holidayDuty?.dates)?src.holidayDuty.dates.map(String):[];
@@ -200,8 +248,9 @@ export function normalizeConfig(raw){
   const airportAllowance=mergeBox(base.airportAllowance,src.airportAllowance);
   airportAllowance.rules=Array.isArray(src.airportAllowance?.rules)?src.airportAllowance.rules.map(rule=>({
     icao:String(rule?.icao||'').toUpperCase(),
-    basis:AIRPORT_BASES.includes(rule?.basis)?rule.basis:'landing',
+    basis:normalizeAirportBasis(rule?.basis),
     amount:rule?.amount??'',
+    percent:rule?.percent??'',
     taxPct:rule?.taxPct??''
   })):[];
 
@@ -218,7 +267,7 @@ export function normalizeConfig(raw){
   }
   const oldTotal=layoverSrc.components?.totalTripHours;
   const paid=layoverSrc.components?.layoverHours;
-  if(oldTotal?.enabled&&(!paid?.enabled||paid.rate==null||paid.rate==='')){
+  if(oldTotal?.enabled&&!Object.hasOwn(layoverSrc.components||{},'layoverHours')){
     layover.components.layoverHours=mergeBox(base.layover.components.layoverHours,oldTotal);
     layover.deductions={...layover.deductions,flightTime:false,dutyTime:false,positioning:false,credit:false};
   }
@@ -239,11 +288,14 @@ export function normalizeConfig(raw){
     profile,
     fixed,
     variable,
+    paymentTiers:pickPaymentTiers(src,variable),
     guaranteed:{...base.guaranteed,...(src.guaranteed||{})},
     functionVariable,
     trainingVariable,
     additionalVariable,
     standbyPay,
+    standbyPayHome,
+    standbyPayAirport,
     nightPay,
     holidayDuty,
     callFromDayOff,
@@ -325,7 +377,6 @@ function functionName(cfg,id){
   return PAY_FUNCTIONS.find(item=>item.id===id)?.label||id;
 }
 
-function timeBasisLabel(id){return TIME_BASES.find(item=>item.id===id)?.label||'Time'}
 function durationQuantity(hours){return {value:Number(hours)||0,format:'duration'}}
 function countQuantity(value){return {value:Number(value)||0,format:'count'}}
 function distanceQuantity(value){return {value:Number(value)||0,format:'distance'}}
@@ -445,7 +496,7 @@ function tierAmount(quantity,box){
     prev=cap;
     if(left<=0||!Number.isFinite(cap))break;
   }
-  if(left>0)total+=left*Number(box.thenRate||bands.at(-1)?.rate||0);
+  if(left>0)total+=left*Number(box.thenRate!==''&&box.thenRate!=null?box.thenRate:(bands.at(-1)?.rate??0));
   return total;
 }
 
@@ -465,7 +516,8 @@ function tierMoney(quantity,box){
 }
 
 export function timeQuantityFromFacts(facts,basis){
-  const key={airTime:'airTimeHours',scheduledBlock:'scheduledBlockHours',actualBlock:'actualBlockHours',creditHours:'creditHours'}[basis]||'creditHours';
+  const allowed=TIME_BASES.some(item=>item.id===basis)?basis:'creditHours';
+  const key={airTime:'airTimeHours',scheduledBlock:'scheduledBlockHours',actualBlock:'actualBlockHours',creditHours:'creditHours'}[allowed]||'creditHours';
   if(facts?.[key]==null&&basis!=='creditHours')return {quantity:null,missing:true,key};
   return {quantity:Number(facts?.[key]??facts?.creditHours)||0,missing:false,key};
 }
@@ -561,13 +613,14 @@ function additionalQuantityFallbacks(id,facts){
   return {perHour:hours,perSector:sectors,perSession:0,perDay:days,perDuty:duties};
 }
 
-function standbyQuantityFallbacks(facts){
+function standbyQuantityFallbacks(facts,kind=''){
+  const prefix=kind==='home'?'homeStandby':kind==='airport'?'airportStandby':'standby';
   return {
-    perHour:Number(facts.standbyHours||0),
-    perSector:Number(facts.standbyCount||0),
-    perSession:Number(facts.standbyCount||0),
-    perDay:Number(facts.standbyDays||0),
-    perDuty:Number(facts.standbyCount||0)
+    perHour:Number(facts[`${prefix}Hours`]||0),
+    perSector:Number(facts[`${prefix}Count`]||0),
+    perSession:Number(facts[`${prefix}Count`]||0),
+    perDay:Number(facts[`${prefix}Days`]||0),
+    perDuty:Number(facts[`${prefix}Count`]||0)
   };
 }
 
@@ -595,11 +648,12 @@ export function normalizeStoredTrip(trip){
   if(!trip||typeof trip!=='object')return trip;
   const snap=trip.universalLayover&&typeof trip.universalLayover==='object'?trip.universalLayover:null;
   const num=value=>{const n=Number(value);return Number.isFinite(n)?n:0};
-  const pick=(raw,legacy)=>{const n=num(raw);if(n>0)return n;const saved=num(legacy);return saved>0?saved:n};
+  const hasValue=value=>value!=null&&value!=='';
+  const pick=(raw,legacy)=>hasValue(raw)?num(raw):hasValue(legacy)?num(legacy):0;
   const next={...trip};
   next.name=String(trip.name||trip.stations||'').trim();
   next.trip=pick(trip.trip,snap?.tripMinutes);
-  if(!(next.trip>0)){
+  if(!hasValue(trip.trip)&&!hasValue(snap?.tripMinutes)&&!(next.trip>0)){
     const span=spanMinutes(next.start,next.end);
     if(span>0)next.trip=span;
   }
@@ -622,7 +676,7 @@ export function projectPayrollLayoverAmount({config,input}={}){
   const cfg=normalizeConfig(config);
   const lay=cfg.layover||{};
   const data=input||{};
-  const payCur=String(cfg.currency||'MAD').toUpperCase();
+  const payCur=String(cfg.currency||'').toUpperCase();
   const rateCurrency=payCur;
   const zero={amount:0,currency:rateCurrency,outOfPayrollAmount:0,outOfPayrollCurrency:String(data.cashCurrency||rateCurrency).toUpperCase(),cashToPayroll:false,cashAmount:Number(data.cashAmount)||0,cashCurrency:String(data.cashCurrency||'').toUpperCase(),inPayroll:false,source:'m08-layover-disabled',components:[],tax:0};
   if(lay.enabled!==true)return zero;
@@ -647,6 +701,7 @@ export function projectPayrollLayoverAmount({config,input}={}){
     else if(data.payableUnit==='nights')push('nights','Nights',qty,lay.components?.nights?.rate,lay.components?.nights?.taxPct);
     else push('layoverHours','Layover Hours',qty,lay.components?.layoverHours?.rate,lay.components?.layoverHours?.taxPct);
     if(data.off && lay.components?.offDaysAway?.enabled)push('offDaysAway','OFF Days Away from Base',1,lay.components?.offDaysAway?.rate,lay.components?.offDaysAway?.taxPct);
+    if(!data.off && lay.components?.workingDaysAway?.enabled)push('workingDaysAway','Working Days Away from Base',1,lay.components?.workingDaysAway?.rate,lay.components?.workingDaysAway?.taxPct);
     if(data.holiday && lay.holidayAllowance?.enabled)push('holidayAllowance','Holiday Allowance',1,lay.holidayAllowance?.amount,0);
     if(lay.components?.perTrip?.enabled)push('perTrip','Per Trip',1,lay.components?.perTrip?.rate,lay.components?.perTrip?.taxPct);
   }
@@ -704,7 +759,7 @@ function pushModeLines(lines,prefix,name,modes,facts,opts={}){
   }
   if(modes.creditHours?.enabled){
     const qty=opts.creditQuantity!=null?opts.creditQuantity:quantityForBasis(facts,modes.creditHours.basis,opts.fallbacks);
-    const coeff=numberOrZero(modes.creditHours.coefficient||modes.creditHours.rate||1);
+    const coeff=numberOrZero(modes.creditHours.coefficient!==''&&modes.creditHours.coefficient!=null?modes.creditHours.coefficient:(modes.creditHours.rate!==''&&modes.creditHours.rate!=null?modes.creditHours.rate:1));
     extraCredit+=qty*coeff;
     lines.push(withQuantityMeta({id:`${prefix}-credit`,name:`${name} credit`,kind:'credit',amount:0,taxPct:0,tax:0,creditHours:qty*coeff,basis:modes.creditHours.basis},durationQuantity(qty*coeff)));
   }
@@ -728,7 +783,7 @@ function pushModeLines(lines,prefix,name,modes,facts,opts={}){
  */
 export function projectLayovers({config,trips=[]}){
   const cfg=normalizeConfig(config);
-  const payCur=String(cfg.currency||'MAD').toUpperCase();
+  const payCur=String(cfg.currency||'').toUpperCase();
   const detail=[];
   let totalPaidHours=0,totalEconomic=0,totalTax=0;
   let outsidePaidHours=0,outsideEconomic=0;
@@ -741,7 +796,7 @@ export function projectLayovers({config,trips=[]}){
     const totalHours=Number(trip.trip||0)/60;
     const storedAmount=roundMoney(Number(trip.allowance)||0);
     const tripCur=String(trip.allowanceCurrency||payCur).toUpperCase();
-    const sameCurrency=!trip.allowanceCurrency||tripCur===payCur||(tripCur==='DHM'&&payCur==='MAD')||(tripCur==='MAD'&&payCur==='DHM');
+    const sameCurrency=!payCur||!trip.allowanceCurrency||tripCur===payCur||(tripCur==='DHM'&&payCur==='MAD')||(tripCur==='MAD'&&payCur==='DHM');
     const paidInCash=trip.paidInCash===true;
     const tripAmount=paidInCash?0:storedAmount;
     const outOfPayrollAmount=paidInCash?storedAmount:0;
@@ -829,10 +884,18 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     });
   }
   // Standby optional remun — independent of profile functions.
-  if(cfg.standbyPay?.enabled||cfg.standbyPay?.amount?.enabled||cfg.standbyPay?.creditHours?.enabled||cfg.standbyPay?.percentage?.enabled){
-    bonusCreditHours+=pushModeLines(lines,'standby','Standby',{...cfg.standbyPay,enabled:true},facts,{
+  const homeStandby=cfg.standbyPayHome||cfg.standbyPay;
+  const airportStandby=cfg.standbyPayAirport||cfg.standbyPay;
+  if(homeStandby?.enabled||homeStandby?.amount?.enabled||homeStandby?.creditHours?.enabled||homeStandby?.percentage?.enabled){
+    bonusCreditHours+=pushModeLines(lines,'standby-home','Home Standby',{...homeStandby,enabled:true},facts,{
       kind:'function',
-      fallbacks:standbyQuantityFallbacks(facts)
+      fallbacks:standbyQuantityFallbacks(facts,'home')
+    });
+  }
+  if(airportStandby?.enabled||airportStandby?.amount?.enabled||airportStandby?.creditHours?.enabled||airportStandby?.percentage?.enabled){
+    bonusCreditHours+=pushModeLines(lines,'standby-airport','Airport Standby',{...airportStandby,enabled:true},facts,{
+      kind:'function',
+      fallbacks:standbyQuantityFallbacks(facts,'airport')
     });
   }
 
@@ -868,7 +931,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
       if(qty==null){
         lines.push({id:'night-credit',name:'Night Flight credit',kind:'credit',quantity:'missing',amount:0,taxPct:0,tax:0,disabledReason:'missing_basis_data'});
       }else{
-        const coeff=numberOrZero(nightModes.creditHours.coefficient||nightModes.creditHours.rate||1);
+        const coeff=numberOrZero(nightModes.creditHours.coefficient!==''&&nightModes.creditHours.coefficient!=null?nightModes.creditHours.coefficient:(nightModes.creditHours.rate!==''&&nightModes.creditHours.rate!=null?nightModes.creditHours.rate:1));
         const hours=Number(qty)*coeff;
         bonusCreditHours+=hours;
         lines.push(withQuantityMeta({id:'night-credit',name:'Night Flight credit',kind:'credit',amount:0,taxPct:0,tax:0,creditHours:hours,basis},durationQuantity(hours)));
@@ -932,8 +995,8 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
       const icao=String(rule.icao||'').toUpperCase();
       if(!icao)continue;
       const counts=facts.airportCounts?.[icao]||{takeoff:0,landing:0,sector:0};
-      const n=Number(counts[rule.basis]||0);
-      const part=n*numberOrZero(rule.amount);
+      const n=Number(counts[airportCountKey(rule.basis)]||0);
+      const part=n*numberOrZero(rule.amount)*(1+numberOrZero(rule.percent)/100);
       amount+=part;
       tax+=part*numberOrZero(rule.taxPct)/100;
       qty+=n;
@@ -960,44 +1023,22 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     basisLines.push(withQuantityMeta({id,name,kind:'variable',amount:money.amount,taxPct:money.taxPct,tax:money.tax,basis:meta.basis||box.basis||'',...meta.extra},meta.quantityMeta||quantity));
   };
 
-  if(cfg.variable.time.enabled){
-    const picked=timeQuantityFromFacts(facts,cfg.variable.time.basis);
-    let qty=picked.quantity;
-    let foldIn=0,skipped=0;
-    if(!picked.missing&&cfg.variable.time.basis==='creditHours'){
-      const rosterHours=Number(facts.creditHours)||0;
-      const alreadyInRoster=Math.max(0,Number(facts.rosterEmbeddedCreditHours)||0);
-      foldIn=0;
-      skipped=Math.min(bonusCreditHours,alreadyInRoster);
-      qty=rosterHours;
-    }
-    pushBasis('time',timeBasisLabel(cfg.variable.time.basis),cfg.variable.time,qty,{
+  const payTiers={...cfg.paymentTiers,enabled:true};
+  if(cfg.paymentTiers?.enabled||cfg.variable.time.enabled){
+    const picked=timeQuantityFromFacts(facts,'creditHours');
+    const qty=picked.missing?0:Number(picked.quantity??facts.creditHours??0);
+    const skipped=Number(facts.rosterEmbeddedCreditHours)||0;
+    pushBasis('time','Flight Activity Pay',payTiers,qty,{
       missing:picked.missing,
-      basis:cfg.variable.time.basis,
-      note:`Missing ${cfg.variable.time.basis} data.`,
+      basis:'creditHours',
+      note:'Missing stored Credit Hours.',
       quantityMeta:durationQuantity(qty),
-      extra:cfg.variable.time.basis==='creditHours'?{bonusCreditHours:foldIn,bonusCreditHoursSkipped:skipped}:{}
+      extra:{bonusCreditHours:0,bonusCreditHoursSkipped:skipped}
     });
   }
-  if(cfg.variable.distance.enabled){
-    const qty=facts.distance;
-    const missing=qty==null&&facts.distanceMissing;
-    const distanceQty=missing?null:Number(facts.distance??facts.distanceNm)||0;
-    pushBasis('distance','Distance',cfg.variable.distance,distanceQty,{
-      missing:!!missing,
-      basis:cfg.variable.distance.basis,
-      note:'Published distance missing for one or more sectors.',
-      quantityMeta:distanceQuantity(Number(facts.distance??facts.distanceNm)||0)
-    });
-  }
-  if(cfg.variable.sector.enabled){
-    const sectorQty=Number(facts.flightCount)||0;
-    pushBasis('sector','Sectors',cfg.variable.sector,sectorQty,{quantityMeta:countQuantity(sectorQty)});
-  }
-  // Final pass: every basis line amount is retied to its shown quantity (Time/credit, Distance, real hours, sectors).
   for(const line of basisLines){
     if(line.disabledReason||line.quantity==='missing')continue;
-    applyTierMoney(line,line.quantity,cfg.variable[line.id==='time'?'time':line.id==='distance'?'distance':'sector']);
+    applyTierMoney(line,line.quantity,payTiers);
   }
   const insertAt=Math.max(0,lines.findIndex(line=>line.id==='fixed-salary')+1);
   lines.splice(insertAt,0,...basisLines);
@@ -1038,7 +1079,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     ?facts.guaranteed
     :null;
   return {
-    currency:cfg.currency||'MAD',
+    currency:cfg.currency||'',
     viewMonth,
     lines,
     fixedComponents:components,
@@ -1057,6 +1098,7 @@ export function projectUniversalPayroll({config,factsByMonth,viewMonth}){
     officeCredits:facts.officeCredits||[],
     reportDuties:facts.reportDuties,
     reportTraining:facts.reportTraining,
+    reportAllCreditActivities:facts.reportAllCreditActivities,
     dayOffRows:facts.dayOffRows||[],
     creditDetails,
     guaranteed,
@@ -1293,7 +1335,7 @@ function pdfSortByDay(a,b){
 
 export function payrollCheckPdf(result,{formatDate=value=>value}={}){
   const dateLabel=value=>formatDate(String(value||'').slice(0,10));
-  const currency=result?.currency||'MAD';
+  const currency=result?.currency||'';
   const cfg=result?.config?normalizeConfig(result.config):null;
   const lines=result?.lines||[];
   const rows=[];
@@ -1394,7 +1436,10 @@ export function payrollCheckPdf(result,{formatDate=value=>value}={}){
     if(row.sessionDetail)day.details.add(row.sessionDetail);
   }
   const trainingDaily=ordered([...trainingDays.values()].map(day=>({...day,detail:[day.description,...day.details].join(' / ')})));
-  section('Activities',activities,PDF_SECTION_FILL.flight,{routeLayout:true});
+  const activityRowsById=new Map([...activities,...trainingRows,...positioningRows].filter(row=>row.id).map(row=>[row.id,row]));
+  const allCreditRows=(result?.reportAllCreditActivities||[]).map(row=>activityRowsById.get(row.id)||row);
+  const activityRows=ordered([...new Map([...activities,...allCreditRows].map((row,index)=>[row.id||`row-${index}`,row])).values()]);
+  section('Activities',activityRows,PDF_SECTION_FILL.flight,{routeLayout:true});
   section('Training',trainingDaily,PDF_SECTION_FILL.training);
 
   // 4) Layover — hours right | money right; cash in parentheses.

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2732" height="2048" viewBox="0 0 2732 2048" role="img" aria-labelledby="title desc">
+<title id="title">NexA — ipad splash</title>
+<desc id="desc">Vector reconstruction of the supplied NexA icon. Stationary wordmark; blue swoosh reveals once over one second, then holds.</desc>
+<defs>
+  <linearGradient id="background" x1="0" y1="0" x2="0.9" y2="1"><stop stop-color="#FFFFFF"/><stop offset=".48" stop-color="#F5F7FF"/><stop offset="1" stop-color="#DCE7FF"/></linearGradient>
+  <radialGradient id="light" cx=".24" cy=".25" r=".85"><stop stop-color="#FFFFFF" stop-opacity=".78"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+  <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="350" y1="448" x2="350" y2="613"><stop stop-color="#28323C"/><stop offset="1" stop-color="#343E48"/></linearGradient>
+  <linearGradient id="aBlue" gradientUnits="userSpaceOnUse" x1="757" y1="378" x2="757" y2="613"><stop stop-color="#71CFFF"/><stop offset=".53" stop-color="#2EA5FF"/><stop offset="1" stop-color="#008CFF"/></linearGradient>
+  <linearGradient id="swooshBlue" gradientUnits="userSpaceOnUse" x1="695" y1="590" x2="976" y2="441"><stop stop-color="#008EFF"/><stop offset=".52" stop-color="#3DB4FF"/><stop offset="1" stop-color="#7AD6FF"/></linearGradient>
+  <mask id="reveal" maskUnits="userSpaceOnUse" x="680" y="425" width="310" height="190" style="mask-type:alpha">
+    <path d="M687 593C803 600 943 558 976 437" fill="none" stroke="white" stroke-width="100" stroke-linecap="butt" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0">
+      <animate attributeName="stroke-dashoffset" values="1;0" dur="1s" begin="0s" repeatCount="1" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.22 0.61 0.36 1"/>
+    </path>
+  </mask>
+</defs>
+<rect width="2732" height="2048" fill="url(#background)"/>
+<rect width="2732" height="2048" fill="url(#light)"/>
+<g transform="translate(462.140 129.920) scale(1.72)"><g fill="url(#ink)">
+  <path d="M75 599V520C75 471 102 448 151 448H169C219 448 244 471 244 520V599C244 617 218 617 218 599V521C218 486 205 472 168 472H151C115 472 101 486 101 521V599C101 617 75 617 75 599Z"/>
+  <path fill-rule="evenodd" d="M292 538C293 571 310 586 349 586H449C462 586 467 582 478 571L594 453C607 440 625 458 612 471L495 590C481 605 472 611 450 611H348C293 611 266 585 266 533V527C266 475 294 448 349 448H355C408 448 436 473 436 519V524C436 533 432 538 423 538ZM292 515H411C410 485 394 472 354 472H350C314 472 297 485 292 515Z"/>
+  <path d="M476 462L606 598" fill="none" stroke="url(#ink)" stroke-width="26" stroke-linecap="round"/>
+</g>
+<path d="M635 601L743 389C750 374 767 374 775 390L880 602C883 608 880 613 874 613H849C843 613 840 611 837 605L765 459C761 450 755 450 751 459L675 605C672 611 670 613 662 613H642C635 613 632 608 635 601Z" fill="url(#aBlue)"/>
+<g mask="url(#reveal)">
+  <path d="M695 590C795 580 876 557 927 499H906C935 478 958 460 976 441C968 481 954 519 928 541C876 587 774 613 695 590Z" fill="url(#swooshBlue)"/>
+</g></g>
+</svg>

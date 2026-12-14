@@ -14,8 +14,43 @@ export function reviewRecordConflict(kind,id,local,central,deps){
   const dialog=deps.$('tripConflictDialog');
   const warning='Using this device will overwrite the cloud version.';
   if(!dialog?.showModal){
-    const answer=globalThis.window.prompt(`${heading}\n${warning}\nType DEVICE or CLOUD. Cancel to decide later.`,'');
-    return Promise.resolve(({DEVICE:'local',CLOUD:'central'})[String(answer).trim().toUpperCase()]||'later');
+    if(typeof document==='undefined'||typeof document.createElement!=='function'||typeof document.body?.append!=='function'){
+      return Promise.resolve('later');
+    }
+    const fallback=document.createElement('dialog');
+    fallback.setAttribute('aria-label','Review conflicting versions');
+    const form=document.createElement('form');
+    form.method='dialog';
+    const title=document.createElement('h3');
+    title.textContent='Review conflicting versions';
+    const detail=document.createElement('p');
+    detail.textContent=`${heading}\n${warning}`;
+    detail.style.whiteSpace='pre-wrap';
+    const actions=document.createElement('div');
+    actions.className='actions';
+    for(const [value,label] of [['later','Decide later'],['local','Use this device'],['central','Use cloud']]){
+      const button=document.createElement('button');
+      button.value=value;
+      button.textContent=label;
+      button.className=value==='central'?'primary':'secondary';
+      actions.append(button);
+    }
+    form.append(title,detail,actions);
+    fallback.append(form);
+    fallback.returnValue='later';
+    document.body.append(fallback);
+    if(typeof fallback.showModal!=='function'){
+      fallback.remove();
+      return Promise.resolve('later');
+    }
+    return new Promise(resolve=>{
+      fallback.addEventListener('close',()=>{
+        const choice=fallback.returnValue||'later';
+        fallback.remove();
+        resolve(choice);
+      },{once:true});
+      fallback.showModal();
+    });
   }
   deps.$('tripConflictId').textContent=heading;
   const cells=deps.$('tripConflictComparison');

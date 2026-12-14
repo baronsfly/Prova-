@@ -3,7 +3,7 @@
  * Credit assignment is activity-credit-assign.mjs. Nothing here recalculates Credit.
  */
 
-export const CREDIT_POLICY_KINDS=Object.freeze({
+const CREDIT_POLICY_KINDS=Object.freeze({
   MAC_IBC:'mac-ibc',
   UNIVERSAL_NEUTRAL:'universal-neutral'
 });

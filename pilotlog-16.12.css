@@ -241,7 +241,8 @@ header{
   position:fixed;inset:0;z-index:40;display:grid;place-items:center;
   background:radial-gradient(circle at 82% 108%,rgba(176,208,255,.5),transparent 46%),linear-gradient(180deg,#fff 0%,#f3f7ff 100%);
 }
-.nexa-boot-mark{width:min(78vw,440px);height:auto;display:block}
+.nexa-boot-picture{display:block;width:100%;height:100%;overflow:hidden}
+.nexa-boot-mark{width:100%;height:100%;object-fit:cover;display:block}
 #accountPasswordDialog,#newPasswordDialog{width:min(92vw,440px);border:1px solid #d5deea;border-radius:16px;padding:22px;background:#fff;color:#122033}
 #accountPasswordDialog::backdrop,#newPasswordDialog::backdrop{background:rgba(15,23,42,.42)}
 #accountPasswordDialog h3,#newPasswordDialog h3{margin:0 0 8px;font-size:18px}
@@ -491,6 +492,8 @@ button:active,.filebtn:active{transform:translateY(1px)}
   box-shadow:none;
 }
 .nav button:first-child{margin-top:63px}
+.nav [data-view="todayView"],
+.nav [data-phone-more]{display:none}
 
 /* App-like bottom tab bar on phones and iPads in portrait/smaller widths */
 @media(max-width:900px), (max-width:1000px) and (max-height:520px) and (pointer:coarse){
@@ -547,6 +550,43 @@ button:active,.filebtn:active{transform:translateY(1px)}
   .entries-next-duty-anchor,.roster-today-anchor{scroll-margin-top:12px}
 }
 @media(max-width:520px){
+  .nav{
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) 72px minmax(0,1fr) minmax(0,1fr);
+    align-items:end;
+    padding-top:10px;
+    height:calc(74px + env(safe-area-inset-bottom));
+  }
+  .nav [data-view="expiryView"],
+  .nav [data-view="tripsView"],
+  .nav [data-view="dashboardView"],
+  .nav [data-view="settingsView"]{display:none}
+  .nav [data-view="todayView"],
+  .nav [data-phone-more]{display:flex}
+  .nav [data-view="rosterView"]{order:1}
+  .nav [data-view="flightsView"]{order:2}
+  .nav [data-view="todayView"]{order:3}
+  .nav [data-view="payrollView"]{order:4}
+  .nav [data-phone-more]{order:5}
+  .nav [data-view="todayView"]{
+    width:64px;
+    min-height:64px;
+    margin:0 auto 8px;
+    padding:8px 4px 6px;
+    border-radius:22px;
+    background:#0e4f88;
+    color:#fff;
+    border-color:transparent;
+    box-shadow:0 8px 18px rgba(14,79,136,.28);
+    transform:translateY(-10px);
+    font-size:9px;
+    font-weight:800;
+  }
+  .nav [data-view="todayView"] svg{width:22px;height:22px;stroke-width:1.9}
+  .nav [data-view="todayView"].active{
+    background:#0a3b66;
+    color:#fff;
+  }
+  body{padding-bottom:calc(86px + env(safe-area-inset-bottom))}
   #appTitle{font-size:21px}
   .brand-mark{height:36px}
   .brand-mark.has-photo{width:38px;height:38px;flex-basis:38px}
@@ -568,6 +608,7 @@ button:active,.filebtn:active{transform:translateY(1px)}
   .duty-week-time{grid-column:2;text-align:left;margin-top:-4px}
   .nav{padding-left:2px;padding-right:2px}
   .nav button{font-size:8px}
+  .nav [data-view="todayView"]{font-size:9px}
 }
 
 
@@ -995,9 +1036,10 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #flightForm #breakdownTitle,#flightForm #checkboxTitle {display:none}
 #flightForm .entry-time-rows {display:flex;flex-direction:column;gap:0;padding-top:8px;border-top:1px solid var(--entry-line);margin-top:8px}
 #flightForm .entry-time-rows>div,#flightForm .entry-crew-rows>div,#flightForm .entry-fuel-rows>div,#flightForm #remarksWrap {display:grid;grid-template-columns:minmax(0,46%) minmax(0,1fr);align-items:center;column-gap:10px;min-height:32px;border-bottom:1px solid var(--entry-line);position:relative;padding-right:14px}
-#flightForm .entry-time-rows>div::after,#flightForm .entry-crew-rows>div::after,#flightForm .entry-fuel-rows>div::after {content:'›';color:var(--entry-muted);position:absolute;right:0;top:50%;transform:translateY(-50%);font-size:23px;pointer-events:none}
 #flightForm .entry-time-rows input {max-width:125px}
 #flightForm [data-time-group] {order:4}
+#flightForm [data-time-group="schedBlock"] {order:-2}
+#flightForm [data-time-group="block"] {order:-1}
 #flightForm [data-time-group="totalFlightTime"] {order:0}
 #flightForm [data-time-group="dualGiven"] {order:1}
 #flightForm [data-time-group="credit"] {order:2}
@@ -1018,8 +1060,13 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #flightForm .entry-crew-rows input::placeholder {font-size:12px}
 #flightForm .entry-fuel-rows {margin-top:14px;border-top:1px solid var(--entry-line)}
 #flightForm .entry-fuel-rows>div,#flightForm #remarksWrap {grid-template-columns:minmax(0,29%) minmax(0,1fr)}
-#flightForm .entry-additional {margin-top:14px;color:var(--entry-muted);font-size:13px}
+#flightForm .entry-additional {display:none;margin-top:14px;color:var(--entry-muted);font-size:13px}
 #flightForm .entry-additional summary {padding:8px 0;cursor:pointer}
+#flightForm #coreIdDisplay,#flightForm #entryLockStatus {display:none}
+#flightForm .entry-field-tool {position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:1;width:18px;height:18px;padding:0;margin:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:var(--entry-muted);min-height:0;line-height:0;cursor:pointer}
+#flightForm .entry-field-tool[hidden] {display:none}
+#flightForm .entry-field-tool svg {display:block;width:16px;height:16px}
+#flightForm [data-photo-cell="schedOut"] input,#flightForm [data-photo-cell="schedIn"] input,#flightForm [data-photo-cell="out"] input,#flightForm [data-photo-cell="off"] input,#flightForm [data-photo-cell="on"] input,#flightForm [data-photo-cell="in"] input {padding-right:20px}
 #flightForm .entry-extra-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 #flightForm .entry-extra-grid>div {border-bottom:1px solid var(--entry-line)}
 #flightForm #calcPreview,#flightForm #nightStatus {display:none}
@@ -1037,9 +1084,11 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .roster-alarm-popover .section-title,.roster-alarm-popover label{color:#111827}
 .roster-alarm-popover .hint{color:#4b5563;background:transparent}
 .roster-alarm-popover input,.roster-alarm-popover select{background:#ffffff;color:#111827;border:1px solid #d1d5db}
-.roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;color:#64748b}
+.roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;color:#64748b}
+.roster-alarm-btn [data-alarm-next]{font-size:12px;font-weight:700}
+.roster-alarm-btn[data-alarm-set="0"]{opacity:.7;color:#64748b}
 .roster-alarm-btn.is-open{color:#2563eb}
-.roster-alarm-btn.has-alarms{color:#d97706}
+.roster-alarm-btn.has-alarms,.roster-alarm-btn[data-alarm-set="1"]{opacity:1;color:#d97706}
 .roster-alarm-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .duty-timing-grid{display:grid;grid-template-columns:minmax(7rem,1.2fr) repeat(2,minmax(4.5rem,1fr));gap:6px 8px;align-items:center;margin-top:8px}
 .duty-timing-grid span{font-size:12px;color:#475569}
@@ -1152,7 +1201,7 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #flightForm.activity-layout [data-time-group="sfiSfe"]{order:2}
 #flightForm.activity-layout [data-time-group="credit"]{order:3}
 #flightForm.activity-layout [data-time-group="totalDuty"]{order:4}
-#flightForm.activity-layout .entry-approach-row:has([data-entry-field="approachType"].hidden),#flightForm.activity-layout .entry-fuel-rows:not(:has(>div:not(.hidden))){display:none}
+#flightForm.activity-layout .entry-approach-row:has([data-entry-field="approachType"].hidden),#flightForm .entry-fuel-rows:not(:has(>div:not(.hidden))){display:none}
 @media(max-width:370px){#flightForm.activity-layout .entry-primary-grid{column-gap:16px}}
 
 /* Keep Type of Duty on the first full row in every non-Flight editor. */
@@ -1165,7 +1214,7 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #flightForm .duty-management{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 14px;font-size:12px}
 #flightForm .duty-management select{flex:1;min-width:180px;max-width:100%}
 #flightForm [data-photo-cell="onDuty"],#flightForm [data-photo-cell="offDuty"]{flex-wrap:wrap;align-items:center}
-#flightForm #dutyStartDate,#flightForm #dutyEndDate{flex-basis:100%;width:100%;font-size:12px}
+#flightForm #dutyStartDate,#flightForm #dutyEndDate{display:none;flex-basis:100%;width:100%;font-size:12px}
 #flightForm #dutyStartDate[hidden],#flightForm #dutyEndDate[hidden]{display:none}
 #flightForm #dutyOnBtn,#flightForm #dutyOffBtn{color:#64748b}
 #flightForm #dutyOnBtn.duty-confirmed,#flightForm #dutyOffBtn.duty-confirmed{background:#15803d;color:#fff}
@@ -1391,8 +1440,128 @@ input[type=month][hidden]{display:none!important}
   #paySettingsForm label,#appSettingsForm label{font-size:14px}
   #settingsView input,#settingsView select,#settingsView textarea{font-size:16px}
 }
+.today-pager{
+  display:flex;
+  overflow-x:auto;
+  scroll-snap-type:x mandatory;
+  scroll-behavior:smooth;
+  -webkit-overflow-scrolling:touch;
+  margin:0 -14px;
+  padding:0 14px;
+  gap:12px;
+}
+.today-page{
+  flex:0 0 100%;
+  scroll-snap-align:start;
+  min-width:100%;
+}
+.today-dots{display:flex;justify-content:center;gap:7px;margin:12px 0 4px}
+.today-dots i{width:7px;height:7px;border-radius:50%;background:#cbd5e1;display:block}
+.today-dots i.is-on{background:#0e4f88}
+.today-clocks{display:grid;gap:10px;margin-bottom:14px}
+.today-clock-row{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:8px;
+  padding:12px 4px;
+  border-bottom:1px solid #e5edf5;
+}
+.today-clock-row b{font-size:28px;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+.today-clock-row span{color:#64748b;font-size:13px;font-weight:650}
+.today-clock-row[data-today-alarm]{
+  width:100%;
+  border:0;
+  background:transparent;
+  text-align:left;
+  font:inherit;
+  color:inherit;
+  padding:12px 4px;
+  cursor:pointer;
+}
+.today-sector{
+  display:grid;
+  gap:4px;
+  padding:12px 2px;
+  border-bottom:1px solid #eef2f6;
+}
+.today-sector .route{font-weight:800;font-size:16px}
+.today-empty{color:#64748b;padding:18px 4px}
+.phone-more-sheet{
+  position:fixed;
+  left:10px;right:10px;
+  bottom:calc(78px + env(safe-area-inset-bottom));
+  z-index:40;
+  background:#fff;
+  border-radius:16px;
+  box-shadow:0 12px 40px rgba(15,23,42,.16);
+  padding:8px;
+  display:grid;
+  gap:4px;
+}
+.phone-more-sheet.hidden{display:none!important}
+.phone-more-sheet button{
+  min-height:48px;
+  border:0;
+  background:transparent;
+  text-align:left;
+  padding:0 14px;
+  font:inherit;
+  font-weight:700;
+  border-radius:12px;
+}
+.phone-more-sheet button:active{background:#eaf2fb}
+@media(min-width:521px){
+  #todayView{display:none!important}
+  #phoneMoreSheet{display:none!important}
+}
 .trip-result-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:start}
 .trip-result-row>span:first-child{grid-column:1;grid-row:1 / span 2}
 .trip-result-row>b{grid-column:2;grid-row:1;text-align:right}
 .trip-result-row>span:last-child{grid-column:2;grid-row:2;text-align:right}
 #tripList .trip-summary .meta{display:flex;flex-direction:column;align-items:flex-end;text-align:right;gap:2px}
+
+/* Native Today/Tomorrow only: web and Electron retain their existing layout. */
+.mobile-briefing-enabled .nav [data-mobile-day]{display:flex;order:3}
+.mobile-briefing-enabled .nav [data-mobile-day="0"]{width:64px;min-height:64px;margin:0 auto 5px;padding:8px 4px 6px;border-radius:0;background:transparent;color:#0e4f88;border:0;box-shadow:none;transform:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.mobile-briefing-enabled .nav [data-mobile-day="0"] svg{width:24px;height:24px;stroke-width:1.9}
+.mobile-briefing-enabled .nav [data-view="payrollView"]{order:4}
+.mobile-briefing-enabled .nav [data-phone-more]{order:5}
+.mobile-briefing-enabled #dashboardTodayDuty,
+.mobile-briefing-enabled #dashboardNextDuties,
+.mobile-briefing-enabled #dashboardView>.section-title:has(+ #dashboardTodayDuty),
+.mobile-briefing-enabled #dashboardView>.section-title:has(+ #dashboardNextDuties),
+.mobile-briefing-enabled [data-roster-alarm],
+.mobile-briefing-enabled #rosterAlarmCard{display:none!important}
+#mobileBriefingSheet{position:fixed;left:2mm;right:2mm;z-index:80;background:rgba(255,255,255,.9);color:var(--text,#172338);border:1px solid rgba(255,255,255,.8);border-radius:26px 26px 14px 14px;box-shadow:0 -8px 32px #10253b25,inset 0 1px 0 #fff;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);overflow:hidden;padding:8px;animation:mobile-briefing-rise .2s ease-out}
+#mobileBriefingSheet[hidden]{display:none}
+.mobile-briefing-content{display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;gap:10px;text-align:center;transform-origin:top left;box-sizing:border-box;padding:12px;min-height:100%}
+.mobile-briefing-date{font-size:clamp(17px,4.8vw,23px);font-weight:650;white-space:nowrap}
+.mobile-duty-route{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:clamp(28px,8vw,40px);font-weight:750;width:100%;max-width:100%}
+.mobile-route-arrow{width:clamp(42px,12vw,56px);height:30px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mobile-route-link{display:flex;align-items:center;justify-content:center;flex:none;border:0;background:transparent;color:inherit;padding:2px;cursor:pointer}
+.mobile-duty-crew{font-size:clamp(18px,5vw,24px);font-weight:600;width:100%;text-align:left}
+.mobile-duty-route span{white-space:nowrap}
+.mobile-duty-times{display:flex;justify-content:space-between;width:100%;font-size:clamp(17px,4.5vw,22px);font-weight:600;white-space:nowrap}
+.mobile-duty-totals{display:flex;justify-content:space-between;width:100%;gap:10px;font-size:clamp(16px,4.3vw,21px);font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mobile-clock-label{font-size:clamp(15px,4vw,19px);font-weight:650;margin-top:8px;letter-spacing:.08em}
+.mobile-clock{font-size:clamp(38px,10vw,58px);line-height:1.1;font-weight:650;font-variant-numeric:tabular-nums}
+.mobile-wake-heading{display:flex;align-items:center;justify-content:center;gap:8px;font-size:clamp(15px,4vw,19px);font-weight:650;letter-spacing:.08em}
+input.mobile-wake{background:transparent;border:0;color:inherit;text-align:center;padding:0;width:5.5em;min-height:0;box-shadow:none}
+.mobile-wake::-webkit-calendar-picker-indicator{display:none}
+.mobile-alarm{border:0;background:transparent;color:#8b929b;padding:2px}
+.mobile-alarm svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.mobile-alarm.is-on,input.mobile-wake.is-on{color:#d99a53}
+.mobile-briefing-status{font-size:12px;max-width:100%}
+.mobile-tomorrow-clocks p{margin:6px 0;display:flex;justify-content:space-between;gap:24px}
+.mobile-tomorrow-sector{background:transparent;border:0;display:flex;flex-direction:column;align-items:center;font-size:13px;padding:4px;color:inherit}
+@keyframes mobile-briefing-rise{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){#mobileBriefingSheet{animation:none}}
+@media(max-width:900px){.mobile-briefing-enabled .nav{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:900px){
+  .mobile-briefing-enabled .nav{isolation:isolate;left:14px;right:14px;bottom:calc(10px + env(safe-area-inset-bottom));width:auto;height:78px;padding:8px 8px 4px;background:transparent;border:0;border-radius:0;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
+  .mobile-briefing-enabled .nav::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:rgba(239,248,255,.11);backdrop-filter:blur(3px) saturate(110%);-webkit-backdrop-filter:blur(3px) saturate(110%);mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%20400%2080'%20preserveAspectRatio%3D'none'%3E%3Cpath%20fill%3D'black'%20d%3D'M200%201%20C184%201%20181%206%20174%2017%20C169%2023%20163%2024%20150%2024%20L40%2024%20C18%2024%204%2034%204%2051%20C4%2068%2018%2078%2040%2078%20L360%2078%20C382%2078%20396%2068%20396%2051%20C396%2034%20382%2024%20360%2024%20L250%2024%20C237%2024%20231%2023%20226%2017%20C219%206%20216%201%20200%201%20Z'%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%20400%2080'%20preserveAspectRatio%3D'none'%3E%3Cpath%20fill%3D'black'%20d%3D'M200%201%20C184%201%20181%206%20174%2017%20C169%2023%20163%2024%20150%2024%20L40%2024%20C18%2024%204%2034%204%2051%20C4%2068%2018%2078%2040%2078%20L360%2078%20C382%2078%20396%2068%20396%2051%20C396%2034%20382%2024%20360%2024%20L250%2024%20C237%2024%20231%2023%20226%2017%20C219%206%20216%201%20200%201%20Z'%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat}
+}
+@media(max-width:520px){
+  .mobile-briefing-enabled .nav{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 72px minmax(0,1fr) minmax(0,1fr)}
+}

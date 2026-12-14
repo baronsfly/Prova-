@@ -4,9 +4,9 @@
  * Pay rules (Morocco premium, training credit, positioning cash) live in activity-credit-policy.mjs.
  */
 
-import {createActivityCreditPolicy,CREDIT_POLICY_KINDS} from './activity-credit-policy.mjs';
+import {createActivityCreditPolicy} from './activity-credit-policy.mjs';
 
-export {createActivityCreditPolicy,CREDIT_POLICY_KINDS};
+export {createActivityCreditPolicy};
 
 export function createActivityEngine({
   upper,getAirportIndex,zuluDate,tzParts,appSettings,mins,isFlight,dayEntries,scheduleBlockMins,
@@ -51,8 +51,12 @@ export function createActivityEngine({
     if(timeGroupSettings().night.autoSync!==true&&entryHasTimeValue(entry,'night'))return numericTime(entry.night);
     return nightMinsForEntry(entry);
   }
+  function nightValueForPicNight(entry){
+    if(entryHasTimeValue(entry,'night'))return numericTime(entry.night)??0;
+    return resolvedNightMins(entry);
+  }
   function calculatedTimeGroupValue(entry,key,allEntries=null){
-    const block=entryBlockMins(entry),simulatorTime=resolvedSimulatorTimeMins(entry),night=resolvedNightMins(entry);
+    const block=entryBlockMins(entry),simulatorTime=resolvedSimulatorTimeMins(entry);
     switch(key){
       case'totalFlightTime':return isFlight(entry)?block:0;
       case'multiPilot':return isFlight(entry)&&knownMulticrewAircraft(entry)?block:0;
@@ -61,8 +65,8 @@ export function createActivityEngine({
       case'sic':return isFlight(entry)&&entry?.instruction!==true&&String(entry?.role||'').toUpperCase()==='SIC'?block:0;
       case'ifrTime':return isFlight(entry)?block:0;
       case'airTime':return isFlight(entry)&&entry?.off&&entry?.on?timeSpanMins(entry.off,entry.on):0;
-      case'night':return isFlight(entry)?night:0;
-      case'picNight':return isFlight(entry)&&entryRoleIsPic(entry)?night:0;
+      case'night':return isFlight(entry)?resolvedNightMins(entry):0;
+      case'picNight':return isFlight(entry)&&entryRoleIsPic(entry)?nightValueForPicNight(entry):0;
       case'simulatorTime':return simulatorTime;
       case'sfiSfe':return isSim(entry)&&userIsSimTrainer(entry)?simulatorTime:0;
       case'dualGiven':return isFlight(entry)&&entry?.instruction===true?block:0;

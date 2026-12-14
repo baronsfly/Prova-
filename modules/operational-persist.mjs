@@ -211,6 +211,7 @@ export function createOperationalPersist({
     if(plan.kind==='skip')return true;
     if(plan.kind==='journal'){
       await putStore([[journalKey,await protect(plan.journal,journalKey)]]);
+      diskBase.hasJournal=true;
       noteMeta(data);
       return true;
     }
@@ -238,8 +239,9 @@ export function createOperationalPersist({
     let candidate=stored||fallback||await migrateLegacy();
     if(stored&&!window.PilotLogNative?.isNative){
       const journal=await readWebJournal();
-      if(journalMatches(journal,0,stored.updatedAt))candidate=applyDatabaseJournal(stored,journal);
-      diskBase=captureBase(stored,0);
+      const matches=journalMatches(journal,0,stored.updatedAt);
+      if(matches)candidate=applyDatabaseJournal(stored,journal);
+      diskBase=captureBase(stored,0,matches);
     }
     validate(candidate);
     if(stored==null)await writeFlightStore(candidate,{verifiedSnapshot:true});

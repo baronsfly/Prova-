@@ -11,12 +11,12 @@ export function emptyLayoverSettings(){
     enabled: false,
     paidBy: 'hours',
     dayBasis: 'calendar',
-    nightWindow: {start: '00:01', end: '05:00'},
     utcOffsetHours: 0,
     rate: null,
     currency: '',
     deduct: {credit: false, flight: false, duty: false},
     offAllowance: {enabled: false, amount: null},
+    workAllowance: {enabled: false, amount: null},
     holidayAllowance: {enabled: false, amount: null},
     paidPerTrip: {enabled: false, amount: null},
     enablePaidInCash: false,
@@ -36,11 +36,6 @@ function clampOffset(value){
   return Math.max(-12, Math.min(12, Math.trunc(n)));
 }
 
-function clockOr(value, fallback){
-  const text = String(value || '').trim();
-  return /^\d{1,2}:\d{2}$/.test(text) ? text : fallback;
-}
-
 /**
  * Normalize Settings → Layover Allowance from payroll config shape or LEGO shape.
  * Does not invent contract rules; only maps known keys.
@@ -53,14 +48,10 @@ export function normalizeLayoverSettings(raw, opts = {}){
   }
 
   // Already LEGO-shaped
-  if(raw.paidBy || raw.nightWindow || raw.enablePaidInCash != null || raw.deduct){
+  if(raw.paidBy || raw.enablePaidInCash != null || raw.deduct){
     base.enabled = raw.enabled === true;
     base.paidBy = LAYOVER_PAID_BY.includes(raw.paidBy) ? raw.paidBy : 'hours';
     base.dayBasis = LAYOVER_DAY_BASIS.includes(raw.dayBasis) ? raw.dayBasis : 'calendar';
-    base.nightWindow = {
-      start: clockOr(raw.nightWindow?.start, '00:01'),
-      end: clockOr(raw.nightWindow?.end, '05:00')
-    };
     base.utcOffsetHours = clampOffset(raw.utcOffsetHours);
     base.rate = numOrNull(raw.rate);
     base.currency = String(raw.currency || opts.currency || '');
@@ -70,6 +61,7 @@ export function normalizeLayoverSettings(raw, opts = {}){
       duty: !!raw.deduct?.duty
     };
     base.offAllowance = {enabled: !!raw.offAllowance?.enabled, amount: numOrNull(raw.offAllowance?.amount)};
+    base.workAllowance = {enabled: !!raw.workAllowance?.enabled, amount: numOrNull(raw.workAllowance?.amount)};
     base.holidayAllowance = {enabled: !!raw.holidayAllowance?.enabled, amount: numOrNull(raw.holidayAllowance?.amount)};
     base.paidPerTrip = {enabled: !!raw.paidPerTrip?.enabled, amount: numOrNull(raw.paidPerTrip?.amount)};
     base.enablePaidInCash = raw.enablePaidInCash === true;
@@ -86,10 +78,6 @@ export function normalizeLayoverSettings(raw, opts = {}){
   else if(c.tripDays?.enabled) base.paidBy = 'days';
   else base.paidBy = 'hours';
   base.dayBasis = String(c.tripDays?.basis || '').toLowerCase() === 'hours24' ? 'hours24' : 'calendar';
-  base.nightWindow = {
-    start: clockOr(c.nights?.start || lay.nightStart, '00:01'),
-    end: clockOr(c.nights?.end || lay.nightEnd, '05:00')
-  };
   base.utcOffsetHours = clampOffset(lay.utcOffsetHours ?? lay.utcOffset);
   const rateBox = base.paidBy === 'nights' ? c.nights : base.paidBy === 'days' ? c.tripDays : c.layoverHours;
   base.rate = numOrNull(rateBox?.rate ?? lay.rate);
@@ -100,7 +88,8 @@ export function normalizeLayoverSettings(raw, opts = {}){
     duty: !!d.dutyTime
   };
   base.offAllowance = {enabled: !!c.offDaysAway?.enabled, amount: numOrNull(c.offDaysAway?.rate)};
-  base.holidayAllowance = {enabled: !!lay.holidayAllowance?.enabled || !!c.workingDaysAway?.enabled && false, amount: numOrNull(lay.holidayAllowance?.amount)};
+  base.workAllowance = {enabled: !!c.workingDaysAway?.enabled, amount: numOrNull(c.workingDaysAway?.rate)};
+  base.holidayAllowance = {enabled: !!lay.holidayAllowance?.enabled || false, amount: numOrNull(lay.holidayAllowance?.amount)};
   if(lay.holidayAllowance){
     base.holidayAllowance = {enabled: !!lay.holidayAllowance.enabled, amount: numOrNull(lay.holidayAllowance.amount ?? lay.holidayAllowance.rate)};
   }
@@ -144,13 +133,12 @@ export function applyLayoverSettingsToPayrollConfig(config, settings){
     credit: s.deduct.credit
   };
   const components = {...(lay.components || {})};
-  const clear = key => ({...(components[key] || {}), enabled: false});
   components.layoverHours = {...(components.layoverHours || {}), enabled: s.enabled && s.paidBy === 'hours', rate: s.paidBy === 'hours' ? s.rate : (components.layoverHours?.rate ?? '')};
   components.tripDays = {...(components.tripDays || {}), enabled: s.enabled && s.paidBy === 'days', basis: s.dayBasis === 'hours24' ? 'hours24' : 'calendar', rate: s.paidBy === 'days' ? s.rate : (components.tripDays?.rate ?? '')};
-  components.nights = {...(components.nights || {}), enabled: s.enabled && s.paidBy === 'nights', start: s.nightWindow.start, end: s.nightWindow.end, rate: s.paidBy === 'nights' ? s.rate : (components.nights?.rate ?? '')};
+  components.nights = {...(components.nights || {}), enabled: s.enabled && s.paidBy === 'nights', rate: s.paidBy === 'nights' ? s.rate : (components.nights?.rate ?? '')};
   components.offDaysAway = {...(components.offDaysAway || {}), enabled: s.offAllowance.enabled, rate: s.offAllowance.amount};
+  components.workingDaysAway = {...(components.workingDaysAway || {}), enabled: s.workAllowance.enabled, rate: s.workAllowance.amount};
   components.perTrip = {...(components.perTrip || {}), enabled: s.paidPerTrip.enabled, rate: s.paidPerTrip.amount};
-  if(!components.workingDaysAway) components.workingDaysAway = clear('workingDaysAway');
   lay.components = components;
   next.layover = lay;
   return next;

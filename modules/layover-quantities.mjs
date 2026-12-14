@@ -112,22 +112,15 @@ function countHours24Blocks(totalMinutes){
   return Math.max(0, Math.floor(Math.max(0, totalMinutes) / 1440));
 }
 
-function countNights(startMs, endMs, nightStart, nightEnd, utcOffsetHours){
-  const from = clockMinutes(nightStart);
-  const to = clockMinutes(nightEnd);
-  if(from == null || to == null || from === to) return {nights: 0, warning: 'invalidNightWindow'};
+function countLocalMidnights(startMs, endMs, utcOffsetHours){
   if(!(endMs > startMs)) return {nights: 0};
-
-  const first = addUtcDays(localParts(startMs, utcOffsetHours).date, -1);
-  const last = localParts(endMs - 1, utcOffsetHours).date;
+  const startDate = localParts(startMs, utcOffsetHours).date;
+  const endDate = localParts(endMs, utcOffsetHours).date;
   let nights = 0;
-  for(let date = first; date <= last; date = addUtcDays(date, 1)){
+  for(let date = addUtcDays(startDate, 1); date <= endDate; date = addUtcDays(date, 1)){
     const [y, m, d] = date.split('-').map(Number);
-    const windowStart = Date.UTC(y, m - 1, d, Math.floor(from / 60), from % 60) - utcOffsetHours * 3600000;
-    const endDate = to > from ? date : addUtcDays(date, 1);
-    const [ey, em, ed] = endDate.split('-').map(Number);
-    const windowEnd = Date.UTC(ey, em - 1, ed, Math.floor(to / 60), to % 60) - utcOffsetHours * 3600000;
-    if(Math.min(endMs, windowEnd) - Math.max(startMs, windowStart) > 0) nights += 1;
+    const midnightMs = Date.UTC(y, m - 1, d, 0, 0) - utcOffsetHours * 3600000;
+    if(midnightMs > startMs && midnightMs <= endMs) nights += 1;
   }
   return {nights};
 }
@@ -206,8 +199,7 @@ export function computeLayoverQuantities({
     totalPayableMinutes = Math.round(payableQuantity * 1440);
   }else if(cfg.paidBy === 'nights'){
     payableUnit = 'nights';
-    const night = countNights(startMs, endMs, cfg.nightWindow.start, cfg.nightWindow.end, cfg.utcOffsetHours);
-    if(night.warning) warnings.push(night.warning);
+    const night = countLocalMidnights(startMs, endMs, cfg.utcOffsetHours);
     payableQuantity = night.nights || 0;
     totalPayableMinutes = Math.round(payableQuantity * 1440);
   }

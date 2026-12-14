@@ -3,13 +3,15 @@ import {stableHash128} from './record-digest.mjs';
 
 function valuesStamp(values){return stableHash128(JSON.stringify(values??null))}
 
-export function captureBase(database, generation){
+const replicaMetadata = database => ({replica162:database.replica162??null,preSync162:database.preSync162??null});
+
+export function captureBase(database, generation, hasJournal=false){
   const records=new Map();
   for(const row of database?.records||[]){
     if(!row?.id)return null;
     records.set(row.id, row);
   }
-  return {records, valuesStamp:valuesStamp(database.values), updatedAt:database.updatedAt, generation};
+  return {records, valuesStamp:valuesStamp(database.values), updatedAt:database.updatedAt, generation, hasJournal, replicaStamp:valuesStamp(replicaMetadata(database))};
 }
 
 export function planDatabaseWrite(base, database){
@@ -23,12 +25,14 @@ export function planDatabaseWrite(base, database){
   for(const id of base.records.keys())if(!live.has(id))deletedIds.push(id);
   const values=valuesStamp(database.values)!==base.valuesStamp?database.values:null;
   const recordChanges=upserts.length+deletedIds.length;
-  if(recordChanges===0&&values==null)return {kind:'skip'};
+  const replica=replicaMetadata(database);
+  const replicaChanged=valuesStamp(replica)!==base.replicaStamp;
+  if(recordChanges===0&&values==null&&!replicaChanged&&database.updatedAt===base.updatedAt&&!base.hasJournal)return {kind:'skip'};
   if(base.records.size===0||recordChanges/Math.max(base.records.size,1)>0.25)return {kind:'snapshot'};
   return {kind:'journal', journal:{
     schema:'PilotLog Operational Journal', schemaVersion:1,
     baseGeneration:base.generation, baseUpdatedAt:base.updatedAt,
-    upserts, deletedIds, values, updatedAt:database.updatedAt
+    upserts, deletedIds, values, updatedAt:database.updatedAt, ...(replicaChanged?{replica}:{})
   }};
 }
 
@@ -52,5 +56,12 @@ export function applyDatabaseJournal(database, journal){
     if(row.id)seen.add(row.id);
   }
   for(const [id, row] of upserts)if(!seen.has(id))records.push(row);
-  return {...database, records, values:journal.values==null?database.values:journal.values, updatedAt:journal.updatedAt||database.updatedAt};
+  const restored={...database, records, values:journal.values==null?database.values:journal.values, updatedAt:journal.updatedAt||database.updatedAt};
+  if(journal.replica){
+    for(const key of ['replica162','preSync162']){
+      if(journal.replica[key]==null)delete restored[key];
+      else restored[key]=journal.replica[key];
+    }
+  }
+  return restored;
 }
