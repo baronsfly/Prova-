@@ -130,7 +130,7 @@ export function createMobileBriefing({snapshot,plugin,openEntry,formatAirport,al
     offset=day;window.scrollTo({top:0,left:0,behavior:'instant'});sheet.hidden=false;
     document.querySelectorAll('[data-mobile-day]').forEach(b=>b.setAttribute('aria-expanded',String(Number(b.dataset.mobileDay)===day)));
     refresh();draw();
-    if(swipe&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const content=sheet.querySelector('.mobile-briefing-content');content?.animate([{opacity:.45,translate:day?'32px 0':'-32px 0'},{opacity:1,translate:'0 0'}],{duration:260,easing:'ease-out'})}
+    if(swipe&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const content=sheet.querySelector('.mobile-briefing-content');content?.animate([{opacity:.6,transform:`translateX(${day?'35':'-35'}%)`},{opacity:1,transform:'translateX(0)'}],{duration:420,easing:'ease-out'})}
   }
   async function status(){
     const s=await plugin().rosterAlarmStatus();nativeAlarms=s.alarms||[];
@@ -169,8 +169,25 @@ export function createMobileBriefing({snapshot,plugin,openEntry,formatAirport,al
       run(async()=>{if(active(card))await setAlarm(card,true,d.getTime(),true);else{const data=stored();data.mobile||={};data.mobile[card.alarmId]={...preference(card),epochMs:d.getTime(),manual:true};save(data);draw()}});
     });
     let swipeStart=null;
-    sheet.addEventListener('touchstart',e=>{const touch=e.touches[0];swipeStart=touch?{x:touch.clientX,y:touch.clientY}:null},{passive:true});
-    sheet.addEventListener('touchend',e=>{if(!swipeStart)return;const touch=e.changedTouches[0],dx=touch.clientX-swipeStart.x,dy=touch.clientY-swipeStart.y;swipeStart=null;if(Math.abs(dx)<70||Math.abs(dx)<=Math.abs(dy))return;if(offset===0&&dx<0)toggle(1,true);else if(offset===1&&dx>0)toggle(0,true)},{passive:true});
+    const swipeContent=()=>sheet.querySelector('.mobile-briefing-content');
+    sheet.addEventListener('touchstart',e=>{const touch=e.touches[0];swipeStart=touch?{x:touch.clientX,y:touch.clientY,dx:0,dy:0}:null},{passive:true});
+    sheet.addEventListener('touchmove',e=>{
+      if(!swipeStart)return;
+      const touch=e.touches[0];if(!touch)return;
+      swipeStart.dx=touch.clientX-swipeStart.x;swipeStart.dy=touch.clientY-swipeStart.y;
+      if(Math.abs(swipeStart.dx)<=Math.abs(swipeStart.dy)||offset===0&&swipeStart.dx>0||offset===1&&swipeStart.dx<0)return;
+      const content=swipeContent();if(content){content.style.transition='none';content.style.translate=`${swipeStart.dx}px 0`}
+    },{passive:true});
+    sheet.addEventListener('touchend',e=>{
+      if(!swipeStart)return;
+      const touch=e.changedTouches[0],dx=touch?touch.clientX-swipeStart.x:swipeStart.dx,dy=touch?touch.clientY-swipeStart.y:swipeStart.dy;
+      swipeStart=null;
+      const content=swipeContent();if(!content)return;
+      const next=offset===0&&dx<0?1:offset===1&&dx>0?0:null;
+      if(next===null||Math.abs(dx)<70||Math.abs(dx)<=Math.abs(dy)){content.style.transition='translate 240ms ease-out';content.style.translate='';return}
+      content.style.transition='translate 280ms ease-out';content.style.translate=`${dx<0?'-100%':'100%'} 0`;
+      setTimeout(()=>{if(offset!==1-next)return;toggle(next,true)},280);
+    },{passive:true});
     window.addEventListener('resize',fit,{passive:true});
     window.addEventListener('pilotlog-native-resume',()=>{notificationSignature='';refresh();run(status)});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});

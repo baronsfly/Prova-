@@ -956,9 +956,10 @@ button:active,.filebtn:active{transform:translateY(1px)}
 }
 .roster-month-actions>button span{font-size:.72rem;font-weight:800;letter-spacing:.04em;color:var(--muted,#607080)}
 .roster-month-actions>button b{font-size:1rem;font-weight:700;line-height:1}
-.roster-month-actions .roster-alarm-btn{color:#64748b}
-.roster-month-actions .roster-alarm-btn.is-open{color:#2563eb;border-color:#93c5fd}
-.roster-month-actions .roster-alarm-btn.has-alarms{color:#d97706;border-color:#fcd34d}
+.roster-month-actions .roster-alarm-btn{color:inherit;background:var(--card,#fff);border-color:var(--line,#dbe3ec)}
+.roster-month-actions .roster-alarm-btn b{color:#64748b}
+.roster-month-actions .roster-alarm-btn.is-open b{color:#2563eb}
+.roster-month-actions .roster-alarm-btn.has-alarms b{color:#d97706}
 .roster-month-actions .roster-portal-btn b{color:var(--text,#111827)}
 .payroll-source-total>span,.payroll-converted-total>span{min-height:32px;display:flex;align-items:flex-end}
 .payroll-source-total>b,.payroll-converted-total>b{line-height:1.15}
@@ -1086,7 +1087,7 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 .roster-alarm-popover input,.roster-alarm-popover select{background:#ffffff;color:#111827;border:1px solid #d1d5db}
 .roster-alarm-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;color:#64748b}
 .roster-alarm-btn [data-alarm-next]{font-size:12px;font-weight:700}
-.roster-alarm-btn[data-alarm-set="0"]{opacity:.7;color:#64748b}
+.roster-alarm-btn[data-alarm-set="0"]{color:inherit}
 .roster-alarm-btn.is-open{color:#2563eb}
 .roster-alarm-btn.has-alarms,.roster-alarm-btn[data-alarm-set="1"]{opacity:1;color:#d97706}
 .roster-alarm-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -1207,8 +1208,8 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 /* Keep Type of Duty on the first full row in every non-Flight editor. */
 #flightForm.duty-layout .entry-primary-grid>[data-photo-cell="dutyTypeFlight"]{grid-column:1/-1;grid-row:1}
 
-#flightForm .duty-control{color:var(--muted,#64748b)}
-#flightForm .duty-control.duty-confirmed{background:#15803d;color:#fff;border-radius:5px;padding:4px 8px}
+#flightForm .duty-control{color:var(--muted,#64748b);text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px;cursor:pointer}
+#flightForm .duty-control.duty-confirmed{background:#15803d;color:#fff;border-radius:5px;padding:0 0 0 7px;text-decoration:none}
 #dutyState{display:block;font-size:11px}#dutyLinkBtn[hidden]{display:none}
 
 #flightForm .duty-management{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 14px;font-size:12px}
@@ -1323,10 +1324,14 @@ body:has(#addView:not(.hidden)) main {max-width:760px;padding-top:12px}
 #paySettingsForm .pay-currencies {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  column-gap: 6px;
+  grid-column: 1 / -1;
+  gap: 8px;
 }
-#paySettingsForm .pay-currencies label { grid-column: 1 / -1; }
+#paySettingsForm .pay-currencies label { display:flex;flex-direction:column;gap:5px;min-width:0 }
+#paySettingsForm .pay-currencies select { width:100%;min-width:0 }
+#paySettingsForm .pay-step1-tier{padding:12px;border:1px solid var(--line,#dbe3ec);border-radius:12px;background:#f7faff}
+#paySettingsForm .pay-step1-tier>b{display:block;margin-bottom:8px;color:#45627e;font-size:13px}
+@media(max-width:640px){#paySettingsForm .pay-step1-tier .pay-fixed-row,#paySettingsForm .payroll-step>.pay-fixed-row{grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr) minmax(0,.6fr)}}
 #paySettingsForm .pay-night-fields { margin-bottom: 4px; }
 #appSettingsForm .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #appSettingsForm .form-grid > :is(.full, .actions, .sync-status) { grid-column: 1 / -1; }
@@ -1431,6 +1436,7 @@ input[type=month][hidden]{display:none!important}
   .logbook-entry-clickable>div:first-child,.trip-summary>div:first-child{flex:1 1 13rem;min-width:0}
   .trip-summary>.meta{margin-left:auto}
   .logbook-entry-clickable .small,.trip-summary .small,.expiry-row .small,#settingsView .hint{font-size:12px;line-height:1.35}
+  .logbook-entry-clickable .logbook-entry-details{font-size:clamp(9px,2.7vw,12px);white-space:nowrap;letter-spacing:-.15px}
   #settingsView .settings-group>summary,.settings-submenu>summary,.settings-submenu>button,.settings-submenu>.filebtn{font-size:16px;line-height:1.35;min-height:44px}
   .settings-submenu{margin-inline:.35rem;padding-inline:.25rem}
   .settings-submenu .form-grid,.logbook-export-grid{grid-template-columns:minmax(0,1fr)}
@@ -1559,7 +1565,7 @@ input.mobile-wake{background:transparent;border:0;color:inherit;text-align:cente
 @media(prefers-reduced-motion:reduce){#mobileBriefingSheet{animation:none}}
 @media(max-width:900px){.mobile-briefing-enabled .nav{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:900px){
-  .mobile-briefing-enabled .nav{isolation:isolate;left:14px;right:14px;bottom:calc(10px + env(safe-area-inset-bottom));width:auto;height:78px;padding:8px 8px 4px;background:transparent;border:0;border-radius:0;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
+  .mobile-briefing-enabled .nav{isolation:isolate;left:14px;right:14px;bottom:calc(10px - 2mm + env(safe-area-inset-bottom));width:auto;height:78px;padding:8px 8px 4px;background:transparent;border:0;border-radius:0;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
   .mobile-briefing-enabled .nav::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:rgba(239,248,255,.11);backdrop-filter:blur(3px) saturate(110%);-webkit-backdrop-filter:blur(3px) saturate(110%);mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%20400%2080'%20preserveAspectRatio%3D'none'%3E%3Cpath%20fill%3D'black'%20d%3D'M200%201%20C184%201%20181%206%20174%2017%20C169%2023%20163%2024%20150%2024%20L40%2024%20C18%2024%204%2034%204%2051%20C4%2068%2018%2078%2040%2078%20L360%2078%20C382%2078%20396%2068%20396%2051%20C396%2034%20382%2024%20360%2024%20L250%2024%20C237%2024%20231%2023%20226%2017%20C219%206%20216%201%20200%201%20Z'%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%20400%2080'%20preserveAspectRatio%3D'none'%3E%3Cpath%20fill%3D'black'%20d%3D'M200%201%20C184%201%20181%206%20174%2017%20C169%2023%20163%2024%20150%2024%20L40%2024%20C18%2024%204%2034%204%2051%20C4%2068%2018%2078%2040%2078%20L360%2078%20C382%2078%20396%2068%20396%2051%20C396%2034%20382%2024%20360%2024%20L250%2024%20C237%2024%20231%2023%20226%2017%20C219%206%20216%201%20200%201%20Z'%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat}
 }
 @media(max-width:520px){

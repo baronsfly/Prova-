@@ -113,7 +113,7 @@ export function includedEntriesView(entries = [], quantities = null, deduct = nu
     const deductions = [];
     if(flags.credit && Number(row.creditMinutes) > 0) deductions.push({label: 'Credit Time', text: formatDurationText(row.creditMinutes)});
     if(flags.flight && Number(row.flightMinutes) > 0) deductions.push({label: 'Flight Time', text: formatDurationText(row.flightMinutes)});
-    if(Number(row.dutyMinutes) > 0) deductions.push({label: 'Duty Time', text: formatDurationText(row.dutyMinutes)});
+    if(flags.duty && Number(row.dutyMinutes) > 0) deductions.push({label: 'Duty Time', text: formatDurationText(row.dutyMinutes)});
     return {
       id: entry.id,
       date: entry.date || '',
@@ -168,7 +168,7 @@ export function addLayoverProjectionView(quantities, payrollAmount, opts = {}){
     {label: 'Total Duration', value: formatDurationText(quantities.totalDurationMinutes), money: ''}
   ];
   const deduct = quantities.deduct || {};
-  rows.push({label: 'Total Duty Sum', value: formatDurationText(quantities.dutySumMinutes), money: ''});
+  if(deduct.duty) rows.push({label: 'Total Duty Sum', value: formatDurationText(quantities.dutySumMinutes), money: ''});
   if(deduct.credit) rows.push({label: 'Total Credit Sum', value: formatDurationText(quantities.creditSumMinutes), money: ''});
   if(deduct.flight) rows.push({label: 'Total Flight Sum', value: formatDurationText(quantities.flightSumMinutes), money: ''});
   rows.push({label: 'Total Payable Time', value: formatPayableText(quantities), money: ''});

@@ -27,7 +27,7 @@
         <p id="appTagline">PilotLog — your personal LogBook</p>
       </div>
     </div>
-    <span class="version-badge">18.34 · c90fe746d6fc4d1c-5183c30</span>
+    <span class="version-badge">18.34 · 865003297274969a-5183c30</span>
   </div>
 </header>
 <div id="nexaBoot" role="status" aria-live="polite" aria-label="Loading NexA">
@@ -175,8 +175,8 @@
     <div id="tripPaidInCashWrap" class="hidden"><label class="check-option"><input id="tripPaidInCash" type="checkbox"> Paid in Cash</label></div>
     <div id="tripHolidayWrap" class="hidden"><label class="check-option"><input id="tripHoliday" type="checkbox"> Holiday</label></div>
     <div id="tripOffWrap" class="hidden"><label class="check-option"><input id="tripOff" type="checkbox"> OFF</label></div>
-    <div><label>Cash Amount</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
-    <div><label>Cash Currency</label><select id="tripCashCurrency"></select></div>
+    <div id="tripCashAmountWrap"><label>Cash Amount</label><input id="tripCashAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
+    <div id="tripCashCurrencyWrap"><label>Cash Currency</label><select id="tripCashCurrency"></select></div>
     <div id="tripCreditHoursWrap"><label>Credit Hours</label><input id="tripCreditHours" inputmode="numeric" placeholder="0:00" autocomplete="off"></div>
     <div class="full"><label>Remarks</label><textarea id="tripRemarks"></textarea></div>
   </div>
@@ -552,7 +552,7 @@
   <div class="card"><form id="paySettingsForm">
     <div id="payProfilePark" class="hidden">
       <div id="payProfileBasics" class="pay-profile-basics">
-        <div id="payCurrencies" class="pay-currencies"><label for="setCurrency">Currency</label><select id="setCurrency" aria-label="Primary currency"></select><select id="setCurrency2" aria-label="Second currency"></select></div>
+        <div id="payCurrencies" class="pay-currencies"><label for="setCurrency">Currency<select id="setCurrency" aria-label="Currency"></select></label><label for="setCurrency2">Conversion<select id="setCurrency2" aria-label="Conversion currency"></select></label></div>
       </div>
     </div>
     <div id="payCreditPark" class="hidden">

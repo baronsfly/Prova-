@@ -96,16 +96,21 @@ export function createLayoverEngine({
     try{
       const cfg = currentSettings();
       const acts = activities || includedForWindow(start, end);
+      const effectiveFlags = {...flags,
+        notReceived: cfg.enableNotReceived && flags.notReceived === true,
+        paidInCash: cfg.enablePaidInCash && flags.paidInCash === true,
+        cashAmount: cfg.enablePaidInCash && flags.paidInCash === true ? flags.cashAmount : 0,
+        cashCurrency: cfg.enablePaidInCash && flags.paidInCash === true ? flags.cashCurrency : ''};
       const quantities = computeLayoverQuantities({
         start,
         end,
         settings: cfg,
         activities: acts,
-        flags,
+        flags: effectiveFlags,
         helpers
       });
       if(!quantities) return null;
-      const payrollInput = toPayrollLayoverInput({start, end, ...flags, cashAmount: flags.cashAmount, cashCurrency: flags.cashCurrency}, quantities);
+      const payrollInput = toPayrollLayoverInput({start, end, ...effectiveFlags}, quantities);
       const payrollAmount = projectPayrollLayoverAmount({config: {currency: cfg.currency, layover: applyLayoverSettingsToPayrollConfig({currency: cfg.currency}, cfg).layover}, input: payrollInput});
       return {quantities, payrollAmount, settings: cfg, projection: addLayoverProjectionView(quantities, payrollAmount, {currency: cfg.currency})};
     }catch(error){

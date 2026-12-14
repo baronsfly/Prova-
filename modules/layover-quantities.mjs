@@ -169,9 +169,9 @@ export function computeLayoverQuantities({
   const creditSum = deductRows.reduce((sum, row) => sum + (Number(row.creditMinutes) || 0), 0);
   const flightSum = deductRows.reduce((sum, row) => sum + (Number(row.flightMinutes) || 0), 0);
   const creditTotal = creditSum;
-  const selectedSum = dutySum + (cfg.deduct.credit ? creditTotal : 0) + (cfg.deduct.flight ? flightSum : 0);
+  const selectedSum = (cfg.deduct.duty ? dutySum : 0) + (cfg.deduct.credit ? creditTotal : 0) + (cfg.deduct.flight ? flightSum : 0);
   const merged = cfg.paidBy === 'hours' && cfg.enabled
-    ? {totalMinutes: selectedSum, dutySum, perActivity: deductRows.map(row => ({...row, deducted: (cfg.deduct.duty ? Number(row.dutyMinutes) || 0 : 0) + (Number(row.creditMinutes) || 0) + (Number(row.flightMinutes) || 0)}))}
+    ? {totalMinutes: selectedSum, dutySum, perActivity: deductRows.map(row => ({...row, deducted: (cfg.deduct.duty ? Number(row.dutyMinutes) || 0 : 0) + (cfg.deduct.credit ? Number(row.creditMinutes) || 0 : 0) + (cfg.deduct.flight ? Number(row.flightMinutes) || 0 : 0)}))}
     : {totalMinutes: 0, dutySum, perActivity: deductRows.map(row => ({...row, deducted: 0}))};
 
   let payableUnit = 'hours';
@@ -180,7 +180,7 @@ export function computeLayoverQuantities({
   let deductedMinutes = 0;
 
   if(cfg.paidBy === 'hours'){
-    deductedMinutes = dutySum + (cfg.deduct.credit ? creditTotal : 0) + (cfg.deduct.flight ? flightSum : 0);
+    deductedMinutes = selectedSum;
     totalPayableMinutes = Math.max(0, totalDurationMinutes - deductedMinutes);
     if(deductedMinutes > totalDurationMinutes) warnings.push('deductionExceedsTrip');
     payableUnit = 'hours';
@@ -204,8 +204,8 @@ export function computeLayoverQuantities({
     totalPayableMinutes = Math.round(payableQuantity * 1440);
   }
 
-  const notReceived = flags.notReceived === true;
-  const paidInCash = flags.paidInCash === true;
+  const notReceived = cfg.enableNotReceived && flags.notReceived === true;
+  const paidInCash = cfg.enablePaidInCash && flags.paidInCash === true;
   const holiday = flags.holiday === true;
   const off = flags.off === true;
 
