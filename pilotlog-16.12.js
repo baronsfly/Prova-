@@ -88,7 +88,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
 const APP_VERSION='18.34';
-const BUILD_ID='865003297274969a-5183c30'; // stamped by scripts/build.mjs
+const BUILD_ID='0001'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -4706,6 +4706,14 @@ function syncRecordKey(kind,row){return syncSyncRecordKey(kind,row,syncSourceKey
 function newerSyncRecord(a,b){
   return syncNewerSyncRecord(a,b,recordRevision);
 }
+function latestSavedActivity(local,cloud){
+  if(!local||!cloud)return null;
+  const localTime=Date.parse(local._updatedAt||'');
+  const cloudTime=Date.parse(cloud._updatedAt||'');
+  if(Number.isFinite(localTime)&&Number.isFinite(cloudTime)&&localTime!==cloudTime)
+    return localTime>cloudTime?local:cloud;
+  return null;
+}
 function mergeSyncCollection(kind,localRows,remoteRows,ledger){
   return syncMergeSyncCollection(kind,localRows,remoteRows,ledger,syncEngineDeps());
 }
@@ -4808,7 +4816,13 @@ async function attachReplica(session,meta,{manual=false,onReceive=()=>{}}={}){
     for(const key of incoming)if(setReceived(db,key,remoteMap.get(key)??null))onReceive(key);
     const conflicts={};
     for(const [key,item] of Object.entries(existing.conflicts||{})){
-      if(pendingKeys.has(key)&&storedHash(recordMap(db).get(key))!==storedHash(item.value))conflicts[key]=item;
+      if(!pendingKeys.has(key)||storedHash(recordMap(db).get(key))===storedHash(item.value))continue;
+      const [kind]=JSON.parse(key),here=recordMap(db).get(key);
+      if(kind==='activity'){
+        const winner=latestSavedActivity(here,item.value);
+        if(winner){if(winner===item.value&&setReceived(db,key,item.value))onReceive(key);continue}
+      }
+      conflicts[key]=item;
     }
     return installReplicaBaseline(db,session,meta,known,conflicts);
   }
@@ -4835,6 +4849,10 @@ async function attachReplica(session,meta,{manual=false,onReceive=()=>{}}={}){
     if(legacyDirty&&(here||hereDeleted))changed.add(key);
     const diverged=base!==meta.revision&&changed.has(key)&&storedHash(central)!==(bootKnown?.[key]?.hash??null);
     if(ambiguous||diverged||(hereDeleted||centralDeleted)&&base!==meta.revision){
+      if(kind==='activity'&&here&&central&&!hereDeleted&&!centralDeleted){
+        const winner=latestSavedActivity(here,central);
+        if(winner){if(winner===central)changed.delete(key);else changed.add(key);continue}
+      }
       conflicts[key]={key,rev:0,value:central??null,hash:storedHash(central)};
       changed.add(key);
     }
@@ -4942,6 +4960,10 @@ async function syncRecordChanges(session,meta,manual){
           const probe=value&&typeof value==='object'?value:{id:recordId};
           const tombstoned=value==null||pageActivityCollectionDelete||pageTombstones.has(recordId)||!!activityDeletionFromLedger(localRow||probe,ledger)||!!activityDeletionFromLedger(probe,ledger);
           const decision=resolveReplicatedActivity(localRow,value,{today:today(),tombstoned,companyRoster:activityCompanyRoster,hash:contentHash});
+          if(!tombstoned&&localRow&&value&&contentHash(localRow)!==contentHash(value)){
+            const winner=latestSavedActivity(localRow,value);
+            if(winner){decision.winner=winner;decision.conflict=false}
+          }
           if(decision.conflict){state.conflicts[key]=item;state.cursor=seq;continue}
           delete state.conflicts[key];
           const open=$('editId')?.value===recordId&&!$('addView')?.classList.contains('hidden');
@@ -5015,9 +5037,19 @@ async function syncRecordChanges(session,meta,manual){
       continue;
     }
     const hash=contentHash(item.value),current=storedHash(recordMap(operationalDatabase).get(key));
+    const [type]=JSON.parse(key);
+    if(type==='activity'&&current!==hash){
+      const localRow=recordMap(operationalDatabase).get(key),cloudRow=item.value;
+      const winner=latestSavedActivity(localRow,cloudRow);
+      if(winner){
+        if(winner===cloudRow)receive(operationalDatabase,key,cloudRow);
+        state.known[key]={hash,rev:item.rev};delete state.sent[key];delete state.conflicts[key];await persistReplica();
+        continue;
+      }
+    }
     if(current!==hash){
       if(!manual||!priorConflicts.has(key))continue;
-      const [type,id]=JSON.parse(key);
+      const [,id]=JSON.parse(key);
       const choice=await reviewRecordConflict(type,id,recordMap(operationalDatabase).get(key),item.value);
       checkAccount(session);
       if(state!==operationalDatabase.replica162)throw Error('Local archive changed during review');
