@@ -88,7 +88,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
 const APP_VERSION='18.34';
-const BUILD_ID='0004'; // stamped by scripts/build.mjs
+const BUILD_ID='0005'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
 const $=id=>document.getElementById(id);
@@ -5838,12 +5838,20 @@ function dashboardDutyRows(startOffset,count){
 const PHONE_MORE_VIEWS=new Set(['expiryView','tripsView','dashboardView','settingsView']);
 let mobileBriefingController=null;
 function mobileBriefingNative(){return !!window.PilotLogNative?.isNative&&['ios','android'].includes(window.Capacitor?.getPlatform?.())}
+function mobileBriefingWeb(){return !window.PilotLogNative?.isNative&&window.NexADesktop?.runtime!=='electron'}
+function mobileBriefingShell(){return mobileBriefingNative()||mobileBriefingWeb()}
+function mobileBriefingPlugin(){
+  if(mobileBriefingNative())return nexaNative;
+  const idle=async()=>({alarms:[],count:0,authorized:'unavailable'});
+  return ()=>({rosterAlarmStatus:idle,scheduleRosterAlarms:idle,syncLeaveNotifications:idle});
+}
 function ensureMobileBriefing(){
-  if(!mobileBriefingNative())return null;
+  if(!mobileBriefingShell())return null;
   if(!mobileBriefingController){
     mobileBriefingController=createMobileBriefing({
       snapshot:()=>({version:viewVersion(),groups:()=>{const rows=displayActivityRows(),byId=new Map(rows.map(row=>[row.id,row]));return rosterGroups(rows).map(group=>group.kind==='flight'?group:{...byId.get(group.entryId||group.dutyId),...group})},options:{homeBase:configuredHomeBase(),trips:storedTrips(),selfName:appSettings().profileName||'',profileRole:appSettings().profileRole||'',offsets:appSettings().todayBriefing}}),
-      plugin:nexaNative,alarmKey:ROSTER_ALARM_KEY,formatAirport,formatDuration:fmt,
+      plugin:mobileBriefingPlugin(),alarmKey:ROSTER_ALARM_KEY,formatAirport,formatDuration:fmt,
+      supportsAlarms:mobileBriefingNative(),
       openEntry:id=>{openRosterEntryModule(id)||openRosterDutyModule(id)}
     });
     mobileBriefingController.install();
@@ -6182,8 +6190,8 @@ async function render(){
   ensureMobileBriefing()?.refresh();
   refreshEntrySuggestions();
   try{
-    if(!mobileBriefingNative()&&$('dashboardTodayDuty'))$('dashboardTodayDuty').innerHTML=dashboardDutyRows(0,1);
-    if(!mobileBriefingNative()&&$('dashboardNextDuties'))$('dashboardNextDuties').innerHTML=dashboardDutyRows(1,6);
+    if(!mobileBriefingShell()&&$('dashboardTodayDuty'))$('dashboardTodayDuty').innerHTML=dashboardDutyRows(0,1);
+    if(!mobileBriefingShell()&&$('dashboardNextDuties'))$('dashboardNextDuties').innerHTML=dashboardDutyRows(1,6);
   }catch(e){
     console.error('Dashboard 7-day view failed',e);
     if($('dashboardTodayDuty'))$('dashboardTodayDuty').innerHTML='<div class="empty">Today duty temporarily unavailable.</div>';

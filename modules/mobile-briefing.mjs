@@ -74,7 +74,7 @@ export function mobileDutyCard(groups,options){
   return {...card,endEpoch,end,report,leave:systemClock(card.leaveEpoch),wake:systemClock(card.wakeEpoch),stations,routeEntryIds,crew,creditMinutes,creditAvailable:unique.some(e=>storedMinutes(e.credit)!=null),dutyMinutes:dutyAvailable?dutyMinutes:null,firstEntryId:first?.id||'',dutyId,alarmId:dutyId?uuidFromSeed(`nexa-alarm:${dutyId}`):'',activity:active.map(g=>g.activityType||'Flight').filter((x,i,a)=>a.indexOf(x)===i).join(' · ')};
 }
 
-export function createMobileBriefing({snapshot,plugin,openEntry,formatAirport,alarmKey,formatDuration}){
+export function createMobileBriefing({snapshot,plugin,openEntry,formatAirport,alarmKey,formatDuration,supportsAlarms=true}){
   let sheet,offset=null,version='',cards=[],groups=[],options={},daily=new Map(),nativeAlarms=[],lastError='',queue=Promise.resolve(),notificationSignature='',busy=false;
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function stored(){try{return JSON.parse(localStorage.getItem(alarmKey)||'{}')||{}}catch{return {}}}
@@ -120,7 +120,13 @@ export function createMobileBriefing({snapshot,plugin,openEntry,formatAirport,al
     const route=stations.length?stations.map((station,index)=>`${index?routeArrow(card.routeEntryIds[index-1]||card.firstEntryId):''}<span>${esc(station)}</span>`).join(''):esc(card.activity||card.offLabel);
     let body;
     if(card.off)body=`<p>${esc(card.offLabel)}</p>`;
-    else body=`<div class="mobile-duty-route">${route}</div><div class="mobile-duty-times"><span>Rep: ${esc(card.report||'—')}</span><span>End: ${esc(card.end||'—')}</span></div><div class="mobile-duty-totals"><span>Credit: ${esc(card.creditAvailable?formatDuration(card.creditMinutes):'—')}</span><span>Duty: ${esc(card.dutyMinutes==null?'—':formatDuration(card.dutyMinutes))}</span></div>${card.crew?`<div class="mobile-duty-crew">${esc(card.crew)}</div>`:''}<div class="mobile-clock-label">${esc(card.label.toUpperCase())}</div><div class="mobile-clock">${esc(card.leave||'—')}</div><div class="mobile-wake-heading"><span>WAKE UP</span><button class="mobile-alarm ${enabled?'is-on':''}" data-mobile-alarm aria-label="${enabled?'Disable':'Enable'} Wake Up alarm" aria-pressed="${enabled}" ${card.wakeEpoch==null||busy?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.5v5l2.5 1.6M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4"/><circle cx="12" cy="13" r="6.5"/></svg></button></div><input aria-label="Wake Up" class="mobile-clock mobile-wake ${enabled?'is-on':''}" type="time" lang="en-GB" step="60" value="${esc(wake)}" ${card.wakeEpoch==null?'disabled':''}>`;
+    else{
+      const alarmBusy=card.wakeEpoch==null||busy||!supportsAlarms;
+      const wakeControl=supportsAlarms
+        ?`<div class="mobile-wake-heading"><span>WAKE UP</span><button class="mobile-alarm ${enabled?'is-on':''}" data-mobile-alarm aria-label="${enabled?'Disable':'Enable'} Wake Up alarm" aria-pressed="${enabled}" ${alarmBusy?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.5v5l2.5 1.6M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4"/><circle cx="12" cy="13" r="6.5"/></svg></button></div><input aria-label="Wake Up" class="mobile-clock mobile-wake ${enabled?'is-on':''}" type="time" lang="en-GB" step="60" value="${esc(wake)}" ${card.wakeEpoch==null?'disabled':''}>`
+        :`<div class="mobile-wake-heading"><span>WAKE UP</span></div><div class="mobile-clock">${esc(wake||'—')}</div>`;
+      body=`<div class="mobile-duty-route">${route}</div><div class="mobile-duty-times"><span>Rep: ${esc(card.report||'—')}</span><span>End: ${esc(card.end||'—')}</span></div><div class="mobile-duty-totals"><span>Credit: ${esc(card.creditAvailable?formatDuration(card.creditMinutes):'—')}</span><span>Duty: ${esc(card.dutyMinutes==null?'—':formatDuration(card.dutyMinutes))}</span></div>${card.crew?`<div class="mobile-duty-crew">${esc(card.crew)}</div>`:''}<div class="mobile-clock-label">${esc(card.label.toUpperCase())}</div><div class="mobile-clock">${esc(card.leave||'—')}</div>${wakeControl}`;
+    }
     sheet.innerHTML=`<div class="mobile-briefing-content"><div class="mobile-briefing-date">${esc(dateTitle)}</div>${body}<div role="status" class="mobile-briefing-status">${esc(lastError)}</div></div>`;
     fit();
   }
@@ -158,11 +164,11 @@ export function createMobileBriefing({snapshot,plugin,openEntry,formatAirport,al
     document.addEventListener('click',e=>{
       const day=e.target.closest('[data-mobile-day]');if(day){toggle(Number(day.dataset.mobileDay));return}
       const entry=e.target.closest('[data-mobile-entry]');if(entry){const id=entry.dataset.mobileEntry;close();openEntry(id);return}
-      if(e.target.closest('[data-mobile-alarm]')){const card=current();busy=true;draw();run(async()=>{try{await setAlarm(card,!active(card))}finally{busy=false;draw()}});return}
+      if(supportsAlarms&&e.target.closest('[data-mobile-alarm]')){const card=current();busy=true;draw();run(async()=>{try{await setAlarm(card,!active(card))}finally{busy=false;draw()}});return}
       if(e.target.closest('.nav button'))close();
     });
     sheet.addEventListener('change',e=>{
-      if(!e.target.matches('.mobile-wake'))return;
+      if(!supportsAlarms||!e.target.matches('.mobile-wake'))return;
       const card=current(),value=e.target.value;if(!/^\d{2}:\d{2}$/.test(value))return;
       const d=new Date(wakeEpoch(card)||card.wakeEpoch);const [h,m]=value.split(':').map(Number);d.setHours(h,m,0,0);
       if(d.getHours()!==h||d.getMinutes()!==m){draw();sheet.querySelector('[role=status]').textContent='This time does not exist on this date.';return}
@@ -201,19 +207,21 @@ export function createMobileBriefing({snapshot,plugin,openEntry,formatAirport,al
       version=key;groups=next.groups();options=next.options;daily.clear();
       cards=groups.filter(g=>!g.start||stamp(g.date,g.start)>=new Date(new Date().setHours(0,0,0,0)).getTime()).map(g=>mobileDutyCard([g],{...options,date:g.date}));
     }
-    const notices=cards.filter(c=>c.dutyId&&c.leaveEpoch>Date.now()).map(c=>({id:`leave:${c.dutyId}`,epochMs:c.leaveEpoch,title:'NexA',body:c.place==='hotel'?'Time to leave hotel':'Time to leave home'}));
-    const signature=JSON.stringify(notices);
-    if(signature!==notificationSignature)run(async()=>{if(signature===notificationSignature)return;await plugin().syncLeaveNotifications({notifications:notices});notificationSignature=signature});
-    run(async()=>{
-      await status();
-      for(const card of cards){
-        const p=preference(card);
-        if(p.enabled&&!p.manual&&active(card)&&card.wakeEpoch>Date.now()&&p.epochMs!==card.wakeEpoch)await setAlarm(card,true,card.wakeEpoch,false);
-      }
-      const live=new Set(groups.map(g=>g.items?.[0]?.id||g.entryId||g.dutyId).filter(Boolean).map(id=>uuidFromSeed(`nexa-alarm:${id}`)));
-      const data=stored(),owned=Object.keys(data.mobile||{}),removed=owned.filter(id=>!live.has(id));
-      if(removed.length){await plugin().scheduleRosterAlarms({partial:true,cancelIds:removed,alarms:[]});for(const id of removed)delete data.mobile[id];save(data);await status()}
-    });
+    if(supportsAlarms){
+      const notices=cards.filter(c=>c.dutyId&&c.leaveEpoch>Date.now()).map(c=>({id:`leave:${c.dutyId}`,epochMs:c.leaveEpoch,title:'NexA',body:c.place==='hotel'?'Time to leave hotel':'Time to leave home'}));
+      const signature=JSON.stringify(notices);
+      if(signature!==notificationSignature)run(async()=>{if(signature===notificationSignature)return;await plugin().syncLeaveNotifications({notifications:notices});notificationSignature=signature});
+      run(async()=>{
+        await status();
+        for(const card of cards){
+          const p=preference(card);
+          if(p.enabled&&!p.manual&&active(card)&&card.wakeEpoch>Date.now()&&p.epochMs!==card.wakeEpoch)await setAlarm(card,true,card.wakeEpoch,false);
+        }
+        const live=new Set(groups.map(g=>g.items?.[0]?.id||g.entryId||g.dutyId).filter(Boolean).map(id=>uuidFromSeed(`nexa-alarm:${id}`)));
+        const data=stored(),owned=Object.keys(data.mobile||{}),removed=owned.filter(id=>!live.has(id));
+        if(removed.length){await plugin().scheduleRosterAlarms({partial:true,cancelIds:removed,alarms:[]});for(const id of removed)delete data.mobile[id];save(data);await status()}
+      });
+    }
     draw();
   }
   return {install,refresh,close};
