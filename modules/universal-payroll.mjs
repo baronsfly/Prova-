@@ -1399,13 +1399,14 @@ export function payrollCheckPdf(result,{formatDate=value=>value}={}){
   }
   const trainingDaily=ordered([...trainingDays.values()].map(day=>({...day,detail:[day.description,...day.details].join(' / ')})));
   const trainingIds=new Set(trainingRows.map(row=>row.id).filter(Boolean));
-  const activityRowsById=new Map([...activities,...trainingRows,...positioningRows].filter(row=>row.id).map(row=>[row.id,row]));
+  const flightIds=new Set(flightRows.map(row=>row.id).filter(Boolean));
+  const activityRowsById=new Map([...trainingRows,...activities,...positioningRows].filter(row=>row.id).map(row=>[row.id,row]));
   const allCreditRows=(result?.reportAllCreditActivities||[]).map(row=>{
     const display=activityRowsById.get(row.id);
     return display?{...display,creditHours:row.creditHours}:row;
   });
   const activityRows=ordered([...new Map([...activities,...allCreditRows].map((row,index)=>[row.id||`row-${index}`,row])).values()])
-    .map(row=>trainingIds.has(row.id)?{...row,amount:0}:row);
+    .map(row=>trainingIds.has(row.id)&&!flightIds.has(row.id)?{...row,amount:0}:row);
   section('Activities',activityRows,PDF_SECTION_FILL.flight,{routeLayout:true});
   section('Training',trainingDaily.map(row=>({...row,creditHours:0})),PDF_SECTION_FILL.training);
 
