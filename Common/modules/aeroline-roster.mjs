@@ -219,7 +219,7 @@ function parseAerolineRosterObject(payload){
             flightNo:'',dep:upper(r.eventStartLoc||''),arr:upper(r.eventEndLoc||''),type:upper(r.fleetType||''),reg:aerolineRegistration(r),
             schedOut:positioning?start.time:'',schedIn:positioning?end.time:'',schedBlock:positioning?timeSpanMins(start.time,end.time):0,
             onDuty:start.time,offDuty:end.time,totalDuty:timeSpanMins(start.time,end.time),fieldSources:{onDuty:'aeroline',offDuty:'aeroline',schedOut:'aeroline',schedIn:'aeroline',totalDuty:'calculated'},
-            out:'',off:'',on:'',in:'',block:null,credit:0,rolePic:false,instruction:false,simInstructor:false,simExaminer:false,night:null,sim:'no',ifr:'',pf:'no',approachType:'',
+            out:'',off:'',on:'',in:'',block:null,credit:0,rolePic:false,instruction:false,simInstructor:false,simExaminer:false,night:null,ifr:'',pf:'no',approachType:'',
             dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,courseType:'',remarks:`AeroLINE • ${eventCode}`,source:'aeroline',aerolineRosterPlanned:true,rosterHidden:false,locked:false
           })}
         }else unsupported.push(eventCode);
@@ -240,7 +240,7 @@ function parseAerolineRosterObject(payload){
             aerolineKey:key,aerolineBlockId:String(r.crewScheduleBlockId||''),dutyType,...(dutyType==='Ground Duty'?{groundDutyType:'Ground Training'}:{}),date:start.date,flightNo:'',location:sim?trainingLocationDirect:'',dep:trainingLocationDirect,arr:'',type:upper(r.fleetType||''),reg:aerolineRegistration(r),
             schedOut:start.time,schedIn:end.time,schedBlock:timeSpanMins(start.time,end.time),onDuty:shiftTime(start.time,sim?-90:-60),offDuty:shiftTime(end.time,30),fieldSources:{schedOut:'aeroline',schedIn:'aeroline',schedBlock:'calculated',onDuty:'calculated',offDuty:'calculated'},out:'',off:'',on:'',in:'',block:null,
             simulatorTime:sim?timeSpanMins(start.time,end.time):null,totalDuty:timeSpanMins(shiftTime(start.time,sim?-90:-60),shiftTime(end.time,30)),credit:null,
-            rolePic:false,instruction:false,simInstructor:sim&&crew.selfIsTrainer===true,simExaminer:false,night:null,sim:sim?'yes':'no',ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,
+            rolePic:false,instruction:false,simInstructor:sim&&crew.selfIsTrainer===true,simExaminer:false,night:null,ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,
             courseType:upper(r.trainingProgramCode||tm?.trainingType||r.trainingSlotName||''),remarks:desc&&desc!==fullName?`${fullName} • ${desc}`:fullName,source:'aeroline',aerolineRosterPlanned:true,rosterHidden:false,locked:false,
             picName:crew.picName,sicName:crew.sicName,soName:'',instructorName:crew.instructorName,aerolineTrainerType:trainerType,
             aerolineJoiningPilot:upper(tm?.joiningPilot||''),aerolineTrainerName:upper(tm?.trainerName||''),aerolineTrainingLabel:aerolineTrainingLabel(tm,r),aerolineTrainingSlotName:fullName

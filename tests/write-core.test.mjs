@@ -83,3 +83,30 @@ test('writeCore rejects unknown kinds and preserves manual delete guard',()=>{
   assert.throws(()=>gateway.removeCoreActivities(()=>true),/manual/);
   gateway.removeCoreActivities(()=>true,{manual:true});
 });
+
+test('writeCore stamps createdAt on first insert only',()=>{
+  const {db,gateway}=harness();
+  const saved=gateway.upsertCoreActivity({id:'a',dutyType:'Flight',credit:1});
+  assert.equal(typeof saved.createdAt,'string');
+  assert.ok(saved.createdAt.length>0);
+  const first=saved.createdAt;
+  gateway.upsertCoreActivity({id:'a',dutyType:'Flight',credit:2,createdAt:'1999-01-01T00:00:00.000Z'});
+  assert.equal(db.records[0].credit,2);
+  assert.equal(db.records[0].createdAt,first);
+});
+
+test('writeCore blocks mutations of locked activities except unlock',()=>{
+  const {db,gateway}=harness();
+  gateway.upsertCoreActivity({id:'a',dutyType:'Flight',credit:10,locked:false});
+  gateway.upsertCoreActivity({...db.records[0],locked:true,credit:10});
+  assert.equal(db.records[0].locked,true);
+  const blocked=gateway.upsertCoreActivity({id:'a',dutyType:'Flight',credit:99,locked:true});
+  assert.equal(blocked.credit,10);
+  assert.equal(db.records[0].credit,10);
+  gateway.commitCoreActivities([{id:'a',dutyType:'Flight',credit:88,locked:true}]);
+  assert.equal(db.records[0].credit,10);
+  const unlocked=gateway.upsertCoreActivity({id:'a',dutyType:'Flight',credit:10,locked:false},{unlock:true});
+  assert.equal(unlocked.locked,false);
+  gateway.upsertCoreActivity({id:'a',dutyType:'Flight',credit:11,locked:false});
+  assert.equal(db.records[0].credit,11);
+});

@@ -224,8 +224,14 @@ export function createCoreActivityWriter({
         const hash=contentHash(row);
         if(storedHash(old)===hash||contentHash(normalizeCoreActivity(old))===hash)return old;
       }
+      const now=new Date().toISOString();
       const revision=old?recordRevision(old)+1:Math.max(1,recordRevision(row));
-      return {...row,_syncRev:revision,_updatedAt:new Date().toISOString()};
+      // Create identity: createdAt only on first insert; never overwrite or backfill on edit.
+      if(!old)return {...row,_syncRev:revision,_updatedAt:now,createdAt:row.createdAt||now};
+      const stamped={...row,_syncRev:revision,_updatedAt:now};
+      if(old.createdAt)stamped.createdAt=old.createdAt;
+      else delete stamped.createdAt;
+      return stamped;
     });
     if(next.length===prior.size&&next.every(row=>prior.get(row.id)===row))return false;
     recordsReplacing(db.records,next,prior);

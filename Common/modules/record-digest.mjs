@@ -24,7 +24,8 @@ export function storedHash(row){
 export function contentHash(value){
   if(value==null)return null;
   if(typeof value!=='object'||Array.isArray(value))return sectionDigest(value);
-  const {_updatedAt,_syncRev,...content}=value;
+  // createdAt is create-identity provenance (first insert only), not content.
+  const {_updatedAt,_syncRev,createdAt,...content}=value;
   if(content.locked===false)delete content.locked;
   for(const key of ['manualFields','timeOverrides','fieldSources','logtenImportConflicts','syncFieldConflicts'])if(content[key]&&Object.keys(content[key]).length===0)delete content[key];
   return sectionDigest(content);

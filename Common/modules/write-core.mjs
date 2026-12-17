@@ -71,6 +71,29 @@ export function createWriteCore({
   }
 
   /**
+   * Locked = read-only until explicit unlock (MC-01 §7).
+   * Imports / ordinary commits cannot mutate a locked activity.
+   * Bypass: options.unlock (locked→false) or options.allowLockedWrite (roster locked-edit).
+   */
+  function lockedActivityBlocked(existing,incoming,options={}){
+    if(!existing?.locked)return false;
+    if(options.allowLockedWrite===true)return false;
+    if(options.unlock===true&&incoming&&incoming.locked===false)return false;
+    return true;
+  }
+
+  function preserveLockedActivityRows(rows,options={}){
+    const db=getDatabase();
+    if(!db?.records?.length)return Array.isArray(rows)?rows:[];
+    const prior=new Map(db.records.map(row=>[row.id,row]));
+    return (Array.isArray(rows)?rows:[]).map(row=>{
+      const old=row?.id!=null?prior.get(row.id):null;
+      if(lockedActivityBlocked(old,row,options))return old;
+      return row;
+    });
+  }
+
+  /**
    * SY-02 record delete through writeCore:
    * remove from active views, keep recoverable payload 30 days, permanent compact tombstone after.
    * No independent isDeleted flag.
@@ -240,7 +263,7 @@ export function createWriteCore({
 
     switch(kind){
       case'activityCommit':
-        return activities.commitCoreActivities(value);
+        return activities.commitCoreActivities(preserveLockedActivityRows(value,options));
       case'activityUpsert':{
         if(deletion&&value&&typeof value==='object'&&options.restore!==true){
           const blocked=blockResurrection('activities',value);
@@ -250,14 +273,18 @@ export function createWriteCore({
             return null;
           }
         }
+        if(value&&typeof value==='object'){
+          const existing=(getDatabase()?.records||[]).find(row=>row.id===value.id);
+          if(lockedActivityBlocked(existing,value,options))return existing||null;
+        }
         return activities.upsertCoreActivity(value);
       }
       case'activityReplaceSelection':
-        return activities.replaceActivitySelection(options.predicate,value);
+        return activities.replaceActivitySelection(options.predicate,preserveLockedActivityRows(value,options));
       case'activityRemove':
         return activities.removeCoreActivities(options.predicate,{manual:options.manual===true});
       case'activityReplaceEntriesDurable':
-        return activities.replaceEntryActivitiesDurable(value);
+        return activities.replaceEntryActivitiesDurable(preserveLockedActivityRows(value,options));
       case'activityPersist':
         return activities.persistCoreActivities();
       case'values':{
