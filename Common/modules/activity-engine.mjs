@@ -93,8 +93,9 @@ export function createActivityEngine({
   function resolvedSimulatorTimeMins(entry){
     if(entry?.locked)return savedMinutes(entry,'simulatorTime')??0;
     if(!isSim(entry))return 0;
-    const preserveSaved=entryTimeOverride(entry,'simulatorTime')||entryFieldIsSource(entry,'simulatorTime')||entry?.simulatorTimeImported===true;
-    if(preserveSaved&&entryHasTimeValue(entry,'simulatorTime'))return numericTime(entry.simulatorTime);
+    // DB-09: prefer fieldSources.simulatorTime provenance; keep reading legacy simulatorTimeImported.
+    const preserveSaved=entryTimeOverride(entry,'simulatorTime')||entryFieldIsSource(entry,'simulatorTime')||entryFieldSource(entry,'simulatorTime')==='logten'||entryFieldSource(entry,'simulatorTime')==='imported'||entry?.simulatorTimeImported===true;
+    if(preserveSaved&&Object.prototype.hasOwnProperty.call(entry||{},'simulatorTime'))return numericTime(entry.simulatorTime)??0;
     return entryScheduleTotalMins(entry);
   }
 

@@ -92,7 +92,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.51';
+const APP_VERSION='18.52';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -259,7 +259,7 @@ const {databaseValue,load,loadObject}=databaseValues;
 let setLocalJson,save,saveObject,removeBusinessValue;
 let commitCoreActivities,replaceActivitySelection,upsertCoreActivity,removeCoreActivities,persistCoreActivities,replaceEntryActivitiesDurable;
 let writeCore,putLocalForm,deleteLocalForm,deleteRecord,restoreRecord;
-const AUTHORITATIVE_ENTRY_FIELDS=['date','flightNo','dep','arr','type','variant','reg','location','schedOut','schedIn','schedBlock','out','off','on','in','block','totalFlightTime','multiPilot','pic','picUS','sic','ifrTime','airTime','night','picNight','totalInstrument','simulatorTime','simulatorTimeImported','sfiSfe','dualGiven','dualReceived','groundInstruction','stbyTime','credit','totalDuty','timeOverrides','manualFields','fieldSources','rolePic','instruction','examiner','simInstructor','simExaminer','rhs','pf','callFromDayOff','role','seatPosition','trainerType','aerolineTrainerType','approachType','approachCategory','approaches','reliefPilot','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','cabinCrew','observerCrew','studentName','remarks','source','courseType','groundDutyType','delayMinutes','pax','fuelAboard','fuelBurned','fuelMinimum','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','onDuty','offDuty','sectors','locked','manualOverride','creditImported','sim','logtenCustom','customNote','goArounds','custom1','custom2','custom3','custom4'];
+// DB-10: AUTHORITATIVE_ENTRY_FIELDS declaration removed (was unreferenced). Field names remain in runtime merge/save paths.
 function mergeOperationalFlightPair(entry,roster){
   return mergeCoreActivities(normalizeCoreActivity(entry,'entries'),normalizeCoreActivity(roster,'roster'));
 }
@@ -350,8 +350,9 @@ function entryScheduleTotalMins(entry){return activityEngine.entryScheduleTotalM
 function entryDutyMins(entry){return activityEngine.entryDutyMins(entry)}
 const shiftTime=(t,delta)=>{const m=mins(t);if(m==null)return'';let x=(m+delta)%1440;if(x<0)x+=1440;return `${String(Math.floor(x/60)).padStart(2,'0')}:${String(x%60).padStart(2,'0')}`};
 function signedMinuteDelta(from,to){const a=mins(from),b=mins(to);if(a==null||b==null)return 0;let d=b-a;if(d>720)d-=1440;if(d<-720)d+=1440;return d}
-function formDelayMinutes(){if($('dutyTypeFlight')?.value!=='Flight')return 0;return Math.max(0,signedMinuteDelta($('schedOut')?.value,$('out')?.value))}
-function updateDelayUI(){return formDelayMinutes()}
+// DB-05: delayMinutes retired from active management — keep helper unused; do not compute/save delays.
+function formDelayMinutes(){return 0}
+function updateDelayUI(){return 0}
 function syncOnDutyFromScheduleOut(){if(controlledDuty(activityById($('editId')?.value)))return;if(formTimeOverrides.onDuty||['aeroline','logten','calendar','screenshot','source','imported'].includes(String(formFieldSources.onDuty||'').toLowerCase()))return;const t=$('schedOut')?.value||'',dutyType=$('dutyTypeFlight')?.value||'',positioning=isPositioning({dutyType});$('onDuty').value=t?(positioning?t:shiftTime(t,-reportBeforeMins(dutyType))):'';formFieldSources.onDuty=t?'calculated':''}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 const csv=s=>`"${String(s??'').replace(/"/g,'""')}"`;
@@ -361,7 +362,7 @@ const dateOnly=d=>new Date(`${d}T00:00:00Z`);
 const upper=s=>String(s||'').trim().toUpperCase();
 const coreRecords=createCoreRecords({makeActivityId,recordRevision,entryManualField,canonicalDutyType,upper,isFlight,isDhd,isSim,isGround,isStby});
 const {ACTIVITY_STATUS,LEGACY_ACTIVITY_FIELDS}=coreRecords;
-const CREW_NAME_FIELDS=['picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name'];
+const CREW_NAME_FIELDS=['picName','sicName','soName','reliefPilot','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name'];
 const directory=createCrewDirectory({upper,isEntryActivityRecord,CREW_NAME_FIELDS});
 const activityWriter=createCoreActivityWriter({
   coreRecords,recordRevision,getDatabase:()=>operationalDatabase,
@@ -479,7 +480,13 @@ function sourceLabel(source){
   const s=String(source||'manual').toLowerCase();
   return ({aeroline:'AeroLINE',logten:'LogTen',calendar:'Calendar',roster:'Roster',manual:'Manual','other_company':'Other Company',simulator:'Simulator'})[s]||String(source||'Manual');
 }
-function setEntrySourceDisplay(source){const el=$('entrySourceDisplay');if(el)el.value=sourceLabel(source)}
+// DB-04: Source label removed from Entry UI; keep model carrier for dataset.source.
+function setEntrySourceDisplay(source){
+  const el=$('entrySourceDisplay');
+  if(!el)return;
+  el.dataset.source=String(source||'manual');
+  el.value=sourceLabel(source);
+}
 
 function showImportProgress(title='Importing data…'){
   const modal=$('importProgressModal');if(!modal)return;
@@ -500,6 +507,7 @@ function dedupeFlightEntriesSemantic(entries){
   // Possible duplicates may be reviewed by the user, but records remain untouched.
   return{entries:[...(entries||[])],removed:0,removedIds:[]};
 }
+// DB-09: dutyType Simulator is the active indicator; historical sim==='yes' remains readable.
 function isSim(f){return canonicalDutyType(f?.dutyType||'')==='Simulator'||f?.sim==='yes'}
 function isLogbookEntry(f){return isFlight(f)||isSim(f)}
 // LogTen's locked/open flag protects editing only. It never controls visibility,
@@ -1178,10 +1186,11 @@ function setEntryTypeUI(){
   TIME_GROUP_DEFS.forEach(({key})=>{const id=TIME_GROUP_INPUT_IDS[key];if($(id))$(id).readOnly=false});
 
   const customRule=custom?activityRule(dt):null;
-  const allowed=flight?new Set(['flightNo','reg','type','variant','dep','arr','schedOut','schedIn','schedBlock','onDuty','offDuty','out','off','on','in','block','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','approachType','approachCategory','pax','fuelAboard','fuelBurned','fuelMinimum']):
+  const allowed=flight?new Set(['flightNo','reg','type','variant','dep','arr','schedOut','schedIn','schedBlock','onDuty','offDuty','out','off','on','in','block','picName','sicName','soName','reliefPilot','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','approachType','approachCategory','pax','fuelAboard','fuelBurned','fuelMinimum']):
     sim?new Set(['reg','type','dep','schedOut','schedIn','schedBlock','onDuty','offDuty','picName','sicName','instructorName','examinerName']):
     positioning?new Set(['dep','arr','schedOut','schedIn','schedBlock','onDuty','offDuty']):
-    ground?new Set(['groundDutyType','dep','courseType','trainerType','onDuty','offDuty','block']):
+    // DB-04: courseType retired from active Entry UI (historical read-only field stays hidden).
+    ground?new Set(['groundDutyType','dep','trainerType','onDuty','offDuty','block']):
     standby?new Set(['dep','onDuty','offDuty','block']):
     custom?new Set(customRule.fields||['dep','onDuty','offDuty','block']):
     absence?new Set():new Set();
@@ -1205,12 +1214,13 @@ function setEntryTypeUI(){
   $('nightStatus')?.classList.toggle('hidden',!flight||settings.night.showCard!==true);
   $('remarksWrap')?.classList.remove('hidden');$('calcPreview')?.classList.remove('hidden');
 
-  const checks={pic:flight,pf:flight,instruction:flight,examiner:flight,simTrainer:sim,rhs:flight};
+  // DB-09: Simulator uses separate INST/EXAM (same as Flight); combined INSTRUCTOR/EXAMINER retired.
+  const checks={pic:flight,pf:flight,instruction:flight,examiner:flight,simInstructor:sim,simExaminer:sim,rhs:flight};
   Object.entries(checks).forEach(([key,show])=>document.querySelector(`[data-entry-check="${key}"]`)?.classList.toggle('hidden',!show));
   $('checkboxTitle')?.classList.toggle('hidden',!(flight||sim||ground||standby||positioning||custom));$('checkboxGrid')?.classList.toggle('hidden',!(flight||sim||ground||standby||positioning||custom));
   if(!flight){$('rolePicCheck').checked=false;$('pfCheck').checked=false;$('instructionCheck').checked=false;$('examinerCheck').checked=false;$('rhsCheck').checked=false;}
   if(!sim){$('simInstructorCheck').checked=false;$('simExaminerCheck').checked=false;}
-  if($('simTrainerCheck'))$('simTrainerCheck').checked=sim&&($('simInstructorCheck').checked||$('simExaminerCheck').checked);
+  if($('simTrainerCheck'))$('simTrainerCheck').checked=false;
   if(positioning&&!controlledDuty(activityById($('editId')?.value))){for(const [key,schedule] of [['onDuty','schedOut'],['offDuty','schedIn']]){if(!formTimeOverrides[key]&&!formManualFields[key]&&!['manual','aeroline','logten','calendar','screenshot','source','imported'].includes(String(formFieldSources[key]||'').toLowerCase()))$(key).value=$(schedule).value||''}}
   const current=activityById($('editId').value),duty=controlledDuty(current),manual=flight&&requiresManualDutyControl(current||{dutyType:'Flight',source:'manual'});
   $('offDuty').readOnly=!!(flight&&(manual||duty)&&duty?.control.state!=='CLOSED');
@@ -1267,7 +1277,8 @@ function calcEntry(){
     }
     if(formTimeOverrides[key]||entryManualField(input,key)||entryFieldSource(input,key)==='manual')return;
     if(alwaysCalculated.has(key)||settings[key]?.autoSync===true){
-      if(key==='simulatorTime'&&input.simulatorTimeImported===true&&el.value&&settings.simulatorTime.autoSync!==true)return;
+      // DB-09: imported simulatorTime provenance lives in fieldSources (preserve zeros); legacy simulatorTimeImported still honored on read.
+      if(key==='simulatorTime'&&(input.simulatorTimeImported===true||entryFieldSource(input,'simulatorTime')==='logten'||entryFieldSource(input,'simulatorTime')==='imported')&&el.value&&settings.simulatorTime.autoSync!==true)return;
       if(key==='credit'&&dutyType==='Simulator'&&!userIsSimTrainer(input)&&!input.creditImported&&!entryFieldIsSource(input,'credit')&&!entryManualField(input,'credit')){el.value='';return}
       if(key==='credit'&&hasConfiguredCreditBasis(input,creditHoursSettings(),creditAssignDeps())){
         const decision=assignActivityCredit({...input,manualFields:{...input.manualFields,credit:false},fieldSources:{...input.fieldSources,credit:''}},creditHoursSettings(),creditAssignDeps());
@@ -3760,7 +3771,8 @@ function configureExpiryEditor(category){
   $('expiryExpiry').required=true;
   $('expiryExpiryHint').textContent='';
   $('expiryNameLabel').textContent='LICENCE / TYPE';
-  $('expiryNumberLabel').textContent='LICENCE / CERTIFICATE NUMBER';
+  // DB-08: uniform Certificate Number label (licence + medical).
+  $('expiryNumberLabel').textContent='Certificate Number';
   $('expiryLastCheckLabel').textContent='LAST CHECK';
   $('expiryCourseDateLabel').textContent='COURSE DATE';
   $('expiryIssuerLabel').textContent='ISSUED BY';
@@ -3770,7 +3782,7 @@ function configureExpiryEditor(category){
     $('expiryName').placeholder='ATPL';
   }else if(c==='medical'){
     setExpiryFields(['expiryAuthority','expiryMedicalClass','expiryNumber','expiryLastCheck','expiryExpiry','expiryIssuer','expiryRemarks']);
-    $('expiryNumberLabel').textContent='MEDICAL CERTIFICATE NUMBER';
+    $('expiryNumberLabel').textContent='Certificate Number';
   }else if(c==='instructor'){
     setExpiryFields(['expiryName','expiryAuthority','expiryNumber','expiryLastCheck','expiryExpiry','expiryRemarks']);
     $('expiryNameLabel').textContent='INSTRUCTOR RATING';
@@ -6029,10 +6041,12 @@ function approachDisplayKey(type){
   return ({'CAT III':'CAT3','CAT I':'ILS','CIRC':'CRCL','GO AROUND':'GOA','GO AROUNDS':'GOA','VISUAL':'VIS'})[key]||key;
 }
 function normalizedApproaches(entry){
-  // Projection only: retain source records, including zero and null, untouched.
-  let rows=Array.isArray(entry?.approaches)?entry.approaches.filter(a=>a?.quantity!==null&&a?.quantity!==''&&a?.quantity!==undefined&&Number.isFinite(Number(a.quantity))).map(a=>({type:approachDisplayKey(a.type),quantity:Number(a.quantity)})).filter(a=>a.type):[];
-  if(!Array.isArray(entry?.approaches)&&entry?.source!=='logten'){const type=approachDisplayKey(entry?.approachType);if(type)rows=[{type,quantity:1}]}
-  if(entry?.goArounds!==undefined&&entry.goArounds!==null&&entry.goArounds!==''&&Number.isFinite(Number(entry.goArounds))){rows=rows.filter(a=>a.type!=='GOA');const quantity=Number(entry.goArounds);if(quantity)rows.push({type:'GOA',quantity})}
+  // DB-06: prefer approaches[] when present (no double-count with legacy fields).
+  // Precedence lock: non-empty approaches[] wins; else approachType; goArounds fills GOA only when approaches[] absent or lacks GOA.
+  const hasList=Array.isArray(entry?.approaches)&&entry.approaches.length>0;
+  let rows=hasList?entry.approaches.filter(a=>a?.quantity!==null&&a?.quantity!==''&&a?.quantity!==undefined&&Number.isFinite(Number(a.quantity))).map(a=>({type:approachDisplayKey(a.type),quantity:Number(a.quantity),...(a?.category?{category:a.category}:{})})).filter(a=>a.type):[];
+  if(!hasList&&entry?.source!=='logten'){const type=approachDisplayKey(entry?.approachType);if(type)rows=[{type,quantity:1,...(entry?.approachCategory?{category:entry.approachCategory}:{})}]}
+  if(!hasList&&entry?.goArounds!==undefined&&entry.goArounds!==null&&entry.goArounds!==''&&Number.isFinite(Number(entry.goArounds))){rows=rows.filter(a=>a.type!=='GOA');const quantity=Number(entry.goArounds);if(quantity)rows.push({type:'GOA',quantity})}
   return rows;
 }
 const statisticsProjection=createStatistics({
@@ -6344,7 +6358,7 @@ async function toggleEntryLock(){
   if(!saved)return;markCloudEdited('activities',saved,'lock');await persistCoreActivities();
   loadEntryToForm(saved,{rosterActivity:entryReturnContext?.view==='rosterView'});show('addView');scheduleAutoSync('lock-entry');
 }
-const ENTRY_DRAFT_FIELDS=['approachCategory','variant','editId','rosterLinkId','entryDraftId','dutyTypeFlight','groundDutyType','date','flightNo','reg','type','courseType','trainerTypeInput','dep','arr','schedOut','schedIn','onDuty','offDuty','dutyStartDate','dutyEndDate','out','off','on','in','blockDisplay','totalFlightTimeDisplay','multiPilotDisplay','picDisplay','picUSDisplay','sicDisplay','ifrTimeDisplay','airTimeDisplay','night','picNightDisplay','simulatorTimeDisplay','sfiSfeDisplay','dualGivenDisplay','dualReceivedDisplay','groundInstructionDisplay','stbyTimeDisplay','crossCountryDisplay','soloDisplay','groundTimeDisplay','reliefDisplay','sicNightDisplay','custom1Display','custom2Display','custom3Display','custom4Display','creditDisplay','totalDutyDisplay','rolePicCheck','pfCheck','instructionCheck','examinerCheck','simInstructorCheck','simExaminerCheck','rhsCheck','callFromDayOff','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','approachType','goArounds','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','pax','fuelAboard','fuelBurned','fuelMinimum','remarks'];
+const ENTRY_DRAFT_FIELDS=['approachCategory','variant','editId','rosterLinkId','entryDraftId','dutyTypeFlight','groundDutyType','date','flightNo','reg','type','courseType','trainerTypeInput','dep','arr','schedOut','schedIn','onDuty','offDuty','dutyStartDate','dutyEndDate','out','off','on','in','blockDisplay','totalFlightTimeDisplay','multiPilotDisplay','picDisplay','picUSDisplay','sicDisplay','ifrTimeDisplay','airTimeDisplay','night','picNightDisplay','simulatorTimeDisplay','sfiSfeDisplay','dualGivenDisplay','dualReceivedDisplay','groundInstructionDisplay','stbyTimeDisplay','crossCountryDisplay','soloDisplay','groundTimeDisplay','reliefDisplay','sicNightDisplay','custom1Display','custom2Display','custom3Display','custom4Display','creditDisplay','totalDutyDisplay','rolePicCheck','pfCheck','instructionCheck','examinerCheck','simInstructorCheck','simExaminerCheck','rhsCheck','callFromDayOff','picName','sicName','soName','reliefPilot','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','approachType','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','pax','fuelAboard','fuelBurned','fuelMinimum','remarks'];
 let entryDraftTimer=null;
 function entryDraftPool(){return []}
 function clearEntryDraft(){clearTimeout(entryDraftTimer);entryDraftTimer=null}
@@ -6621,7 +6635,9 @@ function confirmPossibleDayOffPaid(){
 }
 function collectEntry(lockedOverride=null){
   syncControlledDutyEdit();
-  const c=calcEntry(),dutyType=canonicalDutyType($('dutyTypeFlight').value||'Flight'),id=$('editId').value||makeActivityId(),existing=activityById(id),delayMinutes=dutyType==='Flight'?formDelayMinutes():0;
+  const c=calcEntry(),dutyType=canonicalDutyType($('dutyTypeFlight').value||'Flight'),id=$('editId').value||makeActivityId(),existing=activityById(id);
+  // DB-05: do not compute or write new delayMinutes; preserve historical value only.
+  const delayMinutes=Object.prototype.hasOwnProperty.call(existing||{},'delayMinutes')?existing.delayMinutes:undefined;
   const sim=dutyType==='Simulator',flight=dutyType==='Flight',ground=dutyType==='Ground Duty',standby=dutyType==='Standby';
   const timeValues={};TIME_GROUP_DEFS.forEach(({key})=>{const value=optionalDuration($(TIME_GROUP_INPUT_IDS[key])?.value);if(value!==null)timeValues[key]=value});
   for(const key of Object.keys(LOGTEN_TIME_COLUMNS)){
@@ -6642,13 +6658,32 @@ function collectEntry(lockedOverride=null){
     block:(flight||ground||standby)&&blockValue!==null?blockValue:flight?c.block:existing?.block??null,airTime:flight?c.airTime:existing?.airTime??null,credit:optionalDuration($('creditDisplay')?.value),totalDuty:optionalDuration($('totalDutyDisplay')?.value),timeOverrides,manualFields,fieldSources,
     rolePic:flight&&!!$('rolePicCheck')?.checked,role:flight?formRoleValue(existing||{}):'',rhs:flight&&!!$('rhsCheck')?.checked,seatPosition:flight&&$('rhsCheck')?.checked?'Right':flight?'Left':'',callFromDayOff:!!$('callFromDayOff')?.checked,
     instruction:flight&&!!$('instructionCheck')?.checked,examiner:flight&&!!$('examinerCheck')?.checked,simInstructor:sim&&!!$('simInstructorCheck')?.checked,simExaminer:sim&&!!$('simExaminerCheck')?.checked,
-    sim:sim?'yes':'no',ifr:'',
+    // DB-09: stop writing sim yes/no indicator; preserve historical sim value only.
+    sim:existing?.sim,ifr:'',
     dayTakeoffs:sim?0:Number($('dayTakeoffs').value||0),nightTakeoffs:sim?0:Number($('nightTakeoffs').value||0),dayLandings:sim?0:Number($('dayLandings').value||0),nightLandings:sim?0:Number($('nightLandings').value||0),
-    courseType:upper($('courseType')?.value||''),groundDutyType:ground?($('groundDutyType')?.value||inferGroundDutyType(existing||{dutyType})):'',trainerType:ground?upper($('trainerTypeInput')?$('trainerTypeInput').value:existing?.trainerType||existing?.aerolineTrainerType||''):(existing?.trainerType||''),aerolineTrainerType:existing?.aerolineTrainerType||'',picName:upper($('picName')?.value||''),sicName:upper($('sicName')?.value||''),soName:upper($('soName')?.value||''),instructorName:upper($('instructorName')?.value||''),examinerName:upper($('examinerName')?$('examinerName').value:existing?.examinerName||''),
+    // DB-04: do not require/clear/write courseType on open-save; preserve historical only.
+    courseType:existing?.courseType||'',groundDutyType:ground?($('groundDutyType')?.value||inferGroundDutyType(existing||{dutyType})):'',trainerType:ground?upper($('trainerTypeInput')?$('trainerTypeInput').value:existing?.trainerType||existing?.aerolineTrainerType||''):(existing?.trainerType||''),aerolineTrainerType:existing?.aerolineTrainerType||'',picName:upper($('picName')?.value||''),sicName:upper($('sicName')?.value||''),soName:upper($('soName')?.value||''),instructorName:upper($('instructorName')?.value||''),examinerName:upper($('examinerName')?$('examinerName').value:existing?.examinerName||''),
     purserName:upper($('purserName')?.value||''),attendant1Name:upper($('attendant1Name')?.value||''),attendant2Name:upper($('attendant2Name')?.value||''),attendant3Name:upper($('attendant3Name')?.value||''),cabinCrew:[$('attendant1Name')?.value,$('attendant2Name')?.value,$('attendant3Name')?.value].map(upper),observerCrew:Array.isArray(existing?.observerCrew)?existing.observerCrew:[],studentName:existing?.studentName||'',
-    reliefPilot:existing?.reliefPilot, // SY-04: nominative only — preserved across sync; no hours
-    pax:$('pax')?.value===''?null:Number($('pax').value),fuel:existing?.fuel??null,fuelAboard:$('fuelAboard')?.value===''?null:Number($('fuelAboard').value),fuelBurned:$('fuelBurned')?.value===''?null:Number($('fuelBurned').value),fuelMinimum:$('fuelMinimum')?.value===''?null:Number($('fuelMinimum').value),distanceNm:$('distanceNm')?.value===''?null:Number($('distanceNm').value),customNote:existing?.customNote,goArounds:$('goArounds')?($('goArounds').value===''?null:Math.max(0,Math.trunc(Number($('goArounds').value)||0))):existing?.goArounds??null,logtenCustom:existing?.logtenCustom,creditImported:existing?.creditImported===true,
-    pf:flight&&$('pfCheck')?.checked?'yes':'no',approachCategory:sim?'':$('approachCategory')?.value||'',approachType:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approachType:upper($('approachType').value),approaches:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approaches:($('approachType').value?[{type:upper($('approachType').value),quantity:1,...(existing?.approaches?.[0]?.category?{category:existing.approaches[0].category}:{})}]:[]),delayMinutes,remarks:$('remarks').value.trim(),
+    // DB-07: Relief Pilot nominative (key reliefPilot; proposed reliefPilotName not adopted — SY-04 identity).
+    reliefPilot:flight?upper($('reliefPilot')?.value||''):(existing?.reliefPilot||''),
+    pax:$('pax')?.value===''?null:Number($('pax').value),fuel:existing?.fuel??null,fuelAboard:$('fuelAboard')?.value===''?null:Number($('fuelAboard').value),fuelBurned:$('fuelBurned')?.value===''?null:Number($('fuelBurned').value),fuelMinimum:$('fuelMinimum')?.value===''?null:Number($('fuelMinimum').value),distanceNm:$('distanceNm')?.value===''?null:Number($('distanceNm').value),customNote:existing?.customNote,
+    // DB-06: active write is approaches[] only; preserve legacy approachType/category/goArounds without new writes.
+    goArounds:existing?.goArounds,logtenCustom:existing?.logtenCustom,creditImported:existing?.creditImported===true,
+    pf:flight&&$('pfCheck')?.checked?'yes':'no',
+    approachCategory:existing?.approachCategory||'',
+    approachType:existing?.approachType||'',
+    approaches:(()=>{
+      const selected=upper($('approachType')?.value||'');
+      if(!selected){
+        // Keep historical list when selector cleared only if legacy single-field still present.
+        return Array.isArray(existing?.approaches)?existing.approaches:[];
+      }
+      const qty=1;
+      const prev=Array.isArray(existing?.approaches)?existing.approaches.find(a=>approachDisplayKey(a?.type)===selected):null;
+      return [{type:selected,quantity:prev?.quantity??qty,...(prev?.category?{category:prev.category}:{})}];
+    })(),
+    ...(delayMinutes===undefined?{}:{delayMinutes}),
+    remarks:$('remarks').value.trim(),
     locked:lockedOverride===null?!!existing?.locked:!!lockedOverride,source:existing?.source||$('entrySourceDisplay')?.dataset.source||'manual',manualOverride:true,
     recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.COMPLETED,
     completedAt:existing?.completedAt||new Date().toISOString()
@@ -7234,7 +7269,8 @@ async function repairCore107SupplementalFromLegacy(){
   try{const a=legacyLocalFlights();if(Array.isArray(a))legacy.push(...a)}catch{}
   try{const a=await readLegacyFlightStore();if(Array.isArray(a))legacy.push(...a)}catch{}
   if(!legacy.length){localStorage.setItem(CORE_107_SUPPLEMENTAL_REPAIR_KEY,'done');return{changed:0}}
-  const supplemental=['approaches','approachType','pax','fuelAboard','fuelBurned','fuelMinimum','pic','sic','purserName','cabinCrew','observerCrew','studentName','customNote','goArounds','logtenCustom','sfiSfe','dualGiven','trainerType','aerolineTrainerType','courseType','location','delayMinutes'];
+  // DB-10: customNote / legacy fields stay preserve-only — not active management keys.
+  const supplemental=['approaches','approachType','pax','fuelAboard','fuelBurned','fuelMinimum','pic','sic','purserName','cabinCrew','observerCrew','studentName','logtenCustom','sfiSfe','dualGiven','trainerType','aerolineTrainerType','courseType','location'];
   const keyOf=r=>[String(r?.date||''),rawCanonicalType(r?.dutyType||'Flight'),rawFlightDigits(r?.flightNo||''),upper(r?.dep||''),upper(r?.arr||''),String(r?.schedOut||''),String(r?.schedIn||'')].join('|');
   const byUid=new Map(),byId=new Map(),byKey=new Map();
   for(const raw of legacy.filter(Boolean)){
