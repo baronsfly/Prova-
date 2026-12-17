@@ -43,7 +43,9 @@ export function createDatabaseAdapter({ACCOUNT_VAULT_RECORD,FLIGHT_DB_NAME,FLIGH
           if(existing.result!==undefined)return;
           const current=store.get(FLIGHT_DB_RECORD);
           current.onsuccess=()=>{
-            if(!isEncrypted(current.result)){tx.abort();return}
+            // Only seed verified from an encrypted primary. Plaintext/missing must not abort:
+            // aborting rejects startup after the database already opened.
+            if(!isEncrypted(current.result))return;
             store.add(current.result,FLIGHT_DB_RECORD+'.verified');
           };
         };

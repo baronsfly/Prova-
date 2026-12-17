@@ -92,7 +92,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.58';
+const APP_VERSION='18.59';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -208,7 +208,7 @@ function migrateLegacyActivities(snapshot){
 function legacySnapshot(flights){
   return{flights:Array.isArray(flights)&&flights.length?flights:legacyLocalFlights(),roster:legacyLocalJson(LEGACY_ROSTER_STORAGE_KEY,[]),duties:legacyLocalJson(LEGACY_DUTIES_STORAGE_KEY,[]),trips:legacyLocalJson(TRIPS_KEY,[]),expiry:legacyLocalJson(EXPIRY_KEY,[]),syncLedger:legacyLocalJson(SYNC_LEDGER_KEY,[]),appSettings:legacyLocalJson(APP_SETTINGS_KEY,{}),paySettings:legacyLocalJson(PAY_SETTINGS_KEY,{}),payMonth:legacyLocalJson(PAY_MONTH_KEY,{}),fx:legacyLocalJson(FX_KEY,{}),logTenArchiveMeta:legacyLocalJson(LOGTEN_ARCHIVE_META_KEY,{}),aerolineConfig:legacyLocalJson(AEROLINE_CONFIG_KEY,{}),drafts:legacyLocalJson(ENTRY_DRAFTS_KEY,[]),activeDraft:legacyLocalJson(ENTRY_DRAFT_KEY,null)};
 }
-async function migrateLocalArchives(){
+async function migrateLocalArchives(encryptPlaintext=false){
   const native=window.PilotLogNative;
   if(native?.isNative)await native.migrateProtectedFiles();
   for(const key of [...BUSINESS_KEYS,LEGACY_FLIGHTS_STORAGE_KEY,LEGACY_ROSTER_STORAGE_KEY,LEGACY_DUTIES_STORAGE_KEY,LEGACY_FLIGHT_BACKUP_KEY,FALLBACK_DB_KEY+'_before_restore']){
@@ -216,7 +216,9 @@ async function migrateLocalArchives(){
     if(raw===null)continue;
     const stored=JSON.parse(raw),purpose=key===FALLBACK_DB_KEY+'_before_restore'?FALLBACK_DB_KEY:key;
     const plain=await reveal(stored,purpose);
-    if(!isEncrypted(stored)){
+    // Defer protect() until after initialize: protect mints a device key, and minting a
+    // replacement key before opening existing ciphertext bricks the IndexedDB database.
+    if(encryptPlaintext&&!isEncrypted(stored)){
       const encrypted=await protect(plain,purpose);
       if(localStorage.getItem(key)!==raw)throw Error('Legacy data changed during migration.');
       localStorage.setItem(key,JSON.stringify(encrypted));
@@ -229,8 +231,9 @@ async function protectArchive(open,name,purpose,pack){
   try{await migrateStore(db,name,purpose,pack)}finally{db.close()}
 }
 async function initFlightStore(){
-  await migrateLocalArchives();
+  await migrateLocalArchives(false);
   await operationalPersist.initialize();
+  await migrateLocalArchives(true);
   if(flightStoreReady){
     await protectArchive(openFlightStoreDb,FLIGHT_DB_STORE,key=>String(key));
     if(!window.PilotLogNative?.isNative&&!await readLocalRecord(FLIGHT_DB_RECORD+'.verified'))await ensureEmergency();
@@ -7303,6 +7306,7 @@ async function repairCore107SupplementalFromLegacy(){
 document.addEventListener('DOMContentLoaded',async()=>{
   const startupTime=Date.now();
   try{await initFlightStore()}catch(error){
+    console.error('PilotLog open failed',error,error?.cause);
     document.body.textContent='PilotLog could not open the saved data. Reopen the app or restore a JSON backup. Your data has been preserved.';
     if(!window.PilotLogNative?.isNative){
       const recover=document.createElement('button');recover.textContent='Recover verified local copy';
