@@ -2,8 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyLedgerToUnifiedRecords,
+  applyTrashRetention,
   buildSyncCrossCheck,
+  canExplicitRestore,
+  compactTrashTombstone,
+  deletionWinsOverUpdate,
   effectiveCloudDeletion,
+  findEquivalentActiveDelete,
+  isRecoverableTrash,
   mergeSyncCollection,
   mergeSyncLedgers,
   mergeUnifiedDatabases,
@@ -12,7 +18,9 @@ import {
   seedSyncBases,
   supportsFieldLevelMerge,
   threeWayMergeRecords,
-  tryFieldLevelMerge
+  trashExpiresAt,
+  tryFieldLevelMerge,
+  TRASH_RETENTION_MS
 } from '../Common/modules/sync-engine.mjs';
 import {contentHash,storedHash} from '../Common/modules/record-digest.mjs';
 
@@ -186,4 +194,61 @@ test('SY-01 recoverable base is remembered on replica state',()=>{
   assert.equal(merge.ok,true);
   assert.equal(merge.merged.pax,1);
   assert.equal(merge.merged.remarks,'cloud');
+});
+
+test('SY-02 recoverable trash lasts 30 days then becomes compact tombstone',()=>{
+  const origin='2026-01-01T00:00:00.000Z';
+  const entry={
+    eventId:'del-1',action:'delete',collection:'activities',recordId:'a1',sourceKey:'',
+    at:origin,deleteOriginAt:origin,deviceId:'dev',recordRev:2,
+    payload:{id:'a1',remarks:'gone',_syncRev:2}
+  };
+  assert.equal(isRecoverableTrash(entry,Date.parse(origin)+1000),true);
+  assert.equal(trashExpiresAt(entry),new Date(Date.parse(origin)+TRASH_RETENTION_MS).toISOString());
+  const after=applyTrashRetention([entry],Date.parse(origin)+TRASH_RETENTION_MS+1);
+  assert.equal(after.changed,true);
+  assert.equal(after.ledger[0].payload,undefined);
+  assert.equal(after.ledger[0].eventId,'del-1');
+  assert.equal(after.ledger[0].action,'delete');
+  // Tombstone itself never auto-expires.
+  const again=applyTrashRetention(after.ledger,Date.parse(origin)+TRASH_RETENTION_MS*10);
+  assert.equal(again.changed,false);
+  assert.equal(again.ledger[0].eventId,'del-1');
+});
+
+test('SY-02 DELETE wins over UPDATE and keeps concurrent edit recoverable',()=>{
+  const deleted={
+    eventId:'del-2',action:'delete',collection:'trips',recordId:'t1',sourceKey:'',
+    at:'2026-02-01T10:00:00.000Z',deleteOriginAt:'2026-02-01T10:00:00.000Z',
+    payload:{id:'t1',stations:'CMN-RAK'},concurrentUpdates:[]
+  };
+  const update={id:'t1',stations:'CMN-RAK',cash:50,_updatedAt:'2026-02-01T09:00:00.000Z'};
+  const won=deletionWinsOverUpdate(deleted,update);
+  assert.equal(won.blocked,true);
+  assert.equal(won.value,null);
+  assert.equal(won.trash.concurrentUpdates.length,1);
+  assert.equal(won.trash.concurrentUpdates[0].value.cash,50);
+});
+
+test('SY-02 explicit RESTORE targets current deletion revision only',()=>{
+  const deleted={
+    eventId:'del-3',action:'delete',collection:'activities',recordId:'a2',sourceKey:'',
+    at:'2026-03-01T00:00:00.000Z',deleteOriginAt:'2026-03-01T00:00:00.000Z',recordRev:4,
+    payload:{id:'a2',remarks:'keep-me',_syncRev:4}
+  };
+  assert.equal(canExplicitRestore(deleted,{restoresEventId:'del-3'}).ok,true);
+  assert.equal(canExplicitRestore(deleted,{restoresEventId:'old-del'}).ok,false);
+  const ledger=[
+    deleted,
+    {eventId:'res-1',action:'restore162',collection:'activities',recordId:'a2',sourceKey:'',at:'2026-03-02T00:00:00.000Z',restoresEventId:'del-3'},
+    {eventId:'del-4',action:'delete',collection:'activities',recordId:'a2',sourceKey:'',at:'2026-03-03T00:00:00.000Z',recordRev:5,payload:{id:'a2'}}
+  ];
+  // Stale restore for del-3 must not clear the newer del-4.
+  const stale=[
+    ...ledger,
+    {eventId:'res-stale',action:'restore162',collection:'activities',recordId:'a2',sourceKey:'',at:'2026-03-04T00:00:00.000Z',restoresEventId:'del-3'}
+  ];
+  assert.equal(effectiveCloudDeletion('activities',{id:'a2'},stale,deps())?.eventId,'del-4');
+  assert.equal(findEquivalentActiveDelete(ledger,{action:'delete',collection:'activities',recordId:'a2'},deps())?.eventId,'del-4');
+  assert.deepEqual(compactTrashTombstone(deleted).payload,undefined);
 });

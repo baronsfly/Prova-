@@ -46,6 +46,7 @@ import {
   baseline as syncBaseline,
   buildSyncCrossCheck,
   changesSince as syncChangesSince,
+  cloneSyncValue as syncCloneSyncValue,
   effectiveCloudDeletion as syncEffectiveCloudDeletion,
   ledgerEventTime as syncLedgerEventTime,
   ledgerTarget as syncLedgerTarget,
@@ -58,6 +59,7 @@ import {
   seedSyncBases as syncSeedSyncBases,
   setReceived as syncSetReceived,
   syncRecordKey as syncSyncRecordKey,
+  TRASH_REASON as syncTrashReason,
   tryFieldLevelMerge as syncTryFieldLevelMerge
 } from './modules/sync-engine.mjs';
 import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflictReview} from './modules/sync-ui.mjs';
@@ -77,7 +79,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.39';
+const APP_VERSION='18.40';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -242,7 +244,7 @@ const {databaseValue,load,loadObject}=databaseValues;
 // Write APIs are assigned after createWriteCore (MC-01 Fase 2 single persist gateway).
 let setLocalJson,save,saveObject,removeBusinessValue;
 let commitCoreActivities,replaceActivitySelection,upsertCoreActivity,removeCoreActivities,persistCoreActivities,replaceEntryActivitiesDurable;
-let writeCore,putLocalForm,deleteLocalForm;
+let writeCore,putLocalForm,deleteLocalForm,deleteRecord,restoreRecord;
 const AUTHORITATIVE_ENTRY_FIELDS=['date','flightNo','dep','arr','type','variant','reg','location','schedOut','schedIn','schedBlock','out','off','on','in','block','totalFlightTime','multiPilot','pic','picUS','sic','ifrTime','airTime','night','picNight','totalInstrument','simulatorTime','simulatorTimeImported','sfiSfe','dualGiven','dualReceived','groundInstruction','stbyTime','credit','totalDuty','timeOverrides','manualFields','fieldSources','rolePic','instruction','examiner','simInstructor','simExaminer','rhs','pf','callFromDayOff','role','seatPosition','trainerType','aerolineTrainerType','approachType','approaches','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','cabinCrew','observerCrew','studentName','remarks','courseType','groundDutyType','delayMinutes','pax','fuelAboard','fuelBurned','fuelMinimum','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','onDuty','offDuty','sectors','locked','manualOverride','creditImported','sim','logtenCustom','customNote','goArounds'];
 function mergeOperationalFlightPair(entry,roster){
   return mergeCoreActivities(normalizeCoreActivity(entry,'entries'),normalizeCoreActivity(roster,'roster'));
@@ -357,13 +359,36 @@ const activityWriter=createCoreActivityWriter({
 ({
   writeCore,setLocalJson,save,saveObject,removeBusinessValue,
   commitCoreActivities,replaceActivitySelection,upsertCoreActivity,removeCoreActivities,
-  persistCoreActivities,replaceEntryActivitiesDurable,putLocalForm,deleteLocalForm
+  persistCoreActivities,replaceEntryActivitiesDurable,putLocalForm,deleteLocalForm,
+  deleteRecord,restoreRecord
 }=createWriteCore({
   values:databaseValues,
   activities:activityWriter,
   getDatabase:()=>operationalDatabase,
   touchDatabase:touchOperationalDatabase,
-  schedulePersist:scheduleFlightPersist
+  schedulePersist:scheduleFlightPersist,
+  // SY-02: trash / DELETE / RESTORE orchestrated inside writeCore (lazy closes over ledger helpers).
+  deletion:{
+    TRIPS_KEY,
+    EXPIRY_KEY,
+    loadLedger:()=>{const rows=databaseValues.load(SYNC_LEDGER_KEY);return Array.isArray(rows)?rows:[]},
+    saveLedger:rows=>databaseValues.setLocalJson(SYNC_LEDGER_KEY,Array.isArray(rows)?rows:[]),
+    loadCollection:key=>{const rows=databaseValues.load(key);return Array.isArray(rows)?rows:[]},
+    saveCollection:(key,rows)=>databaseValues.setLocalJson(key,Array.isArray(rows)?rows:[]),
+    ledgerTarget:(kind,item,includeSource=true)=>syncLedgerTarget(kind,item,includeSource,syncSourceKey),
+    effectiveDeletion:(kind,item)=>syncEffectiveCloudDeletion(kind,item,databaseValues.load(SYNC_LEDGER_KEY)||[],syncEngineDeps()),
+    syncSourceKey,
+    makeId,
+    deviceId:syncDeviceId,
+    recordRevision,
+    contentHash,
+    clone:syncCloneSyncValue,
+    ownerId:()=>{
+      try{return databaseOwner()||localStorage.getItem('pilotlog7_sync_owner_16')||''}
+      catch{return ''}
+    },
+    now:()=>Date.now()
+  }
 }));
 const {crewName,entrySuggestionDb}=directory;
 let directoryLimit=50;
@@ -4100,7 +4125,6 @@ function bindExpiryEvents(){
       if(!confirm('DELETE THIS EXPIRY RECORD?'))return;
       clearTimeout(expiryAutosaveTimer);expiryAutosaveTimer=null;expiryAutosaveId=null;
       markCloudDeleted('expiry',x,{manual:true});
-      save(EXPIRY_KEY,load(EXPIRY_KEY).filter(v=>v.id!==x.id));
       renderExpiry();
       $('expiryEditorWrap').classList.add('hidden');resetExpiryEditor();
       scheduleAutoSync('expiry-delete');
@@ -4498,16 +4522,36 @@ function ledgerTarget(kind,item,includeSource=true){
   return syncLedgerTarget(kind,item,includeSource,syncSourceKey);
 }
 function appendSyncLedger(action,kind,item,options={}){
-  if(!['delete','delete-collection'].includes(action)&&(!item||item==='*'||!effectiveCloudDeletion(kind,item)))return null;
-  const target=ledgerTarget(kind,item,options.includeSource!==false),event={eventId:makeId(),action:['delete','delete-collection'].includes(action)?action:'restore162',...target,at:new Date().toISOString(),deviceId:syncDeviceId(),recordRev:item&&typeof item==='object'?recordRevision(item):0};
+  // SY-02: compact expired recoverable payloads before appending; tombstones stay forever.
+  writeCore({kind:'trashCompact'});
+  const isDelete=action==='delete'||action==='delete-collection';
+  const isRestore=action==='restore162';
+  // Ordinary edit/create marks are no-ops on the ledger. Only delete / explicit restore162 write.
+  // (Legacy callers passed action:'edit' while deleted; that must NOT silently restore.)
+  if(!isDelete&&!isRestore)return null;
+  if(isRestore&&(!item||item==='*'||!effectiveCloudDeletion(kind,item)))return null;
+  const target=ledgerTarget(kind,item,options.includeSource!==false),event={eventId:makeId(),action:isDelete?action:'restore162',...target,at:new Date().toISOString(),deviceId:syncDeviceId(),recordRev:item&&typeof item==='object'?recordRevision(item):0};
   if(action==='delete'&&kind==='trips'&&typeof item==='object'&&item)event.recordHash=contentHash(item);
   if(options.note)event.note=String(options.note);if(options.count!=null)event.count=Number(options.count)||0;
+  if(options.restoresEventId)event.restoresEventId=String(options.restoresEventId);
+  if(options.reason)event.reason=String(options.reason);
   const rows=loadSyncLedger();rows.push(event);saveSyncLedger(rows);return event;
 }
 function markCloudEdited(kind,item,action='edit',options={}){return appendSyncLedger(action,kind,item,options)}
 function markCloudCollectionEdited(kind,action='edit-collection',options={}){return appendSyncLedger(action,kind,'*',{...options,includeSource:false})}
-function markCloudDeleted(kind,item,options={}){if(kind==='activities'&&item?.activityStatus==='DRAFT')return null;if(options.manual!==true)throw new Error('PilotLog safety block: deletion requires an explicit manual user action.');return appendSyncLedger('delete',kind,item,options)}
-function markCloudCollectionDeleted(kind,options={}){return appendSyncLedger('delete-collection',kind,'*',{...options,includeSource:false})}
+/** SY-02: voluntary record delete through writeCore (trash + active removal). */
+function markCloudDeleted(kind,item,options={}){
+  if(kind==='activities'&&item?.activityStatus==='DRAFT')return null;
+  if(options.manual!==true)throw new Error('PilotLog safety block: deletion requires an explicit manual user action.');
+  return deleteRecord(kind,item,{
+    manual:true,
+    includeSource:options.includeSource,
+    note:options.note,
+    count:options.count,
+    reason:options.reason||syncTrashReason.MANUAL
+  });
+}
+function markCloudCollectionDeleted(kind,options={}){return appendSyncLedger('delete-collection',kind,'*',{...options,includeSource:false,reason:options.reason||syncTrashReason.RESET})}
 function loadCloudTombstones(){return loadSyncLedger().filter(x=>x?.action==='delete'||x?.action==='delete-collection')}
 function saveCloudTombstones(rows){
   const existing=loadSyncLedger(),known=new Set(existing.map(x=>x.eventId));for(const row of (rows||[])){const e=row?.eventId?row:{eventId:makeId(),action:row?.action||'delete',collection:row?.collection||row?.kind||'',recordId:row?.recordId||row?.id||'',sourceKey:row?.sourceKey||'',at:row?.at||new Date().toISOString(),deviceId:row?.deviceId||syncDeviceId(),recordRev:Number(row?.recordRev)||0};if(!known.has(e.eventId)){existing.push(e);known.add(e.eventId)}}saveSyncLedger(existing);
@@ -4683,6 +4727,7 @@ async function syncRecordChanges(session,meta,manual){
     }
 
     let refreshOpen=false;
+    writeCore({kind:'trashCompact'});
     for(const item of response.page){
       const {key,value,rev,seq}=item,prev=state.known[key],hash=contentHash(value),current=contentHash(local.get(key));
       if(!Number.isSafeInteger(seq)||seq<=state.cursor||!Number.isSafeInteger(rev)||rev<1)throw Error('Invalid delta sequence');
@@ -4695,6 +4740,34 @@ async function syncRecordChanges(session,meta,manual){
           state.cursor=seq;continue;
         }
         const own=state.sent[key]&&state.sent[key].hash===hash&&state.sent[key].base+1===rev;
+        // SY-02: DELETE wins over concurrent UPDATE (even if the update arrived earlier).
+        const trashCollection=recordKind==='activity'?'activities':recordKind===TRIPS_KEY?'trips':recordKind===EXPIRY_KEY?'expiry':null;
+        if(trashCollection&&!own){
+          const probe=local.get(key)||{id:recordId};
+          const localDeleted=effectiveCloudDeletion(trashCollection,probe);
+          if(localDeleted&&value!=null){
+            writeCore({kind:'trashStashUpdate',collection:trashCollection,item:probe,value});
+            state.known[key]={hash:contentHash(null),rev};
+            delete state.sent[key];delete state.conflicts[key];
+            syncRememberSyncBase(state,key,null);
+            state.cursor=seq;continue;
+          }
+          if(value==null&&local.get(key)){
+            // Remote DELETE before/without a local ledger row: capture recoverable payload via writeCore.
+            if(!localDeleted){
+              writeCore({
+                kind:'recordDelete',
+                collection:trashCollection,
+                value:local.get(key),
+                options:{synced:true,manual:false,reason:syncTrashReason.MANUAL}
+              });
+            }
+            state.known[key]={hash:contentHash(null),rev};
+            delete state.sent[key];delete state.conflicts[key];
+            syncRememberSyncBase(state,key,null);
+            state.cursor=seq;continue;
+          }
+        }
         if(recordKind==='activity'&&operationalDatabase.localForms?.[recordId]&&!own&&current!==hash){
           state.conflicts[key]=item;state.cursor=seq;continue;
         }
@@ -4772,7 +4845,11 @@ async function syncRecordChanges(session,meta,manual){
       }
       if(type===TRIPS_KEY){
         const chosen=recordMap(operationalDatabase).get(key);
-        if(chosen&&effectiveCloudDeletion('trips',chosen))markCloudEdited('trips',chosen,'restore162');
+        // Explicit RESTORE of the current deletion revision through writeCore.
+        if(choice==='local'&&chosen){
+          const del=effectiveCloudDeletion('trips',chosen);
+          if(del)restoreRecord('trips',chosen,{restoresEventId:del.eventId});
+        }
       }
     }
     const resolved=recordMap(operationalDatabase).get(key);
@@ -5785,7 +5862,7 @@ async function deleteRosterDutyActivities(ids,options={}){
     ?`Delete ${label}?\n\nPilotLog uses ONE Core database. ${completed.length} completed ${completed.length===1?'activity is':'activities are'} already part of the Logbook. Deleting ${label} will therefore also remove the same Core record${targets.length===1?'':'s'} from Logbook, Totals, Payroll and Trips.\n\nThe deletion is recorded as a tombstone so the removed duty does not return on sync. Continue?`
     :`Delete ${label}?\n\nPilotLog uses ONE Core database. This removes the same Core ${targets.length===1?'activity':'activities'} from the Roster and from Totals, Payroll and Trips where applicable. ${targets.some(isFlight)?'Any planned flight sectors in this duty will be removed together. ':''}There is no separate Logbook copy.\n\nThe deletion is recorded as a tombstone so the removed duty does not return on sync. Continue?`;
   if(!confirm(warning))return false;
-  targets.forEach(x=>markCloudDeleted('activities',x,{manual:true}));removeCoreActivities(x=>idSet.has(String(x.id||'')),{manual:true});await persistCoreActivities();reconcileAllDuties();
+  targets.forEach(x=>markCloudDeleted('activities',x,{manual:true}));await persistCoreActivities();reconcileAllDuties();
   clearEntryRosterActivityContext();setEntryReturnContext(null);await render();await renderRoster();renderDuty();renderTrips();renderPayroll();show('rosterView');scheduleAutoSync('roster-delete');return true;
 }
 async function deleteRosterEntryActivity(){
@@ -5795,8 +5872,8 @@ async function deleteRosterEntryActivity(){
 
 async function clearImportedRosterData(){
   const activities=coreActivityRows(),removed=activities.filter(x=>x?.aerolineRosterPlanned&&!x.locked&&!Object.values(x.manualFields||{}).some(Boolean)&&!Object.values(x.timeOverrides||{}).some(Boolean)&&x.activityStatus!==ACTIVITY_STATUS.COMPLETED),removedFlights=removed.filter(isFlight).length,removedEntries=removed.filter(x=>!isFlight(x)&&!isDutyActivityRecord(x)).length,removedDuties=removed.filter(isDutyActivityRecord).length;
-  removed.forEach(x=>{if(x.id)markCloudDeleted('activities',x,{includeSource:false,manual:true})});
-  removeCoreActivities(x=>removed.some(r=>r.id===x.id),{manual:true});await persistCoreActivities();
+  removed.forEach(x=>{if(x.id)markCloudDeleted('activities',x,{includeSource:false,manual:true,reason:syncTrashReason.COMPANY_ROSTER})});
+  await persistCoreActivities();
   const currentSource=String($('entrySourceDisplay')?.dataset.source||'').toLowerCase();
   if(currentSource==='aeroline'||currentSource==='roster'){clearEntryDraft();resetEntry()}
   reconcileAllDuties();return{roster:removedFlights,entries:removedEntries,duties:removedDuties};
@@ -6972,7 +7049,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     $('dutyOffBtn').disabled=!eligible;
     lastCoreInputSignature=coreFormSignature();
   }});
-  $('entryDeleteBtn').addEventListener('click',async()=>{const id=$('editId').value,f=coreActivityRows().find(x=>x.id===id);if(!f||f.locked)return;if(!confirm('Delete this activity?'))return;markCloudDeleted('activities',f,{manual:true});removeCoreActivities(x=>x.id===id,{manual:true});$('editId').value='';await persistCoreActivities();show('flightsView');scheduleAutoSync('delete-activity')});
+  $('entryDeleteBtn').addEventListener('click',async()=>{const id=$('editId').value,f=coreActivityRows().find(x=>x.id===id);if(!f||f.locked)return;if(!confirm('Delete this activity?'))return;markCloudDeleted('activities',f,{manual:true});$('editId').value='';await persistCoreActivities();show('flightsView');scheduleAutoSync('delete-activity')});
   ['dutyStartDate','dutyEndDate'].forEach(id=>$(id).addEventListener('change',()=>{formTimeOverrides[id==='dutyStartDate'?'onDuty':'offDuty']=true;saveEntryDraft();calcEntry();updateDutyControls()}));$('dutyOnBtn').addEventListener('click',()=>{startPendingActivity();dutyOn()});$('dutyOffBtn').addEventListener('click',()=>{startPendingActivity();dutyOff()});
   document.addEventListener('keydown',e=>{if((e.key!=='Enter'&&e.key!==' ')||e.target.closest('button,input,select,textarea'))return;const row=e.target.closest('[data-detail-kind]');if(!row)return;e.preventDefault();row.click()});
   $('logbookSearch')?.addEventListener('input',e=>{logbookSearchQuery=e.target.value||'';logbookRenderLimit=LOGBOOK_RENDER_STEP;renderEntriesSafe();if(logbookSearchQuery.trim().length>=2&&!airportDbLoaded)ensureAirportDb(false).then(()=>renderEntriesSafe()).catch(()=>{})});
@@ -7321,7 +7398,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
       layoverProjection:src.layoverProjection||factBag.layoverProjection
     }),'application/pdf');
   });
-  $('deleteAll').addEventListener('click',async()=>{if(confirm('Delete ALL saved log entries? This cannot be undone.')){const targets=coreActivityRows().filter(isCompletedLogbookEntry),ids=new Set(targets.map(x=>x.id));targets.forEach(x=>markCloudDeleted('activities',x,{includeSource:false,manual:true}));removeCoreActivities(x=>ids.has(x.id),{manual:true});await persistCoreActivities();clearAllEntryDrafts();await render();scheduleAutoSync('delete-all-entries')}});
+  $('deleteAll').addEventListener('click',async()=>{if(confirm('Delete ALL saved log entries? This cannot be undone.')){const targets=coreActivityRows().filter(isCompletedLogbookEntry);targets.forEach(x=>markCloudDeleted('activities',x,{includeSource:false,manual:true,reason:syncTrashReason.RESET}));await persistCoreActivities();clearAllEntryDrafts();await render();scheduleAutoSync('delete-all-entries')}});
   $('clearRoster').addEventListener('click',async()=>{if(confirm('Clear the complete imported roster? Flights, OFF, DHD/DHP, standby and training roster activities will be removed. Locked Logbook entries are preserved.')){const r=await clearImportedRosterData();await render();renderDuty();renderTrips();scheduleAutoSync('clear-roster');alert(`Roster cleared: ${r.roster} sectors • ${r.entries} activities • ${r.duties} duties removed.`)}});
   $('exportRoster').addEventListener('click',()=>{const d=rosterFlightRows();if(!d.length)return alert('No roster to export');const cols=['date','flightNo','dep','arr','std','sta','status'];download('pilotlog_roster.csv',[cols.join(','),...d.map(r=>cols.map(c=>csv(r[c])).join(','))].join('\n'),'text/csv')});
   document.addEventListener('click',async e=>{let b=e.target.closest('[data-roster-alarm]');if(b){setRosterAlarmMenu(!rosterAlarmMenuOpen);return}
@@ -7330,12 +7407,12 @@ document.addEventListener('DOMContentLoaded',async()=>{
     b=e.target.closest('[data-roster-today]');if(b){await selectRosterCalendarDate(today(),{toggleSame:false});return}
     b=e.target.closest('[data-add-roster-entry]');if(b){toggleAddFlight(b,'rosterView',b.dataset.addRosterEntry);return}
     b=e.target.closest('[data-roster-date]');if(b){if(Date.now()<suppressRosterCalendarClickUntil)return;await selectRosterCalendarDate(b.dataset.rosterDate);return}
-    b=e.target.closest('[data-delete-flight]');if(b){if(!confirm('Confirm to delete this log entry?'))return;const victim=coreActivityRows().find(f=>f.id===b.dataset.deleteFlight);markCloudDeleted('activities',victim||b.dataset.deleteFlight,{manual:true});removeCoreActivities(f=>f.id===b.dataset.deleteFlight,{manual:true});reconcileAllDuties();await render();renderEntriesSafe();closeDetail();scheduleAutoSync('delete-flight');return}
+    b=e.target.closest('[data-delete-flight]');if(b){if(!confirm('Confirm to delete this log entry?'))return;const victim=coreActivityRows().find(f=>f.id===b.dataset.deleteFlight);markCloudDeleted('activities',victim||b.dataset.deleteFlight,{manual:true});reconcileAllDuties();await render();renderEntriesSafe();closeDetail();scheduleAutoSync('delete-flight');return}
     b=e.target.closest('[data-edit-flight]');if(b){const f=coreActivityRows().find(x=>x.id===b.dataset.editFlight);if(f){loadEntryToForm(f);setEntryReturnContext('flightsView',f.id);show('addView')}return}
     b=e.target.closest('[data-delete-roster-duty]');if(b){e.preventDefault();e.stopPropagation();const ids=String(b.dataset.deleteRosterDuty||'').split(',').filter(Boolean);await deleteRosterDutyActivities(ids,{label:ids.length>1?'this roster duty':'this roster activity'});return}
     b=e.target.closest('[data-edit-roster-entry]');if(b){openRosterEntryModule(b.dataset.editRosterEntry);return}
     b=e.target.closest('[data-edit-roster-duty]');if(b){openRosterDutyModule(b.dataset.editRosterDuty);return}
-    b=e.target.closest('[data-delete-duty]');if(b){if(!confirm('Confirm to delete this duty?'))return;const victim=coreActivityRows().find(d=>d.id===b.dataset.deleteDuty);markCloudDeleted('activities',victim||b.dataset.deleteDuty,{manual:true});removeCoreActivities(d=>d.id===b.dataset.deleteDuty,{manual:true});reconcileAllDuties();renderDuty();await render();scheduleAutoSync('delete-duty');return}
+    b=e.target.closest('[data-delete-duty]');if(b){if(!confirm('Confirm to delete this duty?'))return;const victim=coreActivityRows().find(d=>d.id===b.dataset.deleteDuty);markCloudDeleted('activities',victim||b.dataset.deleteDuty,{manual:true});reconcileAllDuties();renderDuty();await render();scheduleAutoSync('delete-duty');return}
     b=e.target.closest('[data-detail-kind]');if(b){toggleSummary(b);return}
     b=e.target.closest('[data-edit-trip]');if(b){
       closeDetail();
@@ -7354,7 +7431,6 @@ document.addEventListener('DOMContentLoaded',async()=>{
       try{
         const rows=load(TRIPS_KEY),victim=rows.find(t=>t.id===b.dataset.deleteTrip);
         markCloudDeleted('trips',victim||b.dataset.deleteTrip,{manual:true});
-        save(TRIPS_KEY,rows.filter(t=>t.id!==b.dataset.deleteTrip));
         await flushFlightStore();
         renderTrips();
         scheduleAutoSync('delete-trip');

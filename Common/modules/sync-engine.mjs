@@ -167,6 +167,17 @@ export function tryFieldLevelMerge(base,local,remote,item,deps){
   });
 }
 
+/** SY-02: recoverable trash window. Tombstones themselves never auto-expire. */
+export const TRASH_RETENTION_MS=30*24*60*60*1000;
+
+/** Internal delete reasons — not UI labels. */
+export const TRASH_REASON={
+  MANUAL:'manual',
+  ROSTER_RECONCILE:'roster-reconcile',
+  RESET:'reset',
+  COMPANY_ROSTER:'company-roster'
+};
+
 export function ledgerTarget(kind,item,includeSource=true,syncSourceKey=()=> ''){
   const obj=item&&typeof item==='object'?item:null;
   const recordId=obj?.id||String(item||'');
@@ -183,6 +194,128 @@ function ledgerMatches(entry,kind,item,{syncSourceKey}){
   if(entry.recordId==='*')return true;
   const target=ledgerTarget(kind,item,true,syncSourceKey);
   return (!!target.recordId&&entry.recordId===target.recordId)||!!(target.sourceKey&&entry.sourceKey&&target.sourceKey===entry.sourceKey);
+}
+
+/**
+ * SY-02: 30-day clock origin.
+ * Offline local deletes use deleteOriginAt/at until a future serverAckAt exists.
+ * No invented server schema in this intervention.
+ */
+export function trashRetentionOrigin(entry){
+  return String(entry?.serverAckAt||entry?.deleteOriginAt||entry?.at||'');
+}
+
+export function trashExpiresAt(entry){
+  const origin=Date.parse(trashRetentionOrigin(entry));
+  if(!Number.isFinite(origin))return null;
+  return new Date(origin+TRASH_RETENTION_MS).toISOString();
+}
+
+export function isRecoverableTrash(entry,now=Date.now()){
+  if(!entry||entry.action!=='delete'||entry.payload==null)return false;
+  const origin=Date.parse(trashRetentionOrigin(entry));
+  if(!Number.isFinite(origin))return false;
+  return now<origin+TRASH_RETENTION_MS;
+}
+
+/** Permanent compact tombstone: identity only — no recoverable payload. */
+export function compactTrashTombstone(entry){
+  if(!entry||typeof entry!=='object')return entry;
+  const out={
+    eventId:entry.eventId,
+    action:entry.action||'delete',
+    collection:entry.collection||'',
+    recordId:entry.recordId||'',
+    sourceKey:entry.sourceKey||'',
+    at:entry.at||'',
+    deviceId:entry.deviceId||'',
+    recordRev:Number(entry.recordRev)||0
+  };
+  if(entry.owner)out.owner=entry.owner;
+  if(entry.deleteOriginAt)out.deleteOriginAt=entry.deleteOriginAt;
+  if(entry.serverAckAt)out.serverAckAt=entry.serverAckAt;
+  if(entry.reason)out.reason=entry.reason;
+  if(entry.note)out.note=entry.note;
+  if(entry.recordHash)out.recordHash=entry.recordHash;
+  if(entry.count!=null)out.count=Number(entry.count)||0;
+  return out;
+}
+
+/** Compact expired recoverable payloads; keep tombstones forever (no auto tombstone expiry). */
+export function applyTrashRetention(ledger=[],now=Date.now()){
+  let changed=false;
+  const out=(ledger||[]).map(entry=>{
+    if(!entry||entry.action!=='delete')return entry;
+    if(entry.payload==null&&(!entry.concurrentUpdates||!entry.concurrentUpdates.length))return entry;
+    if(isRecoverableTrash(entry,now))return entry;
+    changed=true;
+    return compactTrashTombstone(entry);
+  });
+  return {ledger:out,changed};
+}
+
+export function equivalentDeleteIdentity(a,b){
+  if(!a||!b)return false;
+  if(String(a.collection||'')!==String(b.collection||''))return false;
+  if(a.recordId==='*'||b.recordId==='*')return a.recordId==='*'&&b.recordId==='*';
+  if(a.recordId&&b.recordId&&String(a.recordId)===String(b.recordId))return true;
+  return !!(a.sourceKey&&b.sourceKey&&a.sourceKey===b.sourceKey);
+}
+
+/** Second equivalent delete does not duplicate while the first remains effective. */
+export function findEquivalentActiveDelete(ledger,candidate,deps){
+  if(!candidate)return null;
+  const kind=candidate.collection;
+  const item=candidate.recordId==='*'
+    ?'*'
+    :{id:candidate.recordId,sourceKey:candidate.sourceKey||undefined,_updatedAt:candidate.at};
+  const active=effectiveCloudDeletion(kind,item,ledger,deps);
+  if(!active||active.action!=='delete')return null;
+  return equivalentDeleteIdentity(active,candidate)?active:null;
+}
+
+export function stashConcurrentUpdate(deleteEntry,updateValue,{at,deviceId}={}){
+  if(!deleteEntry||updateValue==null)return deleteEntry;
+  const stamp=String(at||new Date().toISOString());
+  const concurrentUpdates=[...(deleteEntry.concurrentUpdates||[])];
+  concurrentUpdates.push({
+    at:stamp,
+    deviceId:deviceId||'',
+    value:cloneSyncValue(updateValue)
+  });
+  return {...deleteEntry,concurrentUpdates};
+}
+
+/**
+ * DELETE wins over concurrent UPDATE even if the update arrived earlier.
+ * Ordinary writes must not resurrect; concurrent edits stay recoverable separately.
+ */
+export function deletionWinsOverUpdate(deleteEntry,updateValue){
+  if(!deleteEntry)return {blocked:false,value:updateValue};
+  return {
+    blocked:true,
+    value:null,
+    trash:deleteEntry.payload!=null||deleteEntry.action==='delete'
+      ?stashConcurrentUpdate(deleteEntry,updateValue)
+      :deleteEntry
+  };
+}
+
+/**
+ * Explicit RESTORE must target the current deletion revision.
+ * A stale restore of an older delete cannot re-delete a restored record.
+ */
+export function canExplicitRestore(currentDeletion,request={}){
+  if(!currentDeletion||currentDeletion.action!=='delete')return {ok:false,reason:'not-deleted'};
+  const wanted=request.restoresEventId||request.eventId||request.deleteEventId||'';
+  if(wanted&&wanted!==currentDeletion.eventId)return {ok:false,reason:'stale-deletion-revision'};
+  if(request.recordRev!=null&&Number(request.recordRev)!==Number(currentDeletion.recordRev||0)){
+    return {ok:false,reason:'stale-deletion-revision'};
+  }
+  if(!isRecoverableTrash(currentDeletion)&&currentDeletion.payload==null){
+    return {ok:false,reason:'not-recoverable'};
+  }
+  return {ok:true,deletion:currentDeletion,payload:cloneSyncValue(currentDeletion.payload)};
 }
 
 export function effectiveCloudDeletion(kind,item,ledger=[],deps){
@@ -203,10 +336,16 @@ export function effectiveCloudDeletion(kind,item,ledger=[],deps){
       specific=false;
       continue;
     }
-    if(deleted&&entry.recordId!=='*'&&ledgerEventTime(entry)>ledgerEventTime(deleted)){
+    if(entry.action==='restore162'){
+      if(!deleted||entry.recordId==='*')continue;
+      if(ledgerEventTime(entry)<=ledgerEventTime(deleted))continue;
+      // Explicit restore must name the current deletion when restoresEventId is present.
+      if(entry.restoresEventId&&entry.restoresEventId!==deleted.eventId)continue;
       deleted=null;
       specific=false;
+      continue;
     }
+    // Non-restore ledger noise must not clear an active deletion (DELETE wins).
   }
   if(deleted&&!specific&&item&&typeof item==='object'&&String(item._updatedAt||'')>ledgerEventTime(deleted))return null;
   return deleted;
