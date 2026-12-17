@@ -21,6 +21,7 @@ import {createFtlLimits} from './modules/ftl-limits.mjs';
 import {createRosterGroups} from './modules/roster-groups.mjs';
 import {sunAltitude,nightRouteMinutes} from './modules/night-route.mjs';
 import {createCoreRecords,createCoreActivityWriter} from './modules/core-records.mjs';
+import {createWriteCore} from './modules/write-core.mjs';
 import {createAerolineRoster} from './modules/aeroline-roster.mjs';
 import {createEasaExport} from './modules/easa-export.mjs';
 import {createLogTenSqlite} from './modules/logten-sqlite.mjs';
@@ -72,7 +73,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.35';
+const APP_VERSION='18.36';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -229,10 +230,15 @@ function isDutyActivityRecord(x){return false}
 function entryActivityRows(){return coreActivityRows().filter(isEntryActivityRecord)}
 function rosterFlightRows(rows=coreActivityRows()){return rows.filter(x=>rawCanonicalType(x.dutyType)==='Flight').map(x=>({...x,std:x.schedOut||'',sta:x.schedIn||'',status:activityIncludedInResults(x)?'done':'planned'}))}
 function dutyActivityRows(rows=coreActivityRows()){return rows.filter(x=>isAbsenceType(x.dutyType||'')).map(x=>({...x,type:x.dutyType||'Day Off',report:x.onDuty||'',end:x.offDuty||'',minutes:entryDutyMins(x),notes:x.remarks||''}))}
-const {databaseValue,load,loadObject,setLocalJson,save,saveObject,removeBusinessValue}=createDatabaseValues({
+const databaseValues=createDatabaseValues({
   getDatabase:()=>operationalDatabase,ensureDatabase:()=>operationalDatabase??=emptyOperationalDatabase(),
   businessKeys:BUSINESS_KEYS,arrayKeys:BUSINESS_ARRAY_KEYS,collectionKeys:new Set([TRIPS_KEY,EXPIRY_KEY]),touchOperationalDatabase
 });
+const {databaseValue,load,loadObject}=databaseValues;
+// Write APIs are assigned after createWriteCore (MC-01 Fase 2 single persist gateway).
+let setLocalJson,save,saveObject,removeBusinessValue;
+let commitCoreActivities,replaceActivitySelection,upsertCoreActivity,removeCoreActivities,persistCoreActivities,replaceEntryActivitiesDurable;
+let writeCore,putLocalForm,deleteLocalForm;
 const AUTHORITATIVE_ENTRY_FIELDS=['date','flightNo','dep','arr','type','variant','reg','location','schedOut','schedIn','schedBlock','out','off','on','in','block','totalFlightTime','multiPilot','pic','picUS','sic','ifrTime','airTime','night','picNight','totalInstrument','simulatorTime','simulatorTimeImported','sfiSfe','dualGiven','dualReceived','groundInstruction','stbyTime','credit','totalDuty','timeOverrides','manualFields','fieldSources','rolePic','instruction','examiner','simInstructor','simExaminer','rhs','pf','callFromDayOff','role','seatPosition','trainerType','aerolineTrainerType','approachType','approaches','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','cabinCrew','observerCrew','studentName','remarks','courseType','groundDutyType','delayMinutes','pax','fuelAboard','fuelBurned','fuelMinimum','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','onDuty','offDuty','sectors','locked','manualOverride','creditImported','sim','logtenCustom','customNote','goArounds'];
 function mergeOperationalFlightPair(entry,roster){
   return mergeCoreActivities(normalizeCoreActivity(entry,'entries'),normalizeCoreActivity(roster,'roster'));
@@ -337,14 +343,24 @@ const coreRecords=createCoreRecords({makeActivityId,recordRevision,entryManualFi
 const {ACTIVITY_STATUS,LEGACY_ACTIVITY_FIELDS}=coreRecords;
 const CREW_NAME_FIELDS=['picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name'];
 const directory=createCrewDirectory({upper,isEntryActivityRecord,CREW_NAME_FIELDS});
-const {commitCoreActivities,replaceActivitySelection,upsertCoreActivity,removeCoreActivities,
-  persistCoreActivities,replaceEntryActivitiesDurable}=createCoreActivityWriter({
+const activityWriter=createCoreActivityWriter({
   coreRecords,recordRevision,getDatabase:()=>operationalDatabase,
   ensureDatabase:()=>operationalDatabase??=emptyOperationalDatabase(),
   recordsReplacing:directory.replaceRows,touchDatabase:touchOperationalDatabase,
   flushDatabase:flushFlightStore,refreshDuty:refreshProvisionalDutyRecords,
   notifyDutyChange:row=>markCloudEdited('activities',row,'duty-recalculate')
 });
+({
+  writeCore,setLocalJson,save,saveObject,removeBusinessValue,
+  commitCoreActivities,replaceActivitySelection,upsertCoreActivity,removeCoreActivities,
+  persistCoreActivities,replaceEntryActivitiesDurable,putLocalForm,deleteLocalForm
+}=createWriteCore({
+  values:databaseValues,
+  activities:activityWriter,
+  getDatabase:()=>operationalDatabase,
+  touchDatabase:touchOperationalDatabase,
+  schedulePersist:scheduleFlightPersist
+}));
 const {crewName,entrySuggestionDb}=directory;
 let directoryLimit=50;
 function refreshEntrySuggestions(){
@@ -569,6 +585,7 @@ function checkoutAfterMins(dutyType){return dutyCheckoutAfter(dutyType,appSettin
 function airportFormatPref(){return normalizeAirportFormat(appSettings().airportFormat)}
 function formatAirport(code){return displayAirportCode(code,airportFormatPref(),airportLookup)}
 function saveAppSettings(v){
+  // MC-01 §6: Settings alone never rewrite Entries / credits (Write Path stores settings only).
   const stored=loadObject(APP_SETTINGS_KEY,{}),current={...APP_DEFAULTS,...stored};
   if(v.profilePhotoData===current.profilePhotoData)delete v.profilePhotoUpdatedAt;
   if(Object.entries(v).every(([k,x])=>k==='homeBase'?x===upper(stored.homeBase):contentHash(x)===contentHash(current[k])))return;
@@ -4572,7 +4589,7 @@ async function syncRecordChanges(session,meta,manual){
         setReceived(operationalDatabase,key,item.value);
         const [kind,id]=JSON.parse(key);
         if(kind==='activity'){
-          if(operationalDatabase.localForms)delete operationalDatabase.localForms[id];
+          deleteLocalForm(id);
           if($('editId')?.value===id){if(item.value)loadEntryToForm(item.value);else resetEntry(false)}
         }
       }
@@ -5664,7 +5681,9 @@ const PilotLogEngine=Object.freeze({
   rollingDuty:(n,now=new Date(),sessions=buildDutySessions())=>rollingDuty(n,now,sessions),
   totals:(entries,now=new Date())=>buildTotalsProjection(entries,now),
   logbookStats:(rows,total)=>calculateLogbookStats(rows,total),
-  dashboard:(startOffset,count)=>calculateDashboardDutyRows(startOffset,count)
+  dashboard:(startOffset,count)=>calculateDashboardDutyRows(startOffset,count),
+  // MC-01 Fase 2: persist gateway (store-only; engine calc stays outside).
+  write:request=>writeCore(request)
 });
 function annualLeaveByYear(rows,cutoff=isoDateLocal(new Date())){
   const dates=new Set((rows||[]).filter(r=>canonicalDutyType(r.dutyType)==='Annual Leave'&&!r.rosterHidden&&/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')&&r.date<cutoff).map(r=>r.date));
@@ -5912,11 +5931,10 @@ function saveEntryDraft(){
   savingCoreInput=true;
   try{
     if(existing.activityStatus!=='DRAFT'&&!validEntryForSilentSave()){
-      const forms=operationalDatabase.localForms??={};
-      forms[existing.id]={input:Object.fromEntries(ENTRY_DRAFT_FIELDS.map(k=>[k,$(k)?.type==='checkbox'?$(k).checked:$(k)?.value])),time:{...formTimeOverrides},manual:{...formManualFields},sources:{...formFieldSources}};
-      lastCoreInputSignature=signature;scheduleFlightPersist();return existing;
+      putLocalForm(existing.id,{input:Object.fromEntries(ENTRY_DRAFT_FIELDS.map(k=>[k,$(k)?.type==='checkbox'?$(k).checked:$(k)?.value])),time:{...formTimeOverrides},manual:{...formManualFields},sources:{...formFieldSources}});
+      lastCoreInputSignature=signature;return existing;
     }
-    if(operationalDatabase.localForms)delete operationalDatabase.localForms[existing.id];
+    deleteLocalForm(existing.id);
     const f=collectEntry();
     f.activityStatus=existing.activityStatus;f.completedAt=existing.completedAt||'';
     // Incomplete field text lives on the same activity, never in a second store.
