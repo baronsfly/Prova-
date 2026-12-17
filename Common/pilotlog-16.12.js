@@ -54,8 +54,11 @@ import {
   mergeUnifiedDatabases as syncMergeUnifiedDatabases,
   newerSyncRecord as syncNewerSyncRecord,
   recordMap as syncRecordMap,
+  rememberSyncBase as syncRememberSyncBase,
+  seedSyncBases as syncSeedSyncBases,
   setReceived as syncSetReceived,
-  syncRecordKey as syncSyncRecordKey
+  syncRecordKey as syncSyncRecordKey,
+  tryFieldLevelMerge as syncTryFieldLevelMerge
 } from './modules/sync-engine.mjs';
 import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflictReview} from './modules/sync-ui.mjs';
 /*
@@ -74,7 +77,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.38';
+const APP_VERSION='18.39';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -4567,7 +4570,12 @@ async function attachReplica(session,meta,{manual=false}={}){
   let db=operationalDatabase;const existing=db.replica162;
   if(existing){
     if(existing.user!==session.user.id)throw Error('Account conflict: local data retained');
-    if(existing.generation===meta.generation)return existing;
+    if(existing.generation===meta.generation){
+      existing.bases??={};
+      existing.conflicts??={};
+      if(!Object.keys(existing.bases).length)syncSeedSyncBases(existing,recordMap(db),contentHash);
+      return existing;
+    }
     if(existing.cursor||meta.revision<=Number(localStorage.getItem(CLOUD_BASE_REV_KEY))||changesSince(recordMap(db),existing).length||Object.keys(existing.sent).length||Object.keys(existing.conflicts||{}).length)
       throw Error('Conflict: central baseline changed. Local data retained.');
     bootKnown=existing.known;legacyDirty=false;
@@ -4579,7 +4587,8 @@ async function attachReplica(session,meta,{manual=false}={}){
   const sections=snapshotSections();
   if(!existing&&base===meta.revision&&meta.digestFormat===SNAPSHOT_DIGEST_FORMAT&&
      sectionDigest(sections.databaseRecords)===meta.digests.databaseRecords&&sectionDigest(sections.databaseValues)===meta.digests.databaseValues){
-    db.replica162={user:session.user.id,generation:meta.generation,known:baseline(recordMap(db)),cursor:0,sent:{}};
+    db.replica162={user:session.user.id,generation:meta.generation,known:baseline(recordMap(db)),cursor:0,sent:{},conflicts:{},bases:{}};
+    syncSeedSyncBases(db.replica162,recordMap(db),contentHash);
     delete db.preSync162;localStorage.setItem(SYNC_OWNER,session.user.id);await persistReplica();return db.replica162;
   }
   await ensureWeeklyBackupBeforeSync();
@@ -4633,12 +4642,13 @@ async function attachReplica(session,meta,{manual=false}={}){
   if(Array.isArray(history))db.values[SYNC_LEDGER_KEY]=mergeSyncLedgers(db.values[SYNC_LEDGER_KEY],history);
   // Legacy non-replicated archives/settings can seed an empty device once.
   for(const [k,v] of Object.entries(remote.values))if(db.values[k]===undefined&&![ENTRY_DRAFT_KEY,ENTRY_DRAFTS_KEY,TRIPS_KEY,EXPIRY_KEY,FX_KEY,PAY_MONTH_KEY,PAY_SETTINGS_KEY,APP_SETTINGS_KEY,SYNC_LEDGER_KEY].includes(k))db.values[k]=copyJson(v);
-  delete db.preSync162;db.replica162={user:session.user.id,generation:meta.generation,known,cursor:0,sent:{},conflicts};
+  delete db.preSync162;db.replica162={user:session.user.id,generation:meta.generation,known,cursor:0,sent:{},conflicts,bases:{}};
+  syncSeedSyncBases(db.replica162,recordMap(db),contentHash);
   localStorage.setItem(CLOUD_BASE_REV_KEY,String(meta.revision));localStorage.setItem(SYNC_OWNER,session.user.id);
   await persistReplica();return db.replica162;
 }
-async function reviewRecordConflict(kind,id,local,central){
-  return showSyncConflictReview(kind,id,local,central,{$,APP_SETTINGS_KEY,EXPIRY_KEY,FX_KEY,PAY_MONTH_KEY,PAY_SETTINGS_KEY,TRIPS_KEY,contentHash,expiryTitle});
+async function reviewRecordConflict(kind,id,local,central,conflictItem){
+  return showSyncConflictReview(kind,id,local,central,{$,APP_SETTINGS_KEY,EXPIRY_KEY,FX_KEY,PAY_MONTH_KEY,PAY_SETTINGS_KEY,TRIPS_KEY,contentHash,expiryTitle,conflictItem});
 }
 async function syncRecordChanges(session,meta,manual){
   const state=await attachReplica(session,meta,{manual});
@@ -4669,6 +4679,7 @@ async function syncRecordChanges(session,meta,manual){
       const sent=changes[i];
       if(ack.key!==sent.key||ack.hash!==sent.hash||!Number.isSafeInteger(ack.rev)||ack.rev<sent.base)throw Error('Invalid record revision');
       state.known[ack.key]={hash:contentHash(sent.value),rev:ack.rev};delete state.sent[ack.key];
+      syncRememberSyncBase(state,ack.key,sent.value);
     }
 
     let refreshOpen=false;
@@ -4679,13 +4690,34 @@ async function syncRecordChanges(session,meta,manual){
         const [recordKind,recordId]=JSON.parse(key);
         if(recordKind===FX_KEY&&recordId.startsWith('payroll:')&&value?.rate>0&&local.get(key)?.rate>0){
           if(value.locked||!local.get(key).locked)setReceived(operationalDatabase,key,value);
-          state.known[key]={hash,rev};delete state.sent[key];delete state.conflicts[key];state.cursor=seq;continue;
+          state.known[key]={hash,rev};delete state.sent[key];delete state.conflicts[key];
+          syncRememberSyncBase(state,key,value);
+          state.cursor=seq;continue;
         }
         const own=state.sent[key]&&state.sent[key].hash===hash&&state.sent[key].base+1===rev;
         if(recordKind==='activity'&&operationalDatabase.localForms?.[recordId]&&!own&&current!==hash){
           state.conflicts[key]=item;state.cursor=seq;continue;
         }
         if(!own&&current!==hash&&(state.sent[key]||state.conflicts[key]||current!==(prev?.hash??null))){
+          const baseValue=state.bases?.[key];
+          const merge=syncTryFieldLevelMerge(baseValue,local.get(key),value,item,{
+            ...syncEngineDeps(),
+            contentHash
+          });
+          if(merge.ok&&merge.clean){
+            setReceived(operationalDatabase,key,merge.merged);
+            if(recordKind==='activity'&&$('editId')?.value===recordId&&!$('addView')?.classList.contains('hidden'))refreshOpen=true;
+            state.known[key]={hash:contentHash(merge.merged),rev};
+            syncRememberSyncBase(state,key,merge.merged);
+            delete state.sent[key];delete state.conflicts[key];state.cursor=seq;continue;
+          }
+          if(merge.ok&&!merge.clean){
+            // Preserve both clash sides; keep independent fields merged. No full-Entry replace.
+            setReceived(operationalDatabase,key,merge.merged);
+            if(recordKind==='activity'&&$('editId')?.value===recordId&&!$('addView')?.classList.contains('hidden'))refreshOpen=true;
+            state.conflicts[key]={...item,fieldConflicts:merge.fieldConflicts,partialMerged:true};
+            state.cursor=seq;continue;
+          }
           state.conflicts[key]=item;state.cursor=seq;continue;
         }
         delete state.conflicts[key];
@@ -4695,6 +4727,9 @@ async function syncRecordChanges(session,meta,manual){
             refreshOpen=true;
           }
           setReceived(operationalDatabase,key,value);
+          syncRememberSyncBase(state,key,value);
+        }else if(own||current===hash){
+          syncRememberSyncBase(state,key,value);
         }
         state.known[key]={hash,rev};delete state.sent[key];
       }
@@ -4715,17 +4750,24 @@ async function syncRecordChanges(session,meta,manual){
     if(current!==hash){
       if(!manual||!priorConflicts.has(key))continue;
       const [type,id]=JSON.parse(key);
-      const choice=await reviewRecordConflict(type,id,recordMap(operationalDatabase).get(key),item.value);
+      const choice=await reviewRecordConflict(type,id,recordMap(operationalDatabase).get(key),item.value,item);
       checkAccount(session);
       if(state!==operationalDatabase.replica162)throw Error('Local archive changed during review');
       if(storedHash(recordMap(operationalDatabase).get(key))!==current)continue;
       if(choice!=='central'&&choice!=='local')continue;
       if(choice==='central'){
         setReceived(operationalDatabase,key,item.value);
-        const [kind,id]=JSON.parse(key);
+        const [kind,recordId]=JSON.parse(key);
         if(kind==='activity'){
-          deleteLocalForm(id);
-          if($('editId')?.value===id){if(item.value)loadEntryToForm(item.value);else resetEntry(false)}
+          deleteLocalForm(recordId);
+          if($('editId')?.value===recordId){if(item.value)loadEntryToForm(item.value);else resetEntry(false)}
+        }
+      }else{
+        const localRow=recordMap(operationalDatabase).get(key);
+        if(localRow&&typeof localRow==='object'&&localRow.syncFieldConflicts){
+          const cleared={...localRow};
+          delete cleared.syncFieldConflicts;
+          setReceived(operationalDatabase,key,cleared);
         }
       }
       if(type===TRIPS_KEY){
@@ -4733,7 +4775,10 @@ async function syncRecordChanges(session,meta,manual){
         if(chosen&&effectiveCloudDeletion('trips',chosen))markCloudEdited('trips',chosen,'restore162');
       }
     }
-    state.known[key]={hash,rev:item.rev};delete state.sent[key];delete state.conflicts[key];await persistReplica();
+    const resolved=recordMap(operationalDatabase).get(key);
+    state.known[key]={hash:contentHash(resolved),rev:item.rev};delete state.sent[key];delete state.conflicts[key];
+    syncRememberSyncBase(state,key,resolved);
+    await persistReplica();
   }
   const local=recordMap(operationalDatabase),keys=[...new Set([...changesSince(local,state),...Object.keys(state.sent)])].filter(k=>!state.conflicts[k]);
   for(let i=0;i<keys.length;i+=40){

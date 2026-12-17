@@ -1,3 +1,172 @@
+/** Meta keys never merged as operational content (SY-01). */
+export const SYNC_META_KEYS=new Set([
+  'id','_updatedAt','_syncRev','syncFieldConflicts','recordKind','activityCategory','activityStatus',
+  'coreInput','dutyControl','localForms'
+]);
+
+/** Linked timing groups travel together with their provenance (SY-01). */
+export const SYNC_FIELD_GROUPS=[
+  ['schedOut','schedIn','schedBlock'],
+  ['out','off','on','in','block','airTime','totalFlightTime'],
+  ['onDuty','offDuty','totalDuty']
+];
+
+/** Provenance bags stay separate from each other and from manualOverride/creditImported. */
+export const SYNC_PROVENANCE_BAGS=['manualFields','timeOverrides','fieldSources'];
+
+export function cloneSyncValue(value){
+  if(value==null||typeof value!=='object')return value;
+  return JSON.parse(JSON.stringify(value));
+}
+
+export function rememberSyncBase(state,key,value){
+  if(!state||!key)return;
+  state.bases??={};
+  if(value==null)delete state.bases[key];
+  else state.bases[key]=cloneSyncValue(value);
+}
+
+export function syncBaseFor(state,key){
+  return state?.bases?.[key]??null;
+}
+
+export function seedSyncBases(state,map,contentHash){
+  if(!state||!map)return state;
+  state.bases??={};
+  for(const [key,entry] of Object.entries(state.known||{})){
+    const value=map.get(key);
+    if(value!=null&&contentHash(value)===(entry?.hash??null))rememberSyncBase(state,key,value);
+  }
+  return state;
+}
+
+export function supportsFieldLevelMerge(kind,deps={}){
+  return kind==='activity'||kind===deps.TRIPS_KEY||kind===deps.EXPIRY_KEY;
+}
+
+function syncFieldGroup(field){
+  for(const group of SYNC_FIELD_GROUPS)if(group.includes(field))return group;
+  return [field];
+}
+
+function syncValuesEqual(a,b,contentHash){
+  return contentHash(a)===contentHash(b);
+}
+
+function assignProvenanceField(merged,source,field){
+  for(const bag of SYNC_PROVENANCE_BAGS){
+    const next={...(merged[bag]||{})};
+    if(source?.[bag]&&Object.prototype.hasOwnProperty.call(source[bag],field))next[field]=source[bag][field];
+    else delete next[field];
+    if(Object.keys(next).length)merged[bag]=next;
+    else delete merged[bag];
+  }
+}
+
+/**
+ * Three-way field merge (common base, local, cloud).
+ * Independent edits merge; same-field clash preserves both sides in syncFieldConflicts.
+ * Settings must not use this path (last-save rule unchanged).
+ */
+export function threeWayMergeRecords(base,local,remote,{contentHash,kind,settingsKinds=new Set()}={}){
+  if(settingsKinds.has(kind)||kind==='settings')return {ok:false,reason:'settings-lww'};
+  if(local==null||remote==null)return {ok:false,reason:'null-side'};
+  if(base==null||typeof base!=='object')return {ok:false,reason:'missing-base'};
+  if(typeof contentHash!=='function')throw Error('threeWayMergeRecords requires contentHash');
+
+  const merged=cloneSyncValue(local);
+  const conflicts=Object.create(null);
+  const seen=new Set();
+  const keys=new Set([
+    ...Object.keys(base||{}),
+    ...Object.keys(local||{}),
+    ...Object.keys(remote||{})
+  ]);
+
+  for(const key of keys){
+    if(SYNC_META_KEYS.has(key)||SYNC_PROVENANCE_BAGS.includes(key))continue;
+    const group=syncFieldGroup(key);
+    const groupId=group.join('\0');
+    if(seen.has(groupId))continue;
+    seen.add(groupId);
+
+    const localChanged=group.some(field=>!syncValuesEqual(local?.[field],base?.[field],contentHash));
+    const remoteChanged=group.some(field=>!syncValuesEqual(remote?.[field],base?.[field],contentHash));
+
+    if(localChanged&&!remoteChanged)continue;
+    if(!localChanged&&!remoteChanged)continue;
+
+    if(!localChanged&&remoteChanged){
+      for(const field of group){
+        if(Object.prototype.hasOwnProperty.call(remote,field))merged[field]=cloneSyncValue(remote[field]);
+        else delete merged[field];
+        assignProvenanceField(merged,remote,field);
+      }
+      continue;
+    }
+
+    const identical=group.every(field=>syncValuesEqual(local?.[field],remote?.[field],contentHash));
+    if(identical)continue;
+
+    for(const field of group){
+      if(syncValuesEqual(local?.[field],remote?.[field],contentHash))continue;
+      conflicts[field]={
+        local:cloneSyncValue(local?.[field]),
+        remote:cloneSyncValue(remote?.[field]),
+        base:cloneSyncValue(base?.[field])
+      };
+    }
+  }
+
+  for(const bag of SYNC_PROVENANCE_BAGS){
+    const baseBag=base?.[bag]||{};
+    const localBag=local?.[bag]||{};
+    const remoteBag=remote?.[bag]||{};
+    const out={...(merged[bag]||{})};
+    for(const field of new Set([...Object.keys(baseBag),...Object.keys(localBag),...Object.keys(remoteBag)])){
+      if(conflicts[field])continue;
+      const localChanged=!syncValuesEqual(localBag[field],baseBag[field],contentHash);
+      const remoteChanged=!syncValuesEqual(remoteBag[field],baseBag[field],contentHash);
+      if(remoteChanged&&!localChanged){
+        if(Object.prototype.hasOwnProperty.call(remoteBag,field))out[field]=remoteBag[field];
+        else delete out[field];
+      }else if(localChanged){
+        if(Object.prototype.hasOwnProperty.call(localBag,field))out[field]=localBag[field];
+        else delete out[field];
+      }
+    }
+    if(Object.keys(out).length)merged[bag]=out;
+    else delete merged[bag];
+  }
+
+  merged.id=local.id||remote.id;
+  merged._syncRev=Math.max(Number(local._syncRev)||0,Number(remote._syncRev)||0);
+  const localAt=String(local._updatedAt||'');
+  const remoteAt=String(remote._updatedAt||'');
+  merged._updatedAt=localAt&&remoteAt?(localAt>=remoteAt?local._updatedAt:remote._updatedAt):(local._updatedAt||remote._updatedAt);
+
+  if(Object.keys(conflicts).length)merged.syncFieldConflicts=conflicts;
+  else delete merged.syncFieldConflicts;
+
+  return {
+    ok:true,
+    merged,
+    fieldConflicts:conflicts,
+    clean:!Object.keys(conflicts).length
+  };
+}
+
+export function tryFieldLevelMerge(base,local,remote,item,deps){
+  const [kind]=JSON.parse(item.key);
+  if(!supportsFieldLevelMerge(kind,deps))return {ok:false,reason:'unsupported-kind'};
+  const settingsKinds=new Set([deps.APP_SETTINGS_KEY,deps.PAY_SETTINGS_KEY]);
+  return threeWayMergeRecords(base,local,remote,{
+    contentHash:deps.contentHash,
+    kind,
+    settingsKinds
+  });
+}
+
 export function ledgerTarget(kind,item,includeSource=true,syncSourceKey=()=> ''){
   const obj=item&&typeof item==='object'?item:null;
   const recordId=obj?.id||String(item||'');

@@ -26,6 +26,6 @@ export function contentHash(value){
   if(typeof value!=='object'||Array.isArray(value))return sectionDigest(value);
   const {_updatedAt,_syncRev,...content}=value;
   if(content.locked===false)delete content.locked;
-  for(const key of ['manualFields','timeOverrides','fieldSources','logtenImportConflicts'])if(content[key]&&Object.keys(content[key]).length===0)delete content[key];
+  for(const key of ['manualFields','timeOverrides','fieldSources','logtenImportConflicts','syncFieldConflicts'])if(content[key]&&Object.keys(content[key]).length===0)delete content[key];
   return sectionDigest(content);
 }

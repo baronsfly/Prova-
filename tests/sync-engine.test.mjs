@@ -7,7 +7,12 @@ import {
   mergeSyncCollection,
   mergeSyncLedgers,
   mergeUnifiedDatabases,
-  recordMap
+  recordMap,
+  rememberSyncBase,
+  seedSyncBases,
+  supportsFieldLevelMerge,
+  threeWayMergeRecords,
+  tryFieldLevelMerge
 } from '../Common/modules/sync-engine.mjs';
 import {contentHash,storedHash} from '../Common/modules/record-digest.mjs';
 
@@ -111,4 +116,74 @@ test('applyLedgerToUnifiedRecords drops deleted operational rows only',()=>{
     {eventId:'x',action:'delete',collection:'activities',recordId:'gone',sourceKey:'',at:'2026-12-03T00:00:00.000Z'}
   ],deps());
   assert.deepEqual(rows.map(row=>row.id),['keep']);
+});
+
+test('SY-01 three-way merge keeps independent PAX and Remarks edits',()=>{
+  const base={id:'f1',pax:100,remarks:'base',dep:'CMN',_syncRev:1,_updatedAt:'2026-12-01T10:00:00.000Z'};
+  const local={...base,pax:120,_syncRev:2,_updatedAt:'2026-12-01T11:00:00.000Z'};
+  const remote={...base,remarks:'iphone',_syncRev:2,_updatedAt:'2026-12-01T11:30:00.000Z'};
+  const result=threeWayMergeRecords(base,local,remote,{contentHash,kind:'activity'});
+  assert.equal(result.ok,true);
+  assert.equal(result.clean,true);
+  assert.equal(result.merged.pax,120);
+  assert.equal(result.merged.remarks,'iphone');
+  assert.equal(result.merged.dep,'CMN');
+  assert.equal(result.merged.syncFieldConflicts,undefined);
+});
+
+test('SY-01 same-field clash preserves both sides without full Entry replace',()=>{
+  const base={id:'f1',remarks:'base',pax:10,_syncRev:1,_updatedAt:'2026-12-01T10:00:00.000Z'};
+  const local={...base,remarks:'mac',pax:12,_syncRev:2,_updatedAt:'2026-12-01T12:00:00.000Z'};
+  const remote={...base,remarks:'iphone',_syncRev:2,_updatedAt:'2026-12-01T12:30:00.000Z'};
+  const result=threeWayMergeRecords(base,local,remote,{contentHash,kind:'activity'});
+  assert.equal(result.ok,true);
+  assert.equal(result.clean,false);
+  assert.equal(result.merged.pax,12);
+  assert.equal(result.merged.remarks,'mac');
+  assert.deepEqual(result.fieldConflicts.remarks,{local:'mac',remote:'iphone',base:'base'});
+  assert.equal(result.merged.syncFieldConflicts.remarks.remote,'iphone');
+});
+
+test('SY-01 linked schedule times travel together',()=>{
+  const base={id:'f1',schedOut:'10:00',schedIn:'12:00',schedBlock:120,_syncRev:1,_updatedAt:'2026-12-01T10:00:00.000Z'};
+  const local={...base,remarks:'local-only',_syncRev:2,_updatedAt:'2026-12-01T11:00:00.000Z'};
+  const remote={
+    ...base,
+    schedOut:'10:15',
+    schedIn:'12:20',
+    schedBlock:125,
+    fieldSources:{schedOut:'aeroline',schedIn:'aeroline',schedBlock:'calculated'},
+    _syncRev:2,
+    _updatedAt:'2026-12-01T11:30:00.000Z'
+  };
+  const result=threeWayMergeRecords(base,local,remote,{contentHash,kind:'activity'});
+  assert.equal(result.clean,true);
+  assert.equal(result.merged.schedOut,'10:15');
+  assert.equal(result.merged.schedIn,'12:20');
+  assert.equal(result.merged.schedBlock,125);
+  assert.equal(result.merged.remarks,'local-only');
+  assert.equal(result.merged.fieldSources.schedOut,'aeroline');
+});
+
+test('SY-01 settings stay outside field-level merge',()=>{
+  const result=threeWayMergeRecords({a:1},{a:2},{a:3},{contentHash,kind:'settings'});
+  assert.equal(result.ok,false);
+  assert.equal(result.reason,'settings-lww');
+  assert.equal(supportsFieldLevelMerge(KEYS.APP_SETTINGS_KEY,deps()),false);
+  assert.equal(supportsFieldLevelMerge('activity',deps()),true);
+});
+
+test('SY-01 recoverable base is remembered on replica state',()=>{
+  const state={known:{},bases:{}};
+  const row={id:'f1',remarks:'ok',_syncRev:1};
+  const key=JSON.stringify(['activity','f1']);
+  rememberSyncBase(state,key,row);
+  assert.equal(state.bases[key].remarks,'ok');
+  state.known[key]={hash:contentHash(row),rev:3};
+  const seeded=seedSyncBases({known:state.known,bases:{}},new Map([[key,row]]),contentHash);
+  assert.equal(seeded.bases[key].remarks,'ok');
+  const merge=tryFieldLevelMerge(row,{...row,pax:1},{...row,remarks:'cloud'},{key,value:{...row,remarks:'cloud'}},{...deps(),contentHash});
+  assert.equal(merge.ok,true);
+  assert.equal(merge.merged.pax,1);
+  assert.equal(merge.merged.remarks,'cloud');
 });
