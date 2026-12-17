@@ -3,15 +3,11 @@
  * MC-01 Fase 4: trip-projection.mjs removed (zero callers).
  */
 import {createLayoverEngine} from '../Common/modules/layover-engine.mjs';
+import {existsSync} from 'node:fs';
 
 function assert(cond,msg){if(!cond)throw new Error(msg)}
 
-try{
-  await import('../Common/modules/trip-projection.mjs');
-  throw new Error('trip-projection.mjs should be removed');
-}catch(error){
-  assert(error&&(error.code==='ERR_MODULE_NOT_FOUND'||/Cannot find module|MODULE_NOT_FOUND/i.test(String(error))),'legacy trip-projection gone');
-}
+assert(!existsSync(new URL('../Common/modules/trip-projection.mjs', import.meta.url)),'legacy trip-projection gone');
 
 function engine(rate){
   return createLayoverEngine({

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {
   createStatistics,
   aggregateApproaches,
@@ -107,7 +108,7 @@ test('equipmentSessionMins prefers resolved Simulator / Total Flight Time',()=>{
   }),90);
 });
 
-test('dead modules removed (subst 14–15)',async()=>{
-  await assert.rejects(()=>import('../Common/modules/trip-projection.mjs'),{code:'ERR_MODULE_NOT_FOUND'});
-  await assert.rejects(()=>import('../Common/modules/payroll-projection.mjs'),{code:'ERR_MODULE_NOT_FOUND'});
+test('dead modules removed (subst 14–15)',()=>{
+  assert.equal(existsSync(new URL('../Common/modules/trip-projection.mjs', import.meta.url)), false);
+  assert.equal(existsSync(new URL('../Common/modules/payroll-projection.mjs', import.meta.url)), false);
 });

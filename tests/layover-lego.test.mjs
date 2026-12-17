@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {
   createLayoverEngine,
   computeLayoverQuantities,
@@ -15,8 +16,8 @@ import {
   pdfLayoverRows,
   formatPayableText
 } from '../Common/modules/layover-engine.mjs';
-test('legacy trip-projection module removed (MC-01 Fase 4 subst 14)',async()=>{
-  await assert.rejects(()=>import('../Common/modules/trip-projection.mjs'),{code:'ERR_MODULE_NOT_FOUND'});
+test('legacy trip-projection module removed (MC-01 Fase 4 subst 14)',()=>{
+  assert.equal(existsSync(new URL('../Common/modules/trip-projection.mjs', import.meta.url)), false);
 });
 
 test('historical freeze removed — isHistoricalLayover always false',()=>{

@@ -4,6 +4,7 @@
  */
 import {createActivityEngine} from '../Common/modules/activity-engine.mjs';
 import {createRosterPlanning} from '../Common/modules/roster-planning.mjs';
+import {existsSync} from 'node:fs';
 
 function mins(t){
   const m=String(t||'').trim().match(/^(\d+):(\d{1,2})$/);
@@ -114,10 +115,9 @@ if(stalePayroll===rosterCredit)throw new Error('expected planning subset to unde
 if(alignedCreditMins!==rosterCredit)throw new Error(`aligned ${fmt(alignedCreditMins)} != roster ${fmt(rosterCredit)}`);
 if(tierPay(89,st)!==49725)throw new Error('tier pay regression at 89:00');
 
-await import('../Common/modules/payroll-projection.mjs').then(
-  ()=>{throw new Error('payroll-projection.mjs should be removed')},
-  err=>{if(!(err&&(err.code==='ERR_MODULE_NOT_FOUND'||/Cannot find module|MODULE_NOT_FOUND/i.test(String(err)))))throw err}
-);
+if(existsSync(new URL('../Common/modules/payroll-projection.mjs', import.meta.url))){
+  throw new Error('payroll-projection.mjs should be removed');
+}
 
 console.log(JSON.stringify({
   ok:true,
