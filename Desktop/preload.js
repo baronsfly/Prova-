@@ -5,7 +5,8 @@ contextBridge.exposeInMainWorld('NexADesktop', {
   localDataKey: create => ipcRenderer.invoke('nexa:local-data-key', create === true),
   openRosterPortal: (url, month) => ipcRenderer.invoke('roster:open', url, month),
   rosterSettings: () => ipcRenderer.invoke('roster:settings'),
-  saveRosterAddress: (company, url, reviewed) => ipcRenderer.invoke('roster:save-address', company, url, reviewed)
+  saveRosterAddress: (company, url, reviewed) => ipcRenderer.invoke('roster:save-address', company, url, reviewed),
+  removeRosterAddress: company => ipcRenderer.invoke('roster:remove-address', company)
 });
 
 window.addEventListener('DOMContentLoaded', () => {

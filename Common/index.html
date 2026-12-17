@@ -399,11 +399,14 @@
 <details class="settings-submenu" id="rosterPortalPanel"><summary>Roster Portal</summary>
 <label>Company / Hub <select id="rosterPortalCompany" aria-label="Roster company or hub"></select></label>
 <label id="rosterPortalMonthWrap">Roster month <input id="rosterPortalMonth" type="month" required></label>
-<button type="button" class="secondary" id="rosterPortalOpen">Open roster portal</button>
-<div class="portal-editor" id="rosterPortalEditor" hidden>
-  <label>Portal address <input id="rosterPortalAddress" type="url" placeholder="https://" required></label>
+<button type="button" class="secondary" id="rosterPortalOpen">UPDATE</button>
+<div class="portal-editor" id="rosterPortalEditor">
+  <label>Portal URL <input id="rosterPortalAddress" type="url" placeholder="https://…/#/login" autocomplete="off"></label>
   <label><input id="rosterPortalReviewed" type="checkbox"> I verified this address with the airline</label>
-  <button type="button" class="secondary" id="rosterPortalSaveAddress">Save address</button>
+  <div class="actions">
+    <button type="button" class="secondary" id="rosterPortalSaveAddress">Edit / Save</button>
+    <button type="button" class="secondary" id="rosterPortalRemoveAddress">Remove</button>
+  </div>
 </div>
 <div id="rosterPortalStatus" class="hint" role="status"></div>
 </details>

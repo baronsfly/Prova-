@@ -91,7 +91,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.45';
+const APP_VERSION='18.46';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -5855,7 +5855,7 @@ async function renderRoster(){
       <div class="roster-calendar-viewport" data-roster-calendar-swipe><div class="roster-calendar-track">${calendarPanels}</div></div>
       <div class="roster-month-totals"><div><span>SCHEDULED BLOCK HOURS</span><b>${fmt(monthSchedule)}</b></div><div><span>ACTUAL BLOCK HOURS</span><b>${fmt(monthActual)}</b></div><div><span>TOT DUTY</span><b>${fmt(monthDuty)}</b></div><div><span>TOT CREDIT</span><b>${fmt(monthCredit)}</b></div></div>
       <div class="roster-month-actions">
-        <button type="button" class="roster-portal-btn" data-roster-portal title="Open roster portal"><span>ROSTER PORTAL</span><b>Open</b></button>
+        <button type="button" class="roster-portal-btn" data-roster-portal title="UPDATE roster for selected month"><span>ROSTER</span><b>UPDATE</b></button>
         <button type="button" class="roster-alarm-btn hidden" data-roster-alarm aria-label="Alarms" title="Alarms" aria-expanded="false"><span>ALARMS</span><b aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 7.5v5l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></b></button>
       </div>
     </div>
@@ -6631,13 +6631,49 @@ function rosterPortalDesktop(){return window.NexADesktop?.runtime==='electron'?w
 function rosterPortalCanCapture(){return !!(rosterPortalDesktop()?.openRosterPortal||(window.PilotLogNative?.isNative&&nexaNative()?.openRosterPortal))}
 function rosterPortalStatusEl(){return $('rosterPortalStatus')}
 function setRosterPortalStatus(text){const el=rosterPortalStatusEl();if(el)el.textContent=text||''}
+function rosterPortalHubById(id){return ROSTER_PORTAL_HUBS.find(h=>h.id===id)||null}
+function rosterPortalCompanyId(value){
+  const raw=String(value||'').trim();
+  if(!raw)return'';
+  if(ROSTER_PORTAL_PENDING.some(x=>x.id===raw))return raw;
+  if(rosterPortalHubById(raw))return raw;
+  const byUrl=ROSTER_PORTAL_HUBS.find(h=>h.url===raw);
+  return byUrl?.id||raw;
+}
+/** RA-04: remembered URL wins; hub default is only a hint, never mandatory. */
+function rosterPortalRememberedAddress(companyId){
+  const id=rosterPortalCompanyId(companyId);
+  if(!id)return'';
+  const synced=rosterPortalSettingsBag().portals?.[id];
+  if(synced?.url)return synced.url;
+  // Legacy keys may still store the full hub URL from pre-RA-04 selects.
+  const hub=rosterPortalHubById(id);
+  if(hub){
+    const legacy=rosterPortalSettingsBag().portals?.[hub.url];
+    if(legacy?.url)return legacy.url;
+  }
+  return'';
+}
+function rosterPortalDefaultHubAddress(companyId){
+  return rosterPortalHubById(rosterPortalCompanyId(companyId))?.url||'';
+}
+function promptRosterPortalUrl(initial=''){
+  const entered=window.prompt('Portal URL\n\nCancel or enter the HTTPS portal start address (for example https://host/#/login).',initial||'');
+  if(entered==null)return{cancelled:true,url:''};
+  const trimmed=String(entered).trim();
+  if(!trimmed)return{cancelled:true,url:''};
+  return{cancelled:false,url:rosterPortalStartAddress(trimmed)};
+}
 function fillRosterPortalCompanies(){
   const select=$('rosterPortalCompany');if(!select||select.dataset.filled==='1')return;
   select.innerHTML='';
-  for(const hub of ROSTER_PORTAL_HUBS)select.add(new Option(hub.label,hub.url));
+  // RA-04: no mandatory default company — placeholder until the pilot chooses.
+  select.add(new Option('Select company / hub…',''));
+  for(const hub of ROSTER_PORTAL_HUBS)select.add(new Option(hub.label,hub.id));
   for(const pending of ROSTER_PORTAL_PENDING)select.add(new Option(pending.label,pending.id));
-  const saved=localStorage.getItem(ROSTER_PORTAL_COMPANY_KEY);
+  const saved=rosterPortalCompanyId(localStorage.getItem(ROSTER_PORTAL_COMPANY_KEY)||'');
   if(saved&&[...select.options].some(o=>o.value===saved))select.value=saved;
+  else select.value='';
   select.dataset.filled='1';
 }
 function syncRosterPortalMonth(){
@@ -6647,6 +6683,21 @@ function syncRosterPortalMonth(){
     month.value=(rosterCalendarMonth||monthNow())||(now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0'));
   }
 }
+async function loadRosterPortalAddressFields(companyId){
+  const id=rosterPortalCompanyId(companyId);
+  let url=rosterPortalRememberedAddress(id);
+  let reviewed=rosterPortalSettingsBag().portals?.[id]?.reviewed===true;
+  if(!url&&rosterPortalDesktop()?.rosterSettings){
+    try{
+      const settings=await rosterPortalDesktop().rosterSettings();
+      const entry=settings?.portals?.[id];
+      if(entry?.url){url=entry.url;reviewed=entry.reviewed===true}
+    }catch{/* Desktop settings are optional until the shell is ready. */}
+  }
+  if(!url)url=rosterPortalDefaultHubAddress(id);
+  if($('rosterPortalAddress'))$('rosterPortalAddress').value=url||'';
+  if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=reviewed;
+}
 async function refreshRosterPortalPanel(){
   fillRosterPortalCompanies();
   syncRosterPortalMonth();
@@ -6654,31 +6705,26 @@ async function refreshRosterPortalPanel(){
   const editor=$('rosterPortalEditor');
   const open=$('rosterPortalOpen');
   const monthWrap=$('rosterPortalMonthWrap');
-  const pending=ROSTER_PORTAL_PENDING.some(x=>x.id===select?.value);
-  if(editor)editor.hidden=!pending||!rosterPortalDesktop();
-  if(monthWrap)monthWrap.hidden=!!pending;
-  if(open)open.hidden=!!pending;
+  const companyId=rosterPortalCompanyId(select?.value||'');
+  const pending=ROSTER_PORTAL_PENDING.some(x=>x.id===companyId);
+  // RA-04: Edit/Remove available for every company, including AeroLINE hubs.
+  if(editor)editor.hidden=!companyId;
+  if(monthWrap)monthWrap.hidden=!!pending||!companyId;
+  if(open)open.hidden=!!pending||!companyId;
+  if(!companyId){
+    setRosterPortalStatus('Choose a company, or enter a Portal URL under Edit.');
+    return;
+  }
+  await loadRosterPortalAddressFields(companyId);
   if(pending){
-    setRosterPortalStatus('Roster import is not configured for this airline.');
-    const synced=rosterPortalSettingsBag().portals?.[select.value];
-    if(synced?.url){
-      if($('rosterPortalAddress'))$('rosterPortalAddress').value=synced.url||'';
-      if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=synced.reviewed===true;
-    }else if(rosterPortalDesktop()?.rosterSettings){
-      try{
-        const settings=await rosterPortalDesktop().rosterSettings();
-        const entry=settings?.portals?.[select.value];
-        if($('rosterPortalAddress'))$('rosterPortalAddress').value=entry?.url||'';
-        if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=entry?.reviewed===true;
-      }catch{/* Desktop settings are optional until the shell is ready. */}
-    }
+    setRosterPortalStatus('Roster import is not configured for this airline. You can still save a Portal URL for later.');
     return;
   }
   if(!rosterPortalCanCapture()){
-    setRosterPortalStatus('Open roster portal is available in the Desktop and native apps. Use Monthly Roster Import for a JSON file.');
+    setRosterPortalStatus('UPDATE is available in the Desktop and native apps. Use Monthly Roster Import for a JSON file.');
     return;
   }
-  setRosterPortalStatus('');
+  setRosterPortalStatus(rosterPortalRememberedAddress(companyId)?'':'First use: confirm or enter the Portal URL, then UPDATE.');
 }
 async function commitCapturedRoster(json,summary,{statusTarget}={}){
   const details=captureConfirmMessage(summary);
@@ -6706,21 +6752,44 @@ async function commitCapturedRoster(json,summary,{statusTarget}={}){
 }
 async function openRosterPortalCapture({month,company}={}){
   const selectedMonth=month||$('rosterPortalMonth')?.value||rosterCalendarMonth||monthNow();
-  const selectedCompany=company||$('rosterPortalCompany')?.value||localStorage.getItem(ROSTER_PORTAL_COMPANY_KEY)||ROSTER_PORTAL_HUBS[0].url;
-  if($('rosterPortalCompany'))$('rosterPortalCompany').value=selectedCompany;
+  let selectedCompany=rosterPortalCompanyId(company||$('rosterPortalCompany')?.value||localStorage.getItem(ROSTER_PORTAL_COMPANY_KEY)||'');
+  // RA-04: no mandatory default hub — ask the pilot to choose or enter a URL.
+  if(!selectedCompany){
+    const pick=$('rosterPortalCompany');
+    if(pick&&!pick.value){
+      setRosterPortalStatus('Select a company / hub first, or save a Portal URL.');
+      refreshRosterPortalPanel();
+      return;
+    }
+    selectedCompany=rosterPortalCompanyId(pick?.value||'');
+  }
+  if($('rosterPortalCompany')&&selectedCompany)$('rosterPortalCompany').value=selectedCompany;
   if($('rosterPortalMonth'))$('rosterPortalMonth').value=selectedMonth;
-  localStorage.setItem(ROSTER_PORTAL_COMPANY_KEY,selectedCompany);
+  if(selectedCompany)localStorage.setItem(ROSTER_PORTAL_COMPANY_KEY,selectedCompany);
   if(ROSTER_PORTAL_PENDING.some(x=>x.id===selectedCompany)){
     setRosterPortalStatus('Roster import is not configured for this airline.');
     return;
   }
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth)){alert('Select a roster month.');return}
-  let portal;
-  try{portal=rosterPortalStartAddress(selectedCompany)}
-  catch(error){setRosterPortalStatus(error.message||String(error));return}
+  let remembered=rosterPortalRememberedAddress(selectedCompany);
+  let portal='';
+  try{
+    if(remembered)portal=rosterPortalStartAddress(remembered);
+    else{
+      // First use: Cancel or Open Portal after entering URL.
+      const hint=rosterPortalDefaultHubAddress(selectedCompany)||$('rosterPortalAddress')?.value||'';
+      const asked=promptRosterPortalUrl(hint);
+      if(asked.cancelled){setRosterPortalStatus('UPDATE cancelled.');return}
+      portal=asked.url;
+      saveSyncedRosterPortalAddress(selectedCompany,portal,true);
+      if($('rosterPortalAddress'))$('rosterPortalAddress').value=portal;
+      if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=true;
+      scheduleAutoSync('roster-portal');
+    }
+  }catch(error){setRosterPortalStatus(error.message||String(error));return}
   // RA-02/RA-03: catalog + declarative cache/fallback. Library does not replace the pilot link.
   const catalogPortal=findPortalByStartUrl(rosterProviderCatalog,portal);
-  const portalKey=catalogPortal?.portal_key||ROSTER_PORTAL_HUBS.find(h=>h.url===portal)?.id||'';
+  const portalKey=catalogPortal?.portal_key||selectedCompany||'';
   const profileSelect=selectRosterProfile({
     host:catalogPortal?.host||'',
     portalKey,
@@ -6748,7 +6817,7 @@ async function openRosterPortalCapture({month,company}={}){
     if(desktop?.openRosterPortal)result=await desktop.openRosterPortal(portal,selectedMonth);
     else if(native?.openRosterPortal)result=await native.openRosterPortal({url:portal,month:selectedMonth});
     else{
-      setRosterPortalStatus('Open roster portal is available in the Desktop and native apps. Use Monthly Roster Import for a JSON file.');
+      setRosterPortalStatus('UPDATE is available in the Desktop and native apps. Use Monthly Roster Import for a JSON file.');
       return;
     }
     if(!result||result.cancelled||(!result.json&&!result.payloadJson)){setRosterPortalStatus('Portal closed.');return}
@@ -6773,21 +6842,47 @@ function bindRosterPortalPanel(){
   syncRosterPortalMonth();
   refreshRosterPortalPanel();
   $('rosterPortalCompany')?.addEventListener('change',()=>{
-    localStorage.setItem(ROSTER_PORTAL_COMPANY_KEY,$('rosterPortalCompany').value);
+    const company=rosterPortalCompanyId($('rosterPortalCompany').value);
+    if(company)localStorage.setItem(ROSTER_PORTAL_COMPANY_KEY,company);
+    else localStorage.removeItem(ROSTER_PORTAL_COMPANY_KEY);
     refreshRosterPortalPanel();
   });
   $('rosterPortalOpen')?.addEventListener('click',()=>openRosterPortalCapture());
   $('rosterPortalSaveAddress')?.addEventListener('click',async()=>{
     const desktop=rosterPortalDesktop();
-    const company=$('rosterPortalCompany')?.value;
+    const company=rosterPortalCompanyId($('rosterPortalCompany')?.value||'');
     const address=$('rosterPortalAddress')?.value?.trim()||'';
     const reviewed=!!$('rosterPortalReviewed')?.checked;
-    if(address&&!$('rosterPortalAddress')?.reportValidity())return;
+    if(!company){setRosterPortalStatus('Select a company / hub first.');return}
+    if(address){
+      try{rosterPortalStartAddress(address)}
+      catch(error){setRosterPortalStatus(error.message||String(error));return}
+    }
     try{
-      // SY-04: personal Portal URL syncs via Settings (URL only — never password/cookie/token).
+      // SY-04 / RA-04: personal Portal URL syncs via Settings (URL only — never password/cookie/token).
       saveSyncedRosterPortalAddress(company,address,reviewed);
-      if(desktop?.saveRosterAddress&&address)await desktop.saveRosterAddress(company,address,reviewed);
-      setRosterPortalStatus(address?'Portal address saved.':'Portal address removed.');
+      if(desktop?.saveRosterAddress){
+        if(address)await desktop.saveRosterAddress(company,address,reviewed);
+        else if(desktop.removeRosterAddress)await desktop.removeRosterAddress(company);
+      }
+      setRosterPortalStatus(address?'Portal URL saved.':'Portal URL removed.');
+      scheduleAutoSync('roster-portal');
+      await refreshRosterPortalPanel();
+    }catch(error){setRosterPortalStatus(error.message||String(error))}
+  });
+  $('rosterPortalRemoveAddress')?.addEventListener('click',async()=>{
+    const desktop=rosterPortalDesktop();
+    const company=rosterPortalCompanyId($('rosterPortalCompany')?.value||'');
+    if(!company){setRosterPortalStatus('Select a company / hub first.');return}
+    try{
+      saveSyncedRosterPortalAddress(company,'',false);
+      if(desktop?.removeRosterAddress)await desktop.removeRosterAddress(company);
+      else if(desktop?.saveRosterAddress){
+        try{await desktop.saveRosterAddress(company,'',false)}catch{/* optional */}
+      }
+      if($('rosterPortalAddress'))$('rosterPortalAddress').value=rosterPortalDefaultHubAddress(company)||'';
+      if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=false;
+      setRosterPortalStatus('Portal URL removed.');
       scheduleAutoSync('roster-portal');
     }catch(error){setRosterPortalStatus(error.message||String(error))}
   });

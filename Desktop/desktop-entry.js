@@ -39,12 +39,32 @@ ipcMain.handle('roster:settings', event => {
 
 ipcMain.handle('roster:save-address', async (event, company, value, reviewed) => {
   appWindow(event);
-  if (!['ETD', 'UAE'].includes(company)) throw new Error('Unknown company.');
-  const entry = {url: await startAddress(value), reviewed: reviewed === true};
+  const key = String(company || '').trim();
+  if (!key) throw new Error('Select a company / hub first.');
   const settings = readSettings();
-  settings.portals = {...settings.portals, [company]: entry};
+  settings.portals = {...(settings.portals || {})};
+  const trimmed = String(value || '').trim();
+  // RA-04: Edit/Remove for every company (including AeroLINE hubs). Empty value removes.
+  if (!trimmed) {
+    delete settings.portals[key];
+    saveSettings(settings);
+    return {removed: true};
+  }
+  const entry = {url: await startAddress(trimmed), reviewed: reviewed === true};
+  settings.portals[key] = entry;
   saveSettings(settings);
   return entry;
+});
+
+ipcMain.handle('roster:remove-address', (event, company) => {
+  appWindow(event);
+  const key = String(company || '').trim();
+  if (!key) throw new Error('Select a company / hub first.');
+  const settings = readSettings();
+  settings.portals = {...(settings.portals || {})};
+  delete settings.portals[key];
+  saveSettings(settings);
+  return {removed: true};
 });
 
 ipcMain.handle('roster:open', async (event, value, month) => {
