@@ -24,7 +24,8 @@ import {sunAltitude,nightRouteMinutes} from './modules/night-route.mjs';
 import {createCoreRecords,createCoreActivityWriter} from './modules/core-records.mjs';
 import {createWriteCore} from './modules/write-core.mjs';
 import {DEFAULT_ROSTER_ADAPTER_KEY,createRegisteredRosterReader} from './modules/roster-reader-registry.mjs';
-import {createBundledRosterCatalog,resolveActiveRosterConfig,findPortalByStartUrl} from './modules/roster-provider-catalog.mjs';
+import {createBundledRosterCatalog,findPortalByStartUrl} from './modules/roster-provider-catalog.mjs';
+import {selectRosterProfile,assertDeclarativeProfile} from './modules/roster-config-cache.mjs';
 import {createEasaExport} from './modules/easa-export.mjs';
 import {createLogTenSqlite} from './modules/logten-sqlite.mjs';
 import {createLogTenMigration} from './modules/logten-migration.mjs';
@@ -90,7 +91,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.44';
+const APP_VERSION='18.45';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -6717,17 +6718,26 @@ async function openRosterPortalCapture({month,company}={}){
   let portal;
   try{portal=rosterPortalStartAddress(selectedCompany)}
   catch(error){setRosterPortalStatus(error.message||String(error));return}
-  // RA-02: resolve bundled catalog by host (no remote SQL). Library does not replace the pilot link.
+  // RA-02/RA-03: catalog + declarative cache/fallback. Library does not replace the pilot link.
   const catalogPortal=findPortalByStartUrl(rosterProviderCatalog,portal);
-  const catalogConfig=catalogPortal
-    ?resolveActiveRosterConfig(rosterProviderCatalog,{host:catalogPortal.host,minAppVersion:APP_VERSION})
-    :{ok:false,code:'not_found'};
-  if(catalogConfig.code==='incompatible'){
+  const portalKey=catalogPortal?.portal_key||ROSTER_PORTAL_HUBS.find(h=>h.url===portal)?.id||'';
+  const profileSelect=selectRosterProfile({
+    host:catalogPortal?.host||'',
+    portalKey,
+    catalog:rosterProviderCatalog,
+    minAppVersion:APP_VERSION,
+    libraryAvailable:true
+  });
+  if(profileSelect.code==='incompatible'){
     setRosterPortalStatus('Roster configuration requires a newer NexA build.');
     return;
   }
-  if(catalogConfig.code==='disabled'){
+  if(profileSelect.code==='disabled'){
     setRosterPortalStatus('Roster import is not configured for this airline.');
+    return;
+  }
+  if(profileSelect.profile&&!assertDeclarativeProfile(profileSelect.profile).ok){
+    setRosterPortalStatus('Roster configuration is not declarative or not supported.');
     return;
   }
   const desktop=rosterPortalDesktop();
