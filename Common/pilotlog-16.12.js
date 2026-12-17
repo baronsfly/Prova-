@@ -23,7 +23,7 @@ import {createRosterGroups} from './modules/roster-groups.mjs';
 import {sunAltitude,nightRouteMinutes} from './modules/night-route.mjs';
 import {createCoreRecords,createCoreActivityWriter} from './modules/core-records.mjs';
 import {createWriteCore} from './modules/write-core.mjs';
-import {createAerolineRoster} from './modules/aeroline-roster.mjs';
+import {DEFAULT_ROSTER_ADAPTER_KEY,createRegisteredRosterReader} from './modules/roster-reader-registry.mjs';
 import {createEasaExport} from './modules/easa-export.mjs';
 import {createLogTenSqlite} from './modules/logten-sqlite.mjs';
 import {createLogTenMigration} from './modules/logten-migration.mjs';
@@ -37,6 +37,7 @@ import {
   ROSTER_PORTAL_HUBS,
   ROSTER_PORTAL_PENDING,
   acceptRosterCapture,
+  inspectRosterCapture,
   captureConfirmMessage,
   startAddress as rosterPortalStartAddress
 } from './modules/roster-capture-contract.mjs';
@@ -88,7 +89,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.42';
+const APP_VERSION='18.43';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -1922,7 +1923,8 @@ function applyCalendarImport(events){
 }
 
 /* AeroLINE native roster JSON import */
-const aerolineRoster=createAerolineRoster({upper,appSettings,rosterFlightLabel,rosterFlightDigits,normalDate,timeSpanMins,shiftTime,mins,rosterActivitySameIdentity});
+// RA-01: select AeroLINE from the local reader registry (no online config required).
+const aerolineRoster=createRegisteredRosterReader(DEFAULT_ROSTER_ADAPTER_KEY,{upper,appSettings,rosterFlightLabel,rosterFlightDigits,normalDate,timeSpanMins,shiftTime,mins,rosterActivitySameIdentity});
 function aerolineRoot(payload){return aerolineRoster.aerolineRoot(payload)}
 function aerolineDateTime(v){return aerolineRoster.aerolineDateTime(v)}
 function aerolineMonthLabel(root){return aerolineRoster.aerolineMonthLabel(root)}
@@ -2006,6 +2008,8 @@ function importAerolineValidations(root){
   const final=dedupeExpiryRecords(rows);save(EXPIRY_KEY,final.rows);return{added,updated,kept:kept+final.removed,emptySkipped,total:validations.length};
 }
 function parseAerolineRosterObject(payload){return aerolineRoster.parseAerolineRosterObject(payload)}
+/** RA-01 typed reader — interprets only; no Core/cloud writes. */
+function readAerolineRoster(payload,options){return aerolineRoster.readAerolineRoster(payload,options)}
 function aerolineWithinRange(date,start,end){return aerolineRoster.aerolineWithinRange(date,start,end)}
 function aerolineTimeDistance(a,b){return aerolineRoster.aerolineTimeDistance(a,b)}
 function aerolineRosterMatch(rows,incoming){return aerolineRoster.aerolineRosterMatch(rows,incoming)}
@@ -6724,8 +6728,16 @@ async function openRosterPortalCapture({month,company}={}){
     }
     if(!result||result.cancelled||(!result.json&&!result.payloadJson)){setRosterPortalStatus('Portal closed.');return}
     const json=result.json||result.payloadJson;
-    const summary=result.summary||acceptRosterCapture(json,selectedMonth)?.summary;
-    if(!json||!summary){setRosterPortalStatus('Roster capture did not return a matching AeroLINE roster.');return}
+    // RA-01: distinct empty / unknown_format / wrong_month — none authorize deletions.
+    const inspected=inspectRosterCapture(json,selectedMonth);
+    const summary=result.summary&&inspected.ok?result.summary:inspected.summary;
+    if(!json||!inspected.ok||!summary){
+      if(inspected.code==='unknown_format')setRosterPortalStatus('Roster format not supported yet');
+      else if(inspected.code==='empty')setRosterPortalStatus('Roster schedule list is empty.');
+      else if(inspected.code==='wrong_month')setRosterPortalStatus(inspected.message||'Roster month does not match.');
+      else setRosterPortalStatus('Roster capture did not return a matching AeroLINE roster.');
+      return;
+    }
     await commitCapturedRoster(json,summary);
   }catch(error){
     setRosterPortalStatus(String(error?.message||error).replace(/^Error invoking remote method '[^']+': Error: /,''));
@@ -7369,10 +7381,18 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('easaExportMode').addEventListener('change',updateEasaRangeUI);updateEasaRangeUI();
   $('aerolineRosterFile').addEventListener('change',async e=>{
     const file=e.target.files?.[0];if(!file)return;
-    
     try{
       const text=await file.text(),payload=JSON.parse(String(text||'').replace(/^\uFEFF/,''));
-      const preview=parseAerolineRosterObject(payload);
+      // RA-01: same offline AeroLINE reader for Monthly JSON; typed outcomes before write.
+      const read=readAerolineRoster(payload);
+      if(!read.ok){
+        e.target.value='';
+        const msg=read.code==='unknown_format'?'Roster format not supported yet':(read.message||read.code);
+        $('aerolineImportStatus').textContent=msg;
+        alert(msg);
+        return;
+      }
+      const preview=read.parsed;
       const firstPastFlight=preview.flights.some(row=>row.date<today()&&!operationalDatabase.records.some(old=>old.aerolineKey&&old.date?.slice(0,7)===row.date.slice(0,7)));
       const r=importAerolineRosterObject(payload);e.target.value='';
       if(firstPastFlight)alert('Please verify the scheduled times of past flights, as AeroLINE may have replaced them with actual times.');

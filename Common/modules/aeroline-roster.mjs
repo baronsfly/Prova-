@@ -96,6 +96,82 @@ function parseAerolineValidations(root){
   }
   return out;
 }
+/**
+ * RA-01: typed reader outcome. Interprets only — never writes Core / cloud / Settings.
+ * Distinct codes: ok | empty | unknown_format | wrong_month. None authorize deletions.
+ */
+function readAerolineRoster(payload,{month}={}){
+  const root=aerolineRoot(payload);
+  if(!root){
+    return{
+      ok:false,
+      code:'unknown_format',
+      message:'This JSON does not contain an AeroLINE crew schedule.',
+      adapterKey:'aeroline',
+      authorizeDeletes:false
+    };
+  }
+  const main=Array.isArray(root.mainCrewScheduleInfoList)?root.mainCrewScheduleInfoList:[];
+  const start=String(root.schStartDate||'').slice(0,10);
+  const end=String(root.schEndDate||'').slice(0,10);
+  const summary={
+    start,
+    end,
+    crew:String(root.crewName||''),
+    rows:main.length
+  };
+  const requested=String(month||'').trim();
+  if(requested&&(!start||start.slice(0,7)!==requested)){
+    return{
+      ok:false,
+      code:'wrong_month',
+      message:`Roster period ${start||'(missing)'} does not match requested month ${requested}.`,
+      adapterKey:'aeroline',
+      summary,
+      authorizeDeletes:false
+    };
+  }
+  if(!main.length){
+    return{
+      ok:false,
+      code:'empty',
+      message:'AeroLINE schedule list is empty.',
+      adapterKey:'aeroline',
+      summary,
+      root,
+      start,
+      end,
+      monthLabel:aerolineMonthLabel(root),
+      authorizeDeletes:false
+    };
+  }
+  const parsed=parseAerolineRosterObject(payload);
+  const coverage=!!(parsed.start&&parsed.end&&(parsed.flights.length+parsed.activities.length+parsed.daysOff.length)>0);
+  return{
+    ok:true,
+    code:'ok',
+    adapterKey:'aeroline',
+    summary:{
+      start:parsed.start,
+      end:parsed.end,
+      crew:String(parsed.root?.crewName||''),
+      rows:main.length
+    },
+    parsed,
+    root:parsed.root,
+    flights:parsed.flights,
+    activities:parsed.activities,
+    daysOff:parsed.daysOff,
+    validations:parsed.validations,
+    unsupported:parsed.unsupported,
+    start:parsed.start,
+    end:parsed.end,
+    monthLabel:parsed.monthLabel,
+    coverage,
+    warnings:parsed.unsupported.length?[`Unsupported codes: ${parsed.unsupported.join(', ')}`]:[],
+    authorizeDeletes:false
+  };
+}
 function parseAerolineRosterObject(payload){
   const root=aerolineRoot(payload);if(!root)throw new Error('This JSON does not contain an AeroLINE crew schedule.');
   const main=root.mainCrewScheduleInfoList||[];
@@ -201,5 +277,5 @@ function aerolineThanksDates(root){
   }
   return out;
 }
-return {aerolineRoot,aerolineDateTime,aerolineMonthLabel,aerolineFlightKey,aerolineEventKey,aerolineTrainingKey,aerolineNormalizePersonName,aerolineSamePerson,aerolinePeople,aerolineSelfName,aerolineOtherCrew,aerolineRegistration,aerolineTrainingMeta,aerolineTrainingForFlight,aerolineTrainingForActivity,aerolineTrainingLabel,aerolineIsAlc,aerolineIsLineTraining,aerolineIsSimulatorTraining,aerolineTrainingCrewFields,aerolineValidationCategory,parseAerolineValidations,parseAerolineRosterObject,aerolineWithinRange,aerolineTimeDistance,aerolineRosterMatch,aerolineActivityMatch,aerolineThanksDates};
+return {aerolineRoot,aerolineDateTime,aerolineMonthLabel,aerolineFlightKey,aerolineEventKey,aerolineTrainingKey,aerolineNormalizePersonName,aerolineSamePerson,aerolinePeople,aerolineSelfName,aerolineOtherCrew,aerolineRegistration,aerolineTrainingMeta,aerolineTrainingForFlight,aerolineTrainingForActivity,aerolineTrainingLabel,aerolineIsAlc,aerolineIsLineTraining,aerolineIsSimulatorTraining,aerolineTrainingCrewFields,aerolineValidationCategory,parseAerolineValidations,parseAerolineRosterObject,readAerolineRoster,aerolineWithinRange,aerolineTimeDistance,aerolineRosterMatch,aerolineActivityMatch,aerolineThanksDates,adapterKey:'aeroline'};
 }
