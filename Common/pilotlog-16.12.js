@@ -26,7 +26,6 @@ import {createWriteCore} from './modules/write-core.mjs';
 import {DEFAULT_ROSTER_ADAPTER_KEY,createRegisteredRosterReader} from './modules/roster-reader-registry.mjs';
 import {createBundledRosterCatalog,findPortalByStartUrl} from './modules/roster-provider-catalog.mjs';
 import {selectRosterProfile,assertDeclarativeProfile} from './modules/roster-config-cache.mjs';
-import {assessProviderCapability,adminPanelStatus} from './modules/roster-provider-onboarding.mjs';
 import {createEasaExport} from './modules/easa-export.mjs';
 import {createLogTenSqlite} from './modules/logten-sqlite.mjs';
 import {createLogTenMigration} from './modules/logten-migration.mjs';
@@ -92,7 +91,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.46';
+const APP_VERSION='18.48';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -2137,8 +2136,9 @@ function applyRosterImport(payload){
     }else if(allowNewRosterActivity(candidate,personal)){activities.push(stamp(candidate));offAdded++}
   });
 
-  // SAFETY INVARIANT: a roster import may add/update exact source identities only.
-  // Missing rows in a later roster file are never interpreted as a deletion request.
+  // SAFETY INVARIANT (RA-06 prudential): a roster import may add/update exact source
+  // identities only. Missing rows are never a deletion request — see roster-reconciliation-policy.mjs.
+  // Definitive deletion rules are NOT agreed; do not revive WebDev planRosterReconciliation allowDelete.
   staleRemoved=0;
 
   if(activities.length!==operationalDatabase.records.length||activities.some((row,i)=>contentHash(row)!==storedHash(operationalDatabase.records[i])))snapshotFlights('before-aeroline-import');
