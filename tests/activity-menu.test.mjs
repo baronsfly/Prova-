@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,canonicalDutyType,migrateActivityFields,
-  inferGroundDutyType,LEGACY_TYPE_MAP,activityRule
+  ACTIVITY_MENU,CUSTOM_ACTIVITY_SLOTS,GROUND_DUTY_SUBTYPES,canonicalDutyType,migrateActivityFields,
+  inferGroundDutyType,LEGACY_TYPE_MAP,activityRule,isCustomActivityType
 } from '../Common/modules/activity-menu.mjs';
 
 test('final picker menu order is exact',()=>{
   assert.deepEqual([...ACTIVITY_MENU],[
     'Flight','Simulator','Standby','Positioning','Ground Duty',
-    'Day Off','Sick Leave','Annual Leave','Other Leave'
+    'Day Off','Sick Leave','Annual Leave','Other Leave',
+    'Custom1','Custom2','Custom3','Custom4'
   ]);
+  assert.equal(ACTIVITY_MENU.length,13);
+  assert.deepEqual([...CUSTOM_ACTIVITY_SLOTS],['Custom1','Custom2','Custom3','Custom4']);
 });
 
 test('legacy duty types map without data loss',()=>{
@@ -50,4 +53,17 @@ test('legacy map table covers removed menu items',()=>{
   assert.match(LEGACY_TYPE_MAP.DHD,/Positioning/);
   assert.match(LEGACY_TYPE_MAP.STBY,/Standby/);
   assert.match(LEGACY_TYPE_MAP['Ground Course'],/Ground Training/);
+});
+
+test('DB-02 Custom activity slots keep non-Flight rules and stable ids',()=>{
+  for(const id of CUSTOM_ACTIVITY_SLOTS){
+    assert.equal(isCustomActivityType(id),true);
+    assert.equal(canonicalDutyType(id),id);
+    const rule=activityRule(id);
+    assert.equal(rule.credit,'stored');
+    assert.equal(rule.trip,'zero');
+    assert.equal(rule.totals,'other');
+    assert.notEqual(rule.credit,'flight-schedule');
+    assert.deepEqual([...rule.fields],['dep','onDuty','offDuty','block']);
+  }
 });
