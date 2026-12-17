@@ -225,7 +225,6 @@ export function createActivityEngine({
     flightCreditMins:policy.flightCreditMins,
     dutyGetsMoroccoNightPremium:policy.dutyGetsMoroccoNightPremium,
     creditMinsForEntry:policy.creditMinsForEntry,
-    positioningCashEligible:policy.positioningCashEligible,
     entryScheduleTotalMins,
     actualBlockMins,
     airTimeMins,

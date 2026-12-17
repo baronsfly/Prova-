@@ -15,10 +15,8 @@ import {
   pdfLayoverRows,
   formatPayableText
 } from '../Common/modules/layover-engine.mjs';
-import {createTripProjection} from '../Common/modules/trip-projection.mjs';
-
-test('legacy trip-projection createTripProjection is disabled',()=>{
-  assert.throws(()=>createTripProjection(),/LEGACY_LAYOVER_DISABLED/);
+test('legacy trip-projection module removed (MC-01 Fase 4 subst 14)',async()=>{
+  await assert.rejects(()=>import('../Common/modules/trip-projection.mjs'),{code:'ERR_MODULE_NOT_FOUND'});
 });
 
 test('historical freeze removed — isHistoricalLayover always false',()=>{

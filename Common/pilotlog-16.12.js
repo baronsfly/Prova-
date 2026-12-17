@@ -74,7 +74,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.37';
+const APP_VERSION='18.38';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -1809,9 +1809,6 @@ function tripSequenceEnd(f){
   const start=f.schedOut||f.out||f.onDuty||'00:00';
   const end=f.schedIn||f.in||f.offDuty||f.on||start;
   return endZuluDate(f.date,start,end);
-}
-function positioningCashEligible(entries){
-  return activityEngine.positioningCashEligible(entries);
 }
 /* Imports */
 function entrySig(f){return [f.date,f.dutyType,f.flightNo,f.dep,f.arr,f.schedOut,f.schedIn,f.onDuty,f.offDuty].map(x=>upper(x)).join('|')}
@@ -5799,7 +5796,13 @@ const statisticsProjection=createStatistics({
   shiftTime,dutyEndTime,upper,appSettings,isPositioning,operationalEntriesForMonth,dayEntries,
   isLogbookEntry,isFlight,isSim,entriesByDate,creditMinsForEntry,reportBeforeMins,checkoutAfterMins
 });
-const {buildTotalsProjection}=statisticsProjection;
+const {
+  buildTotalsProjection,
+  buildCareerOverview,
+  buildFlightStatistics,
+  aggregateApproaches:aggregateApproachesOnce,
+  equipmentSessionMins
+}=statisticsProjection;
 // The UI consumes projections from this single calculation service; renderers only format its results.
 const PilotLogEngine=Object.freeze({
   weeklyRest:(windows,asOf,ongoingRestConfirmed=false)=>weeklyRestProjection(windows,asOf,ongoingRestConfirmed),
@@ -5819,14 +5822,32 @@ const PilotLogEngine=Object.freeze({
   savedTrips:(trips=null,entries=null)=>calculateSavedTripProjections(trips,entries),
   payroll:month=>calculatePayrollProjection(month),
   fdp:(localStartMins,sectors)=>fdpLimit(localStartMins,sectors),
+  // Rolling flight hours: one Common function via FTL module for cockpit limits; Totals periods use statistics.rollingFlightMins (§8 / subst 10 — FTL remains distinct).
   rollingFlight:(n,now=new Date())=>rollingFlight(n,now),
   rollingDuty:(n,now=new Date(),sessions=buildDutySessions())=>rollingDuty(n,now,sessions),
   totals:(entries,now=new Date())=>buildTotalsProjection(entries,now),
+  approaches:(entries)=>aggregateApproachesOnce(entries),
+  careerOverview:(entries,range={})=>buildCareerOverview(entries,range),
+  flightStatistics:(entries,opts={})=>buildFlightStatistics(entries,opts),
+  equipmentSessionMins:(row)=>equipmentSessionMins(row),
   logbookStats:(rows,total)=>calculateLogbookStats(rows,total),
   dashboard:(startOffset,count)=>calculateDashboardDutyRows(startOffset,count),
   // MC-01 Fase 2: persist gateway (store-only; engine calc stays outside).
   write:request=>writeCore(request)
 });
+/** Desktop Career / Flight Statistics hooks — same Common aggregations (no parallel formulas). */
+function nexaDesktopCareerOverview(range={}){
+  const rows=coreActivityRows().filter(activityIncludedInResults);
+  return PilotLogEngine.careerOverview(rows,range);
+}
+function nexaDesktopFlightStatistics(){
+  const aliases=new Map();
+  for(const airport of Object.values(airportIndex||{})){
+    if(airport.icao&&airport.iata)aliases.set(airport.iata,airport.icao);
+  }
+  const rows=coreActivityRows().filter(activityIncludedInResults);
+  return PilotLogEngine.flightStatistics(rows,{durationFormat:appSettings().durationFormat,codeAliases:aliases});
+}
 function annualLeaveByYear(rows,cutoff=isoDateLocal(new Date())){
   const dates=new Set((rows||[]).filter(r=>canonicalDutyType(r.dutyType)==='Annual Leave'&&!r.rosterHidden&&/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')&&r.date<cutoff).map(r=>r.date));
   const totals=new Map();
@@ -5838,18 +5859,10 @@ async function renderTotals(){
   const coreRows=coreActivityRows();
   // Totals include completed Core activities plus every LogTen record, regardless of LogTen locked/open state.
   const totalRows=coreRows.filter(activityIncludedInResults);
+  // Approaches counted once inside PilotLogEngine.totals → statistics.aggregateApproaches (§8 / subst 9).
   const model=PilotLogEngine.totals(totalRows);
   const leave=annualLeaveByYear(coreRows);
   $('annualLeaveTotals').innerHTML=leave.length?leave.map(([year,days])=>`<div class="stat-row"><span>${esc(year)}</span><b>${days} ${days===1?'day':'days'}</b></div>`).join(''):'<div class="empty">0 days</div>';
-  // LogTen locked/open state never excludes its approaches from Totals.
-  const approachRows=coreRows.filter(f=>normalizedApproaches(f).length&&activityIncludedInResults(f));
-  const approaches={};
-  approachRows.forEach(f=>normalizedApproaches(f).forEach(a=>approaches[a.type]=(Number(approaches[a.type])||0)+a.quantity));
-  const standardApproachTypes=['CAT3','ILS','LOC','RNAV','RNAV AR','VOR','VOR/DME','NDB','CRCL','VIS','GOA'];
-  const recorded=Object.keys(approaches);
-  model.approaches=approaches;
-  model.approachTypes=[...standardApproachTypes.filter(x=>recorded.includes(x)),...recorded.filter(x=>!standardApproachTypes.includes(x)).sort()];
-  model.approachCount=Object.values(approaches).reduce((n,v)=>n+(Number(v)||0),0);
   const settings=timeGroupSettings(),selected=TIME_GROUP_DEFS.filter(({key})=>settings[key].showTotal===true),totalBox=$('timeGroupTotals');
   if(totalBox)totalBox.innerHTML=selected.length?selected.map(({key,label})=>`<div class="stat-row"><span>${esc(label)}</span><b>${fmt(key==='totalDuty'?totalDutyMinsForRows(totalDutyRowsForTotals(coreRows)):sum(totalRows,f=>timeGroupFinalValue(f,key,totalRows)))}</b></div>`).join(''):'<div class="empty">No Time Group selected for Total.</div>';
   if(totalBox)totalBox.innerHTML+=`<div class="stat-row"><span>Total Instrument</span><b>${fmt(sum(totalRows,f=>timeGroupFinalValue(f,'totalInstrument')))}</b></div>`;

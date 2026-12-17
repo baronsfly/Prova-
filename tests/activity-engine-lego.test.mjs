@@ -110,19 +110,11 @@ test('Training credit rules stay in credit policy; manuals/imported preserved',(
   assert.equal(engine.creditMinsForEntry({dutyType:'Flight',credit:120,timeOverrides:{credit:true}}),120);
 });
 
-test('positioningCashEligible is pay-only Morocco→abroad',()=>{
+test('Morocco positioning cash path removed; operational Positioning duration remains',()=>{
   const policy=createActivityCreditPolicy(baseDeps());
-  assert.equal(policy.positioningCashEligible([
-    {dutyType:'Positioning',dep:'CMN',arr:'BRU'}
-  ]),true);
-  assert.equal(policy.positioningCashEligible([
-    {dutyType:'Positioning',dep:'BRU',arr:'CMN'}
-  ]),false);
-  assert.equal(policy.positioningCashEligible([
-    {dutyType:'Flight',dep:'CMN',arr:'BRU'}
-  ]),false);
-  // Operational positioning duration remains engine entryDutyMins, not cash eligibility
+  assert.equal(typeof policy.positioningCashEligible,'undefined');
   const engine=createActivityEngine(baseDeps());
+  assert.equal(typeof engine.positioningCashEligible,'undefined');
   assert.equal(engine.entryDutyMins({dutyType:'Positioning',schedOut:'10:00',schedIn:'12:30'}),150);
 });
 
