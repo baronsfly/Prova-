@@ -14,7 +14,7 @@ import {createLayoverEngine,normalizeLayoverSettings,layoverFormVisibility,apply
 import {createLogbookSearch} from './modules/logbook-search.mjs';
 import {createRosterPlanning} from './modules/roster-planning.mjs';
 import {createOperationalPersist,emptyOperationalDatabase,isOperationalDatabase,createDatabaseAdapter,createDatabaseValues} from './modules/operational-persist.mjs';
-import {createActivityEngine} from './modules/activity-engine.mjs';
+import {createActivityEngine,pfEventClock,pfCounterValues} from './modules/activity-engine.mjs';
 import {createDutySessions} from './modules/duty-sessions.mjs';
 import {createWeeklyRest} from './modules/weekly-rest.mjs';
 import {createFtlLimits} from './modules/ftl-limits.mjs';
@@ -72,7 +72,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.32';
+const APP_VERSION='18.35';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -410,10 +410,11 @@ function displayDateTime(v){
 
 const sum=(a,f)=>a.reduce((x,y)=>x+(Number(f(y))||0),0);
 const durMins=v=>{v=String(v||'').trim();const m=v.match(/^(\d+):(\d{1,2})$/);return m?Number(m[1])*60+Number(m[2]):0};
-const scheduleBlockMins=f=>{
+function scheduleBlockMins(f){
+  if(activityEngine)return activityEngine.entryScheduleTotalMins(f);
   if(f?.schedOut&&f?.schedIn)return timeSpanMins(f.schedOut,f.schedIn);
   return 0;
-};
+}
 function isFlight(f){return f?.sim!=='yes'&&canonicalDutyType(f?.dutyType||'Flight')==='Flight'}
 function sourceLabel(source){
   const s=String(source||'manual').toLowerCase();
@@ -744,22 +745,47 @@ function dateAtOrAfter(baseDate,time,reference=null){
   if(reference&&d<reference)d.setUTCDate(d.getUTCDate()+1);
   return d;
 }
-function applyPfCounts(depNight,arrNight){
-  const pf=!!$('pfCheck')?.checked;
-  $('dayTakeoffs').value=pf&&!depNight?1:0;$('nightTakeoffs').value=pf&&depNight?1:0;
-  $('dayLandings').value=pf&&!arrNight?1:0;$('nightLandings').value=pf&&arrNight?1:0;
+function applyPfCounts(depNight,arrNight,hasTakeoffTime=true,hasLandingTime=true){
+  const counts=pfCounterValues({
+    pf:!!$('pfCheck')?.checked,
+    takeoffIsNight:!!depNight,
+    landingIsNight:!!arrNight,
+    hasTakeoffTime:!!hasTakeoffTime,
+    hasLandingTime:!!hasLandingTime
+  });
+  $('dayTakeoffs').value=counts.dayTakeoffs==null?'':counts.dayTakeoffs;
+  $('nightTakeoffs').value=counts.nightTakeoffs==null?'':counts.nightTakeoffs;
+  $('dayLandings').value=counts.dayLandings==null?'':counts.dayLandings;
+  $('nightLandings').value=counts.nightLandings==null?'':counts.nightLandings;
 }
 async function calcNightForForm(){
   const date=$('date').value,dep=await airport($('dep').value),arr=await airport($('arr').value);
-  const out=$('out').value,inn=$('in').value;
-  if(!date||!dep||!arr||!out||!inn){
-    if(!formTimeOverrides.night&&timeGroupSettings().night.autoSync)$('night').value='';
-    applyPfCounts(false,false);
-    $('nightStatus').textContent='Night Time (astronomical): enter valid From/To and OUT/IN.';return 0;
+  const out=$('out').value,inn=$('in').value,off=$('off').value,on=$('on').value;
+  const takeoffClock=pfEventClock({off,out},'takeoff');
+  const landingClock=pfEventClock({on,in:inn},'landing');
+  let night=0;
+  if(date&&dep&&arr&&out&&inn){
+    const start=zuluDate(date,out),end=endZuluDate(date,out,inn);
+    night=nightRouteMinutes(start,end,dep,arr);
+    if(!formTimeOverrides.night&&timeGroupSettings().night.autoSync)setDurationPicker($('night'),night);
+  }else if(!formTimeOverrides.night&&timeGroupSettings().night.autoSync){
+    $('night').value='';
   }
-  const start=zuluDate(date,out),end=endZuluDate(date,out,inn),night=nightRouteMinutes(start,end,dep,arr),depNight=!!start&&sunAltitude(start,dep.lat,dep.lon)<-6,arrNight=!!end&&sunAltitude(end,arr.lat,arr.lon)<-6;
-  if(!formTimeOverrides.night&&timeGroupSettings().night.autoSync)setDurationPicker($('night'),night);
-  applyPfCounts(depNight,arrNight);
+  let depNight=false,arrNight=false;
+  if(date&&dep&&takeoffClock){
+    const takeoffAt=zuluDate(date,takeoffClock);
+    depNight=!!takeoffAt&&sunAltitude(takeoffAt,dep.lat,dep.lon)<-6;
+  }
+  if(date&&arr&&landingClock){
+    const refClock=out||takeoffClock||landingClock;
+    const landingAt=out||takeoffClock?endZuluDate(date,refClock,landingClock):zuluDate(date,landingClock);
+    arrNight=!!landingAt&&sunAltitude(landingAt,arr.lat,arr.lon)<-6;
+  }
+  applyPfCounts(depNight,arrNight,!!takeoffClock,!!landingClock);
+  if(!(date&&dep&&arr&&out&&inn)){
+    $('nightStatus').textContent='Night Time (astronomical): enter valid From/To and OUT/IN.';
+    return 0;
+  }
   $('nightStatus').textContent=`Night Time (astronomical) OUT–IN: ${fmt(night)} • take-off ${depNight?'night':'day'} • landing ${arrNight?'night':'day'}${$('pfCheck')?.checked?' • PF counts applied':' • PF not selected'}.`;
   return night;
 }
@@ -779,6 +805,9 @@ activityEngine=createActivityEngine({
 });
 function creditMinsForEntry(f,allEntries=null){return activityEngine.creditMinsForEntry(f,allEntries)}
 function calculateActivityMetrics(f,allEntries=null){return activityEngine.calculateActivityMetrics(f,allEntries)}
+function fundamentalMins(entry,name){return activityEngine.fundamentalMins(entry,name)}
+function airTimeMins(f){return activityEngine.airTimeMins(f)}
+function groundTimeMins(f){return activityEngine.groundTimeMins(f)}
 function formRoleValue(existing={}){
   if($('rolePicCheck')?.checked)return 'PIC';
   if(formManualFields.rolePic||existing.manualFields?.rolePic)return '';
@@ -968,6 +997,13 @@ function setEntryTypeUI(){
 function calcEntry(){
   const dutyType=canonicalDutyType($('dutyTypeFlight').value||'Flight');
   let input={...formActivityInput(),dutyType};
+  if(input.locked||activityById($('editId')?.value)?.locked){
+    const c=PilotLogEngine.activity({...input,locked:true});
+    if(!formTimeOverrides.schedBlock)setDurationPicker($('schedBlockDisplay'),c.schedBlock);
+    if(dutyType==='Flight'&&!formTimeOverrides.block)setDurationPicker($('blockDisplay'),c.block);
+    updateEntryFieldTools();
+    return c;
+  }
   const source=formFieldSources.credit;
   if(!formLoading&&!formManualFields.credit&&(source==='awaiting-role'||source==='entry-default')){
     input={...input,trainerType:$('trainerTypeInput').value,courseType:$('courseType').value};
@@ -2686,7 +2722,6 @@ function dayOffEventLabel(ev){
 const payrollRules={creditMinsForEntry,instructionSectorForPayroll,isSim,userIsSimTrainer,isFlight};
 function universalConfig(){return normalizeConfig(paySettings().universal||defaultUniversalConfig())}
 function saveUniversalConfig(config){saveObject(PAY_SETTINGS_KEY,{...paySettings(),universal:normalizeConfig(config),_updatedAt:new Date().toISOString()})}
-function airTimeMins(f){return isFlight(f)&&f?.off&&f?.on?timeSpanMins(f.off,f.on):0}
 function payrollFlightCreditMins(f,allEntries=null){
   if(!isFlight(f))return 0;
   const source=String(entryFieldSource(f,'credit')||'').toLowerCase();
@@ -2703,16 +2738,16 @@ function payrollDutyCreditMins(f,allEntries=null){
   return 0;
 }
 function payrollDutyScheduleMins(f){
-  if(isFlight(f)||isPositioning(f))return scheduleBlockMins(f)||0;
+  if(isFlight(f)||isPositioning(f))return fundamentalMins(f,'schedBlock')||0;
   return 0;
 }
 function payrollDutyBlockMins(f){
-  if(isFlight(f))return entryBlockMins(f)||0;
+  if(isFlight(f))return fundamentalMins(f,'block')||0;
   if(isPositioning(f)&&entryHasTimeValue(f,'block'))return numericTime(f.block)||0;
   return 0;
 }
 function payrollDutyAirMins(f){
-  if(isFlight(f))return airTimeMins(f)||0;
+  if(isFlight(f))return fundamentalMins(f,'airTime')||0;
   if(isPositioning(f)&&f?.off&&f?.on)return timeSpanMins(f.off,f.on)||0;
   return 0;
 }
@@ -5614,6 +5649,8 @@ const {buildTotalsProjection}=statisticsProjection;
 const PilotLogEngine=Object.freeze({
   weeklyRest:(windows,asOf,ongoingRestConfirmed=false)=>weeklyRestProjection(windows,asOf,ongoingRestConfirmed),
   activity:(entry,context=null)=>calculateActivityMetrics(entry,context),
+  fundamental:(entry,name)=>fundamentalMins(entry,name),
+  distance:resolveDistance,
   credit:(entry,context=null)=>creditMinsForEntry(entry,context),
   dutySessions:(entries=null)=>buildDutySessions(entries||entryActivityRows()),
   operationalMonth:month=>operationalEntriesForMonth(month),
