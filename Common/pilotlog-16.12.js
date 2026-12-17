@@ -9,7 +9,7 @@ import {parseIcs,zuluTimes,classifyCalendarSummary} from './modules/calendar-imp
 import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson} from './modules/activity-reads.mjs';
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
 import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,payrollDisplayLines,offsetMonth,validateUniversalConfig,syncProgressiveTiersFromUpTo,payBasisPartForDuty,sumPayBasisParts} from './modules/universal-payroll.mjs';
-import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,ACTIVITY_RULES,DUTY_TYPE_ALIASES,canonicalDutyType as menuCanonicalDutyType,activityRule as menuActivityRule,inferGroundDutyType,migrateActivityFields,mergeActivityMeta,activityDisplayLabel,groundSubtypeDisplayLabel,isAbsenceType} from './modules/activity-menu.mjs';
+import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,CUSTOM_ACTIVITY_SLOTS,ACTIVITY_RULES,DUTY_TYPE_ALIASES,canonicalDutyType as menuCanonicalDutyType,activityRule as menuActivityRule,inferGroundDutyType,migrateActivityFields,mergeActivityMeta,activityDisplayLabel,groundSubtypeDisplayLabel,isAbsenceType} from './modules/activity-menu.mjs';
 import {createLayoverEngine,normalizeLayoverSettings,layoverFormVisibility,applyLayoverSettingsToPayrollConfig,hasExplicitDeductionBasis,resolveLayoverDeductionBasis,LAYOVER_DEDUCTION_BASES,mainLayoverCard,detailsLayoverView,includedEntriesView,pdfLayoverRows,formatDurationText,formatPayableText} from './modules/layover-engine.mjs';
 import {assignActivityCredit,creditHoursSettingsFrom,creditWindowRejection,standbyKindFromEntry,hasConfiguredCreditBasis,evaluateCreditComponents,companyNightWindows} from './modules/activity-credit-assign.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
@@ -53,15 +53,19 @@ import {
   ledgerCollectionForKind as syncLedgerCollectionForKind,
   ledgerEventTime as syncLedgerEventTime,
   ledgerTarget as syncLedgerTarget,
+  mergeRosterPortalSettings as syncMergeRosterPortalSettings,
   mergeSyncCollection as syncMergeSyncCollection,
   mergeSyncLedgers as syncMergeSyncLedgers,
+  mergeTimeGroupSettingsBags as syncMergeTimeGroupSettingsBags,
   mergeUnifiedDatabases as syncMergeUnifiedDatabases,
   newerSyncRecord as syncNewerSyncRecord,
   reconcilePendingAfterRejoin as syncReconcilePendingAfterRejoin,
   recordMap as syncRecordMap,
   rememberSyncBase as syncRememberSyncBase,
+  sanitizeSyncedAppSettings as syncSanitizeSyncedAppSettings,
   seedSyncBases as syncSeedSyncBases,
   setReceived as syncSetReceived,
+  SYNC_CUSTOM_TIME_KEYS,
   syncRecordKey as syncSyncRecordKey,
   TRASH_REASON as syncTrashReason,
   tryFieldLevelMerge as syncTryFieldLevelMerge,
@@ -84,7 +88,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.41';
+const APP_VERSION='18.42';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -250,7 +254,7 @@ const {databaseValue,load,loadObject}=databaseValues;
 let setLocalJson,save,saveObject,removeBusinessValue;
 let commitCoreActivities,replaceActivitySelection,upsertCoreActivity,removeCoreActivities,persistCoreActivities,replaceEntryActivitiesDurable;
 let writeCore,putLocalForm,deleteLocalForm,deleteRecord,restoreRecord;
-const AUTHORITATIVE_ENTRY_FIELDS=['date','flightNo','dep','arr','type','variant','reg','location','schedOut','schedIn','schedBlock','out','off','on','in','block','totalFlightTime','multiPilot','pic','picUS','sic','ifrTime','airTime','night','picNight','totalInstrument','simulatorTime','simulatorTimeImported','sfiSfe','dualGiven','dualReceived','groundInstruction','stbyTime','credit','totalDuty','timeOverrides','manualFields','fieldSources','rolePic','instruction','examiner','simInstructor','simExaminer','rhs','pf','callFromDayOff','role','seatPosition','trainerType','aerolineTrainerType','approachType','approaches','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','cabinCrew','observerCrew','studentName','remarks','courseType','groundDutyType','delayMinutes','pax','fuelAboard','fuelBurned','fuelMinimum','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','onDuty','offDuty','sectors','locked','manualOverride','creditImported','sim','logtenCustom','customNote','goArounds'];
+const AUTHORITATIVE_ENTRY_FIELDS=['date','flightNo','dep','arr','type','variant','reg','location','schedOut','schedIn','schedBlock','out','off','on','in','block','totalFlightTime','multiPilot','pic','picUS','sic','ifrTime','airTime','night','picNight','totalInstrument','simulatorTime','simulatorTimeImported','sfiSfe','dualGiven','dualReceived','groundInstruction','stbyTime','credit','totalDuty','timeOverrides','manualFields','fieldSources','rolePic','instruction','examiner','simInstructor','simExaminer','rhs','pf','callFromDayOff','role','seatPosition','trainerType','aerolineTrainerType','approachType','approachCategory','approaches','reliefPilot','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','cabinCrew','observerCrew','studentName','remarks','source','courseType','groundDutyType','delayMinutes','pax','fuelAboard','fuelBurned','fuelMinimum','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','onDuty','offDuty','sectors','locked','manualOverride','creditImported','sim','logtenCustom','customNote','goArounds','custom1','custom2','custom3','custom4'];
 function mergeOperationalFlightPair(entry,roster){
   return mergeCoreActivities(normalizeCoreActivity(entry,'entries'),normalizeCoreActivity(roster,'roster'));
 }
@@ -542,7 +546,12 @@ const TIME_GROUP_DEFS=Object.freeze([
   Object.freeze({key:'groundInstruction',label:'Ground Instruction'}),
   Object.freeze({key:'stbyTime',label:'Standby'}),
   Object.freeze({key:'credit',label:'Credit Hours'}),
-  Object.freeze({key:'totalDuty',label:'Total Duty'})
+  Object.freeze({key:'totalDuty',label:'Total Duty'}),
+  // SY-04: Custom time groups — distinct from Custom Activity Types; names live in Settings.timeGroups.
+  Object.freeze({key:'custom1',label:'Custom 1'}),
+  Object.freeze({key:'custom2',label:'Custom 2'}),
+  Object.freeze({key:'custom3',label:'Custom 3'}),
+  Object.freeze({key:'custom4',label:'Custom 4'})
 ]);
 const TIME_GROUP_KEYS=new Set(TIME_GROUP_DEFS.map(x=>x.key));
 const TIME_GROUP_INPUT_IDS=Object.freeze({totalFlightTime:'totalFlightTimeDisplay',multiPilot:'multiPilotDisplay',pic:'picDisplay',picUS:'picUSDisplay',sic:'sicDisplay',ifrTime:'ifrTimeDisplay',airTime:'airTimeDisplay',night:'night',picNight:'picNightDisplay',simulatorTime:'simulatorTimeDisplay',sfiSfe:'sfiSfeDisplay',dualGiven:'dualGivenDisplay',dualReceived:'dualReceivedDisplay',groundInstruction:'groundInstructionDisplay',stbyTime:'stbyTimeDisplay',credit:'creditDisplay',totalDuty:'totalDutyDisplay'});
@@ -552,8 +561,33 @@ let formFieldSources={};
 function emptyTimeGroupSettings(){return Object.fromEntries(TIME_GROUP_DEFS.map(x=>[x.key,{showTotal:false,showCard:false,autoSync:false}]))}
 function timeGroupSettings(){
   const saved=appSettings().timeGroups||{},out=emptyTimeGroupSettings();
-  TIME_GROUP_DEFS.forEach(({key})=>{const v=saved[key]||{};out[key]={showTotal:v.showTotal===true,showCard:v.showCard===true,autoSync:v.autoSync===true}});
+  TIME_GROUP_DEFS.forEach(({key,label})=>{
+    const v=saved[key]||{};
+    out[key]={
+      showTotal:v.showTotal===true,
+      showCard:v.showCard===true,
+      autoSync:v.autoSync===true,
+      ...(typeof v.name==='string'&&v.name.trim()?{name:v.name.trim()}:{})
+    };
+    if(SYNC_CUSTOM_TIME_KEYS.includes(key)&&out[key].name)out[key].label=out[key].name;
+    else if(SYNC_CUSTOM_TIME_KEYS.includes(key))out[key].label=label;
+  });
+  // Preserve unknown time-group bags from newer clients.
+  for(const [key,value] of Object.entries(saved)){
+    if(out[key]||!value||typeof value!=='object')continue;
+    out[key]={
+      showTotal:value.showTotal===true,
+      showCard:value.showCard===true,
+      autoSync:value.autoSync===true,
+      ...(typeof value.name==='string'?{name:value.name}:{})
+    };
+  }
   return out;
+}
+function timeGroupDisplayLabel(key,settings=null){
+  const table=settings||timeGroupSettings();
+  const def=TIME_GROUP_DEFS.find(item=>item.key===key);
+  return table[key]?.name||table[key]?.label||def?.label||key;
 }
 function numericTime(value){
   if(value===null||value===undefined||String(value).trim()==='')return null;
@@ -611,7 +645,7 @@ function entryBlockMins(entry){
 function calculatedTimeGroupValue(entry,key,allEntries=null){return activityEngine.calculatedTimeGroupValue(entry,key,allEntries)}
 function timeGroupFinalValue(entry,key,allEntries=null){return activityEngine.timeGroupFinalValue(entry,key,allEntries)}
 
-const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{},airportFormat:'IATA',dutyTiming:emptyDutyTiming(),showLayoversOnCalendar:true,creditHours:{}};
+const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{},rosterPortal:{portals:{}},airportFormat:'IATA',dutyTiming:emptyDutyTiming(),showLayoversOnCalendar:true,creditHours:{}};
 function appSettings(){return {...APP_DEFAULTS,...loadObject(APP_SETTINGS_KEY,{}),dutyTiming:normalizeDutyTiming({...emptyDutyTiming(),...(loadObject(APP_SETTINGS_KEY,{}).dutyTiming||{})}),airportFormat:normalizeAirportFormat(loadObject(APP_SETTINGS_KEY,{}).airportFormat||APP_DEFAULTS.airportFormat)}}
 function configuredHomeBase(){return upper(databaseValue(APP_SETTINGS_KEY,{}).homeBase)}
 function reportBeforeMins(dutyType){return dutyReportBefore(dutyType,appSettings())}
@@ -620,13 +654,32 @@ function airportFormatPref(){return normalizeAirportFormat(appSettings().airport
 function formatAirport(code){return displayAirportCode(code,airportFormatPref(),airportLookup)}
 function saveAppSettings(v){
   // MC-01 §6: Settings alone never rewrite Entries / credits (Write Path stores settings only).
+  // SY-04: sanitize secrets; preserve unknown bags; portal URL only (never password/cookie/token).
   const stored=loadObject(APP_SETTINGS_KEY,{}),current={...APP_DEFAULTS,...stored};
-  if(v.profilePhotoData===current.profilePhotoData)delete v.profilePhotoUpdatedAt;
-  if(Object.entries(v).every(([k,x])=>k==='homeBase'?x===upper(stored.homeBase):contentHash(x)===contentHash(current[k])))return;
-  const next={...current,...v,_updatedAt:new Date().toISOString()};
+  const patch=syncSanitizeSyncedAppSettings({...v});
+  if(patch.profilePhotoData===current.profilePhotoData)delete patch.profilePhotoUpdatedAt;
+  if(Object.hasOwn(patch,'timeGroups'))patch.timeGroups=syncMergeTimeGroupSettingsBags(current.timeGroups,patch.timeGroups);
+  if(Object.hasOwn(patch,'activityMeta'))patch.activityMeta=mergeActivityMeta({...(current.activityMeta||{}),...patch.activityMeta});
+  // Portal map is caller-authored (editable/removable); sanitize only — do not resurrect deleted URLs.
+  if(Object.hasOwn(patch,'rosterPortal'))patch.rosterPortal=syncMergeRosterPortalSettings(patch.rosterPortal,{});
+  if(Object.entries(patch).every(([k,x])=>k==='homeBase'?x===upper(stored.homeBase):contentHash(x)===contentHash(current[k])))return;
+  const next=syncSanitizeSyncedAppSettings({...current,...patch,_updatedAt:new Date().toISOString()});
   // Keep the display default out of storage until a home base has been selected.
-  if(Object.hasOwn(v,'homeBase')?!v.homeBase:!Object.hasOwn(stored,'homeBase'))delete next.homeBase;
+  if(Object.hasOwn(patch,'homeBase')?!patch.homeBase:!Object.hasOwn(stored,'homeBase'))delete next.homeBase;
   saveObject(APP_SETTINGS_KEY,next);
+}
+function rosterPortalSettingsBag(){
+  const portal=appSettings().rosterPortal||{};
+  return {url:typeof portal.url==='string'?portal.url:'',portals:portal.portals&&typeof portal.portals==='object'?portal.portals:{}};
+}
+function saveSyncedRosterPortalAddress(company,address,reviewed){
+  const current=rosterPortalSettingsBag();
+  const portals={...current.portals};
+  const trimmed=String(address||'').trim();
+  if(!trimmed)delete portals[company];
+  else portals[company]={url:rosterPortalStartAddress(trimmed),reviewed:reviewed===true};
+  saveAppSettings({rosterPortal:{...current,portals}});
+  return portals[company]||null;
 }
 function payrollRegime(){return upper(appSettings().payrollRegime||'IBC')==='MAC'?'MAC':'IBC'}
 function macDependents(){return Math.max(0,Math.min(6,Math.trunc(Number(appSettings().macDependents)||0)))}
@@ -5943,7 +5996,7 @@ function buildAircraftTypeBreakdown(flying,simulators){
   flying.filter(f=>isFlight(f)&&!isSim(f)&&!(/\bSIM\b|FSTD|FFS/i.test(String(f.type||'')))).forEach(f=>{const code=aircraftIcaoType(f);if(!code)return;const r=ensure(code),mins=totalFlightMins(f);r.variants.add(upper(f.type||f.aircraftType||code));r.flight+=mins;r.pic+=picMins(f);r.sic+=sicMins(f);r.instruction+=flightInstrMins(f)});
   return[...rows.values()].sort((a,b)=>b.flight-a.flight||a.code.localeCompare(b.code)).map(r=>({...r,variants:[...r.variants].filter(Boolean).sort()}));
 }
-const APPROACH_DISPLAY=[['CAT3','CAT III'],['ILS','CAT I'],['LOC','LOC'],['RNAV','RNAV'],['VOR','VOR'],['NDB','NDB'],['CRCL','CIRC'],['GOA','Go Around']];
+const APPROACH_DISPLAY=[['CAT3','CAT III'],['ILS','CAT I'],['LOC','LOC'],['RNAV','RNAV'],['VOR','VOR'],['NDB','NDB'],['CRCL','CIRC'],['VIS','VIS'],['GOA','Go Around']];
 function approachDisplayKey(type){
   const key=upper(type||'').trim();
   return ({'CAT III':'CAT3','CAT I':'ILS','CIRC':'CRCL','GO AROUND':'GOA','GO AROUNDS':'GOA','VISUAL':'VIS'})[key]||key;
@@ -6173,17 +6226,38 @@ function renderReconciliationReview(){
 }
 function renderTimeGroupSettings(){
   const body=$('timeGroupSettingsBody');if(!body)return;const settings=timeGroupSettings();
-  body.innerHTML=TIME_GROUP_DEFS.map(({key,label})=>{const v=settings[key];return`<tr><th scope="row">${esc(label)}</th><td><input type="checkbox" data-time-setting="${key}" data-time-option="showTotal"${v.showTotal?' checked':''} aria-label="Show ${esc(label)} on Total"></td><td><input type="checkbox" data-time-setting="${key}" data-time-option="showCard"${v.showCard?' checked':''} aria-label="Show ${esc(label)} on Card"></td><td><input type="checkbox" data-time-setting="${key}" data-time-option="autoSync"${v.autoSync?' checked':''} aria-label="Auto Sync ${esc(label)}"></td></tr>`}).join('');
+  body.innerHTML=TIME_GROUP_DEFS.map(({key,label})=>{
+    const v=settings[key]||{};
+    const title=timeGroupDisplayLabel(key,settings)||label;
+    const nameField=SYNC_CUSTOM_TIME_KEYS.includes(key)
+      ?`<label class="time-group-name">Name<input data-time-name="${esc(key)}" value="${esc(v.name||'')}" maxlength="40" aria-label="Name for ${esc(title)}"></label>`
+      :'';
+    return`<tr><th scope="row">${esc(title)}${nameField}</th><td><input type="checkbox" data-time-setting="${key}" data-time-option="showTotal"${v.showTotal?' checked':''} aria-label="Show ${esc(title)} on Total"></td><td><input type="checkbox" data-time-setting="${key}" data-time-option="showCard"${v.showCard?' checked':''} aria-label="Show ${esc(title)} on Card"></td><td><input type="checkbox" data-time-setting="${key}" data-time-option="autoSync"${v.autoSync?' checked':''} aria-label="Auto Sync ${esc(title)}"></td></tr>`;
+  }).join('');
 }
 function saveTimeGroupSettingsFromForm(){
-  const values=emptyTimeGroupSettings();document.querySelectorAll('[data-time-setting][data-time-option]').forEach(el=>{const key=el.dataset.timeSetting,option=el.dataset.timeOption;if(values[key]&&option in values[key])values[key][option]=!!el.checked});
-  if(contentHash(values)!==contentHash(timeGroupSettings()))saveAppSettings({timeGroups:values});setEntryTypeUI();calcEntry();renderTotals();renderRoster();return values;
+  const values=emptyTimeGroupSettings();
+  document.querySelectorAll('[data-time-setting][data-time-option]').forEach(el=>{
+    const key=el.dataset.timeSetting,option=el.dataset.timeOption;
+    if(values[key]&&option in values[key])values[key][option]=!!el.checked;
+  });
+  document.querySelectorAll('[data-time-name]').forEach(el=>{
+    const key=el.dataset.timeName;if(!values[key])return;
+    const name=String(el.value||'').trim();
+    if(name)values[key].name=name;else delete values[key].name;
+  });
+  const prior=appSettings().timeGroups||{};
+  const merged=syncMergeTimeGroupSettingsBags(prior,values);
+  if(contentHash(merged)!==contentHash(timeGroupSettings()))saveAppSettings({timeGroups:merged});
+  setEntryTypeUI();calcEntry();renderTotals();renderRoster();return merged;
 }
 function renderActivityLabelsEditor(){
   const box=$('activityLabelsEditor');if(!box)return;
   const meta=activityMeta();
   const row=(key,item,prefix='')=>`<div class="full"><b>${esc(item.label||key)}</b></div><label>Label<input data-activity-meta="${esc(prefix+key)}.label" value="${esc(item.label||'')}"></label><label>Code<input data-activity-meta="${esc(prefix+key)}.code" value="${esc(item.code||'')}" maxlength="8"></label><label>Color<input data-activity-meta="${esc(prefix+key)}.color" type="color" value="${esc(/^#[0-9a-fA-F]{6}$/.test(item.color||'')?item.color:'#64748b')}"></label>`;
-  box.innerHTML=ACTIVITY_MENU.map(type=>row(type,meta[type]||{label:type})).join('')+'<div class="full"><b>Ground Duty subtypes</b></div>'+GROUND_DUTY_SUBTYPES.map(sub=>row(sub,meta.groundSubtypes?.[sub]||{label:sub},'groundSubtypes.')).join('');
+  box.innerHTML=ACTIVITY_MENU.map(type=>row(type,meta[type]||{label:type})).join('')
+    +'<div class="full"><b>Custom activity types</b></div>'+CUSTOM_ACTIVITY_SLOTS.map(id=>row(id,meta[id]||{label:id})).join('')
+    +'<div class="full"><b>Ground Duty subtypes</b></div>'+GROUND_DUTY_SUBTYPES.map(sub=>row(sub,meta.groundSubtypes?.[sub]||{label:sub},'groundSubtypes.')).join('');
   refreshActivityTypePickerLabels();
 }
 function captureActivityLabels(){
@@ -6200,7 +6274,8 @@ function captureActivityLabels(){
       out[type][field]=el.value;
     }
   });
-  return mergeActivityMeta(out);
+  // SY-04: merge onto stored meta so unknown / Custom slots an older form omitted are kept.
+  return mergeActivityMeta({...(appSettings().activityMeta||{}),...out,groundSubtypes:{...((appSettings().activityMeta||{}).groundSubtypes||{}),...out.groundSubtypes}});
 }
 function refreshActivityTypePickerLabels(){
   const meta=activityMeta();
@@ -6527,8 +6602,9 @@ function collectEntry(lockedOverride=null){
     dayTakeoffs:sim?0:Number($('dayTakeoffs').value||0),nightTakeoffs:sim?0:Number($('nightTakeoffs').value||0),dayLandings:sim?0:Number($('dayLandings').value||0),nightLandings:sim?0:Number($('nightLandings').value||0),
     courseType:upper($('courseType')?.value||''),groundDutyType:ground?($('groundDutyType')?.value||inferGroundDutyType(existing||{dutyType})):'',trainerType:ground?upper($('trainerTypeInput')?$('trainerTypeInput').value:existing?.trainerType||existing?.aerolineTrainerType||''):(existing?.trainerType||''),aerolineTrainerType:existing?.aerolineTrainerType||'',picName:upper($('picName')?.value||''),sicName:upper($('sicName')?.value||''),soName:upper($('soName')?.value||''),instructorName:upper($('instructorName')?.value||''),examinerName:upper($('examinerName')?$('examinerName').value:existing?.examinerName||''),
     purserName:upper($('purserName')?.value||''),attendant1Name:upper($('attendant1Name')?.value||''),attendant2Name:upper($('attendant2Name')?.value||''),attendant3Name:upper($('attendant3Name')?.value||''),cabinCrew:[$('attendant1Name')?.value,$('attendant2Name')?.value,$('attendant3Name')?.value].map(upper),observerCrew:Array.isArray(existing?.observerCrew)?existing.observerCrew:[],studentName:existing?.studentName||'',
+    reliefPilot:existing?.reliefPilot, // SY-04: nominative only — preserved across sync; no hours
     pax:$('pax')?.value===''?null:Number($('pax').value),fuel:existing?.fuel??null,fuelAboard:$('fuelAboard')?.value===''?null:Number($('fuelAboard').value),fuelBurned:$('fuelBurned')?.value===''?null:Number($('fuelBurned').value),fuelMinimum:$('fuelMinimum')?.value===''?null:Number($('fuelMinimum').value),distanceNm:$('distanceNm')?.value===''?null:Number($('distanceNm').value),customNote:existing?.customNote,goArounds:$('goArounds')?($('goArounds').value===''?null:Math.max(0,Math.trunc(Number($('goArounds').value)||0))):existing?.goArounds??null,logtenCustom:existing?.logtenCustom,creditImported:existing?.creditImported===true,
-    pf:flight&&$('pfCheck')?.checked?'yes':'no',approachCategory:sim?'':$('approachCategory')?.value||'',approachType:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approachType:upper($('approachType').value),approaches:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approaches:($('approachType').value?[{type:upper($('approachType').value),quantity:1}]:[]),delayMinutes,remarks:$('remarks').value.trim(),
+    pf:flight&&$('pfCheck')?.checked?'yes':'no',approachCategory:sim?'':$('approachCategory')?.value||'',approachType:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approachType:upper($('approachType').value),approaches:existing&&$('approachType').value===$('approachType').dataset.loadedValue?existing.approaches:($('approachType').value?[{type:upper($('approachType').value),quantity:1,...(existing?.approaches?.[0]?.category?{category:existing.approaches[0].category}:{})}]:[]),delayMinutes,remarks:$('remarks').value.trim(),
     locked:lockedOverride===null?!!existing?.locked:!!lockedOverride,source:existing?.source||$('entrySourceDisplay')?.dataset.source||'manual',manualOverride:true,
     recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.COMPLETED,
     completedAt:existing?.completedAt||new Date().toISOString()
@@ -6577,7 +6653,11 @@ async function refreshRosterPortalPanel(){
   if(open)open.hidden=!!pending;
   if(pending){
     setRosterPortalStatus('Roster import is not configured for this airline.');
-    if(rosterPortalDesktop()?.rosterSettings){
+    const synced=rosterPortalSettingsBag().portals?.[select.value];
+    if(synced?.url){
+      if($('rosterPortalAddress'))$('rosterPortalAddress').value=synced.url||'';
+      if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=synced.reviewed===true;
+    }else if(rosterPortalDesktop()?.rosterSettings){
       try{
         const settings=await rosterPortalDesktop().rosterSettings();
         const entry=settings?.portals?.[select.value];
@@ -6662,14 +6742,16 @@ function bindRosterPortalPanel(){
   $('rosterPortalOpen')?.addEventListener('click',()=>openRosterPortalCapture());
   $('rosterPortalSaveAddress')?.addEventListener('click',async()=>{
     const desktop=rosterPortalDesktop();
-    if(!desktop?.saveRosterAddress)return;
     const company=$('rosterPortalCompany')?.value;
     const address=$('rosterPortalAddress')?.value?.trim()||'';
     const reviewed=!!$('rosterPortalReviewed')?.checked;
-    if(!$('rosterPortalAddress')?.reportValidity())return;
+    if(address&&!$('rosterPortalAddress')?.reportValidity())return;
     try{
-      await desktop.saveRosterAddress(company,address,reviewed);
-      setRosterPortalStatus('Portal address saved on this Mac.');
+      // SY-04: personal Portal URL syncs via Settings (URL only — never password/cookie/token).
+      saveSyncedRosterPortalAddress(company,address,reviewed);
+      if(desktop?.saveRosterAddress&&address)await desktop.saveRosterAddress(company,address,reviewed);
+      setRosterPortalStatus(address?'Portal address saved.':'Portal address removed.');
+      scheduleAutoSync('roster-portal');
     }catch(error){setRosterPortalStatus(error.message||String(error))}
   });
   $('rosterPortalAddress')?.addEventListener('input',()=>{if($('rosterPortalReviewed'))$('rosterPortalReviewed').checked=false});

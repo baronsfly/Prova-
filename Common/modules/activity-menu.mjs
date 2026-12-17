@@ -1,6 +1,9 @@
 import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,canonicalDutyType} from './activity-types.mjs';
 export {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,DUTY_TYPE_ALIASES,canonicalDutyType,inferGroundDutyType,migrateActivityFields,isAbsenceType} from './activity-types.mjs';
 
+/** SY-04: four Custom Activity Types — identity stable; label/code/color user-owned. Distinct from Custom time groups. */
+export const CUSTOM_ACTIVITY_SLOTS=Object.freeze(['Custom1','Custom2','Custom3','Custom4']);
+
 export const ACTIVITY_RULES=Object.freeze({
   Flight:Object.freeze({editor:'flight',credit:'flight-schedule',trip:'duty',totals:'flight',rosterEditLocked:false}),
   Simulator:Object.freeze({editor:'entry',credit:'editable-sim',trip:'duty',totals:'simulator',rosterEditLocked:true}),
@@ -48,6 +51,26 @@ export function mergeActivityMeta(stored={}){
       label:String(src.label||base.label||type).trim()||type,
       code:String(src.code||base.code||'').trim(),
       color:String(src.color||base.color||'').trim()
+    };
+  }
+  for(const id of CUSTOM_ACTIVITY_SLOTS){
+    const src=stored[id]&&typeof stored[id]==='object'?stored[id]:{};
+    out[id]={
+      id,
+      label:String(src.label||id).trim()||id,
+      code:String(src.code||'').trim(),
+      color:String(src.color||'').trim()
+    };
+  }
+  // Preserve unknown activity-type meta from newer clients (forward-compat).
+  for(const [key,value] of Object.entries(stored||{})){
+    if(key==='groundSubtypes'||out[key]||!value||typeof value!=='object'||Array.isArray(value))continue;
+    if(!('label' in value||'code' in value||'color' in value))continue;
+    out[key]={
+      id:key,
+      label:String(value.label||key).trim()||key,
+      code:String(value.code||'').trim(),
+      color:String(value.color||'').trim()
     };
   }
   const ground={};

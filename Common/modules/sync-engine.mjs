@@ -14,9 +14,152 @@ export const SYNC_FIELD_GROUPS=[
 /** Provenance bags stay separate from each other and from manualOverride/creditImported. */
 export const SYNC_PROVENANCE_BAGS=['manualFields','timeOverrides','fieldSources'];
 
+/** SY-04: four Custom Activity Type slots (identity / label / code / color). Distinct from Custom time groups. */
+export const SYNC_CUSTOM_ACTIVITY_IDS=Object.freeze(['Custom1','Custom2','Custom3','Custom4']);
+
+/** SY-04: four Custom Time Group keys on entries + Settings.timeGroups (minutes / provenance / names). */
+export const SYNC_CUSTOM_TIME_KEYS=Object.freeze(['custom1','custom2','custom3','custom4']);
+
+/** SY-04: Entry fields that must survive sync / hash / backup even when older clients omit them. */
+export const SYNC_ENTRY_COVERAGE_FIELDS=Object.freeze([
+  'reliefPilot','approaches','approachType','approachCategory',
+  'simInstructor','simExaminer','simulatorTime','simulatorTimeImported','sfiSfe',
+  'remarks','source',...SYNC_CUSTOM_TIME_KEYS
+]);
+
+/** SY-04: never sync credentials or provider session material with Settings. */
+export const SYNC_SETTINGS_SECRET_KEYS=Object.freeze([
+  'password','passwords','cookie','cookies','token','tokens',
+  'accessToken','refreshToken','idToken','providerCache','providerCaches',
+  'session','sessions','sessionCache','authCache','credential','credentials'
+]);
+
 export function cloneSyncValue(value){
   if(value==null||typeof value!=='object')return value;
   return JSON.parse(JSON.stringify(value));
+}
+
+export function syncOwns(obj,field){
+  return obj!=null&&Object.prototype.hasOwnProperty.call(obj,field);
+}
+
+/**
+ * SY-04: absent / zero / manual stay distinct.
+ * Missing key on a side is not a write — old clients must not clear unknown fields.
+ * Explicit null, '', and 0 are real values.
+ */
+export function syncSideTouched(side,base,field,contentHash){
+  if(!syncOwns(side,field)&&syncOwns(base,field))return false;
+  if(!syncOwns(side,field)&&!syncOwns(base,field))return false;
+  return !syncValuesEqual(side?.[field],base?.[field],contentHash);
+}
+
+/** Strip secrets from a Settings blob; keep portal URL maps (URL only). */
+export function sanitizeSyncedAppSettings(settings){
+  if(settings==null||typeof settings!=='object'||Array.isArray(settings))return settings;
+  return stripSettingsSecrets(cloneSyncValue(settings));
+}
+
+function stripSettingsSecrets(value,depth=0){
+  if(value==null||typeof value!=='object'||depth>8)return value;
+  if(Array.isArray(value))return value.map(item=>stripSettingsSecrets(item,depth+1));
+  const out={};
+  for(const [key,raw] of Object.entries(value)){
+    if(SYNC_SETTINGS_SECRET_KEYS.includes(key))continue;
+    out[key]=stripSettingsSecrets(raw,depth+1);
+  }
+  return out;
+}
+
+/**
+ * SY-04: portal URLs are editable / removable; empty string removes an entry.
+ * Never accept password / cookie / token material into the synced map.
+ */
+export function mergeRosterPortalSettings(localPortal={},remotePortal={}){
+  const local=sanitizePortalMap(localPortal);
+  const remote=sanitizePortalMap(remotePortal);
+  const companies=new Set([...Object.keys(local.portals),...Object.keys(remote.portals)]);
+  const portals={};
+  for(const company of companies){
+    const left=local.portals[company];
+    const right=remote.portals[company];
+    const winner=pickPortalEntry(left,right);
+    if(winner&&winner.url)portals[company]=winner;
+  }
+  const url=String(local.url||remote.url||'').trim();
+  const out={portals};
+  if(url)out.url=url;
+  return out;
+}
+
+function sanitizePortalMap(portal){
+  const src=portal&&typeof portal==='object'?portal:{};
+  const portals={};
+  const bag=src.portals&&typeof src.portals==='object'?src.portals:{};
+  for(const [company,entry] of Object.entries(bag)){
+    const clean=sanitizePortalEntry(entry);
+    if(clean)portals[company]=clean;
+  }
+  return {url:typeof src.url==='string'?src.url.trim():'',portals};
+}
+
+function sanitizePortalEntry(entry){
+  if(entry==null)return null;
+  if(typeof entry==='string'){
+    const url=entry.trim();
+    return url?{url,reviewed:false}:null;
+  }
+  if(typeof entry!=='object')return null;
+  const url=String(entry.url||'').trim();
+  if(!url)return null;
+  return {url,reviewed:entry.reviewed===true};
+}
+
+function pickPortalEntry(local,remote){
+  if(!local)return remote||null;
+  if(!remote)return local;
+  return local;
+}
+
+/** SY-04: keep Custom Activity Type slots + unknown type meta from either side. */
+export function mergeActivityMetaBags(remoteMeta={},localMeta={}){
+  const remote=remoteMeta&&typeof remoteMeta==='object'?remoteMeta:{};
+  const local=localMeta&&typeof localMeta==='object'?localMeta:{};
+  const out={...remote,...local};
+  for(const id of SYNC_CUSTOM_ACTIVITY_IDS){
+    const left=remote[id],right=local[id];
+    if((left&&typeof left==='object')||(right&&typeof right==='object')){
+      out[id]={
+        id,
+        label:String(right?.label??left?.label??id).trim()||id,
+        code:String(right?.code??left?.code??'').trim(),
+        color:String(right?.color??left?.color??'').trim()
+      };
+    }
+  }
+  const groundRemote=remote.groundSubtypes&&typeof remote.groundSubtypes==='object'?remote.groundSubtypes:{};
+  const groundLocal=local.groundSubtypes&&typeof local.groundSubtypes==='object'?local.groundSubtypes:{};
+  out.groundSubtypes={...groundRemote,...groundLocal};
+  return out;
+}
+
+/** Preserve Custom time-group names/settings that an older form did not render. */
+export function mergeTimeGroupSettingsBags(prior={},next={}){
+  const base=prior&&typeof prior==='object'?{...prior}:{};
+  const patch=next&&typeof next==='object'?next:{};
+  const out={...base};
+  for(const [key,right] of Object.entries(patch)){
+    if(!right||typeof right!=='object'){out[key]=right;continue}
+    const left=base[key]&&typeof base[key]==='object'?base[key]:{};
+    out[key]={
+      showTotal:right.showTotal===true,
+      showCard:right.showCard===true,
+      autoSync:right.autoSync===true,
+      ...(syncOwns(right,'name')?{name:String(right.name)}
+        :syncOwns(left,'name')?{name:String(left.name)}:{})
+    };
+  }
+  return out;
 }
 
 export function rememberSyncBase(state,key,value){
@@ -56,10 +199,19 @@ function syncValuesEqual(a,b,contentHash){
 function assignProvenanceField(merged,source,field){
   for(const bag of SYNC_PROVENANCE_BAGS){
     const next={...(merged[bag]||{})};
-    if(source?.[bag]&&Object.prototype.hasOwnProperty.call(source[bag],field))next[field]=source[bag][field];
+    if(source?.[bag]&&syncOwns(source[bag],field))next[field]=source[bag][field];
     else delete next[field];
     if(Object.keys(next).length)merged[bag]=next;
     else delete merged[bag];
+  }
+}
+
+function restoreOmittedBaseFields(merged,base,group){
+  for(const field of group){
+    if(syncOwns(base,field)&&!syncOwns(merged,field)){
+      merged[field]=cloneSyncValue(base[field]);
+      assignProvenanceField(merged,base,field);
+    }
   }
 }
 
@@ -67,6 +219,7 @@ function assignProvenanceField(merged,source,field){
  * Three-way field merge (common base, local, cloud).
  * Independent edits merge; same-field clash preserves both sides in syncFieldConflicts.
  * Settings must not use this path (last-save rule unchanged).
+ * SY-04: omitting an unknown field is not a deletion; absent / zero / manual stay distinct.
  */
 export function threeWayMergeRecords(base,local,remote,{contentHash,kind,settingsKinds=new Set()}={}){
   if(settingsKinds.has(kind)||kind==='settings')return {ok:false,reason:'settings-lww'};
@@ -90,30 +243,61 @@ export function threeWayMergeRecords(base,local,remote,{contentHash,kind,setting
     if(seen.has(groupId))continue;
     seen.add(groupId);
 
-    const localChanged=group.some(field=>!syncValuesEqual(local?.[field],base?.[field],contentHash));
-    const remoteChanged=group.some(field=>!syncValuesEqual(remote?.[field],base?.[field],contentHash));
+    const localChanged=group.some(field=>syncSideTouched(local,base,field,contentHash));
+    const remoteChanged=group.some(field=>syncSideTouched(remote,base,field,contentHash));
 
-    if(localChanged&&!remoteChanged)continue;
-    if(!localChanged&&!remoteChanged)continue;
+    if(localChanged&&!remoteChanged){
+      restoreOmittedBaseFields(merged,base,group);
+      continue;
+    }
+    if(!localChanged&&!remoteChanged){
+      restoreOmittedBaseFields(merged,base,group);
+      continue;
+    }
 
     if(!localChanged&&remoteChanged){
       for(const field of group){
-        if(Object.prototype.hasOwnProperty.call(remote,field))merged[field]=cloneSyncValue(remote[field]);
-        else delete merged[field];
-        assignProvenanceField(merged,remote,field);
+        if(syncOwns(remote,field)){
+          merged[field]=cloneSyncValue(remote[field]);
+          assignProvenanceField(merged,remote,field);
+        }else{
+          restoreOmittedBaseFields(merged,base,[field]);
+        }
       }
       continue;
     }
 
-    const identical=group.every(field=>syncValuesEqual(local?.[field],remote?.[field],contentHash));
-    if(identical)continue;
+    const identical=group.every(field=>{
+      const localOwns=syncOwns(local,field),remoteOwns=syncOwns(remote,field);
+      if(!localOwns&&!remoteOwns)return true;
+      if(!localOwns||!remoteOwns)return false;
+      return syncValuesEqual(local[field],remote[field],contentHash);
+    });
+    if(identical){
+      restoreOmittedBaseFields(merged,base,group);
+      continue;
+    }
 
     for(const field of group){
-      if(syncValuesEqual(local?.[field],remote?.[field],contentHash))continue;
+      const localOwns=syncOwns(local,field),remoteOwns=syncOwns(remote,field);
+      if(!localOwns&&remoteOwns){
+        merged[field]=cloneSyncValue(remote[field]);
+        assignProvenanceField(merged,remote,field);
+        continue;
+      }
+      if(localOwns&&!remoteOwns){
+        restoreOmittedBaseFields(merged,base,[field]);
+        continue;
+      }
+      if(!localOwns&&!remoteOwns){
+        restoreOmittedBaseFields(merged,base,[field]);
+        continue;
+      }
+      if(syncValuesEqual(local[field],remote[field],contentHash))continue;
       conflicts[field]={
-        local:cloneSyncValue(local?.[field]),
-        remote:cloneSyncValue(remote?.[field]),
-        base:cloneSyncValue(base?.[field])
+        local:cloneSyncValue(local[field]),
+        remote:cloneSyncValue(remote[field]),
+        base:syncOwns(base,field)?cloneSyncValue(base[field]):undefined
       };
     }
   }
@@ -125,14 +309,16 @@ export function threeWayMergeRecords(base,local,remote,{contentHash,kind,setting
     const out={...(merged[bag]||{})};
     for(const field of new Set([...Object.keys(baseBag),...Object.keys(localBag),...Object.keys(remoteBag)])){
       if(conflicts[field])continue;
-      const localChanged=!syncValuesEqual(localBag[field],baseBag[field],contentHash);
-      const remoteChanged=!syncValuesEqual(remoteBag[field],baseBag[field],contentHash);
+      const localChanged=syncSideTouched(localBag,baseBag,field,contentHash);
+      const remoteChanged=syncSideTouched(remoteBag,baseBag,field,contentHash);
       if(remoteChanged&&!localChanged){
-        if(Object.prototype.hasOwnProperty.call(remoteBag,field))out[field]=remoteBag[field];
-        else delete out[field];
+        if(syncOwns(remoteBag,field))out[field]=remoteBag[field];
+        else if(syncOwns(baseBag,field)&&!syncOwns(out,field))out[field]=baseBag[field];
       }else if(localChanged){
-        if(Object.prototype.hasOwnProperty.call(localBag,field))out[field]=localBag[field];
-        else delete out[field];
+        if(syncOwns(localBag,field))out[field]=localBag[field];
+        else if(syncOwns(baseBag,field)&&!syncOwns(out,field))out[field]=baseBag[field];
+      }else if(syncOwns(baseBag,field)&&!syncOwns(out,field)){
+        out[field]=baseBag[field];
       }
     }
     if(Object.keys(out).length)merged[bag]=out;
@@ -446,12 +632,16 @@ export function mergeUnifiedDatabases(localDatabase,remoteDatabase,deps){
   const photoWinner=localPhotoRevision||remotePhotoRevision
     ?(localPhotoRevision>=remotePhotoRevision?localSettings:remoteSettings)
     :(remoteSettings.profilePhotoData&&!localSettings.profilePhotoData?remoteSettings:localSettings);
-  values[deps.APP_SETTINGS_KEY]={
+  const mergedSettings=sanitizeSyncedAppSettings({
     ...remoteSettings,
     ...localSettings,
     profilePhotoData:photoWinner.profilePhotoData||'',
-    profilePhotoUpdatedAt:photoWinner.profilePhotoUpdatedAt||''
-  };
+    profilePhotoUpdatedAt:photoWinner.profilePhotoUpdatedAt||'',
+    activityMeta:mergeActivityMetaBags(remoteSettings.activityMeta,localSettings.activityMeta),
+    timeGroups:mergeTimeGroupSettingsBags(remoteSettings.timeGroups,localSettings.timeGroups),
+    rosterPortal:mergeRosterPortalSettings(localSettings.rosterPortal,remoteSettings.rosterPortal)
+  });
+  values[deps.APP_SETTINGS_KEY]=mergedSettings;
   values[deps.TRIPS_KEY]=mergeSyncCollection('trips',local.values[deps.TRIPS_KEY]||[],remote.values[deps.TRIPS_KEY]||[],ledger,deps);
   values[deps.EXPIRY_KEY]=mergeSyncCollection('expiry',local.values[deps.EXPIRY_KEY]||[],remote.values[deps.EXPIRY_KEY]||[],ledger,deps);
   return deps.normalizeOperationalDatabase({
@@ -507,7 +697,7 @@ export function setReceived(db,key,value,deps){
     else obj[id]=value;
   }else if([deps.APP_SETTINGS_KEY,deps.PAY_SETTINGS_KEY].includes(kind)&&id==='settings'){
     if(value==null)delete db.values[kind];
-    else db.values[kind]=value;
+    else db.values[kind]=kind===deps.APP_SETTINGS_KEY?sanitizeSyncedAppSettings(value):value;
   }else{
     throw Error('Unknown remote record: '+key);
   }

@@ -13,12 +13,16 @@ import {
   findEquivalentActiveDelete,
   flushPendingLocals,
   isRecoverableTrash,
+  mergeActivityMetaBags,
+  mergeRosterPortalSettings,
   mergeSyncCollection,
   mergeSyncLedgers,
+  mergeTimeGroupSettingsBags,
   mergeUnifiedDatabases,
   reconcilePendingAfterRejoin,
   recordMap,
   rememberSyncBase,
+  sanitizeSyncedAppSettings,
   seedSyncBases,
   supportsFieldLevelMerge,
   threeWayMergeRecords,
@@ -28,6 +32,7 @@ import {
   wouldResurrectDeletedIdentity
 } from '../Common/modules/sync-engine.mjs';
 import {contentHash,storedHash} from '../Common/modules/record-digest.mjs';
+import {mergeActivityMeta,CUSTOM_ACTIVITY_SLOTS} from '../Common/modules/activity-menu.mjs';
 
 const KEYS={
   APP_SETTINGS_KEY:'app-settings',
@@ -340,4 +345,124 @@ test('SY-03 applyRejoinDeletions removes deleted identities from the live map',(
   const removed=applyRejoinDeletions(database,database.values[KEYS.SYNC_LEDGER_KEY],deps());
   assert.equal(removed.length,1);
   assert.equal(database.records.length,0);
+});
+
+test('SY-04 old client omit does not wipe unknown Entry fields',()=>{
+  const base={
+    id:'f1',remarks:'base',reliefPilot:'ALFA',custom1:30,approaches:[{type:'VIS',quantity:2}],
+    night:0,source:'manual',_syncRev:1,_updatedAt:'2026-12-01T10:00:00.000Z'
+  };
+  const local={...base,pax:10,_syncRev:2,_updatedAt:'2026-12-01T11:00:00.000Z'};
+  const remote={id:'f1',remarks:'base',pax:10,night:0,source:'manual',_syncRev:2,_updatedAt:'2026-12-01T11:30:00.000Z'};
+  const result=threeWayMergeRecords(base,local,remote,{contentHash,kind:'activity'});
+  assert.equal(result.ok,true);
+  assert.equal(result.merged.reliefPilot,'ALFA');
+  assert.equal(result.merged.custom1,30);
+  assert.equal(result.merged.approaches[0].type,'VIS');
+  assert.equal(result.merged.approaches[0].quantity,2);
+  assert.equal(result.merged.night,0);
+  assert.equal(result.merged.source,'manual');
+});
+
+test('SY-04 absent zero and manual stay distinct on merge',()=>{
+  const base={id:'f1',night:null,ifrTime:0,manualFields:{ifrTime:true},_syncRev:1,_updatedAt:'2026-12-01T10:00:00.000Z'};
+  const local={id:'f1',night:null,ifrTime:0,manualFields:{ifrTime:true},remarks:'x',_syncRev:2,_updatedAt:'2026-12-01T11:00:00.000Z'};
+  const remote={id:'f1',night:15,ifrTime:0,manualFields:{ifrTime:true},_syncRev:2,_updatedAt:'2026-12-01T11:30:00.000Z'};
+  const result=threeWayMergeRecords(base,local,remote,{contentHash,kind:'activity'});
+  assert.equal(result.merged.night,15);
+  assert.equal(result.merged.ifrTime,0);
+  assert.equal(result.merged.manualFields.ifrTime,true);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.merged,'night'),true);
+  assert.notEqual(result.merged.ifrTime,null);
+});
+
+test('SY-04 expiry keeps number property through field merge',()=>{
+  const base={id:'e1',name:'ATPL',number:'A-1',_syncRev:1,_updatedAt:'2026-12-01T10:00:00.000Z'};
+  const local={...base,remarks:'local',_syncRev:2,_updatedAt:'2026-12-01T11:00:00.000Z'};
+  const remote={id:'e1',name:'ATPL',remarks:'local',_syncRev:2,_updatedAt:'2026-12-01T11:30:00.000Z'};
+  const result=threeWayMergeRecords(base,local,remote,{contentHash,kind:'expiry'});
+  assert.equal(result.merged.number,'A-1');
+  assert.equal(contentHash({number:'A-1'}),contentHash({number:'A-1'}));
+});
+
+test('SY-04 settings sanitize strips secrets and keeps portal URL',()=>{
+  const clean=sanitizeSyncedAppSettings({
+    homeBase:'CMN',
+    password:'secret',
+    cookie:'a=b',
+    token:'tok',
+    providerCache:{x:1},
+    rosterPortal:{portals:{ETD:{url:'https://example.com/#/login',reviewed:true,password:'nope'}}}
+  });
+  assert.equal(clean.password,undefined);
+  assert.equal(clean.cookie,undefined);
+  assert.equal(clean.token,undefined);
+  assert.equal(clean.providerCache,undefined);
+  assert.equal(clean.rosterPortal.portals.ETD.url,'https://example.com/#/login');
+  assert.equal(clean.rosterPortal.portals.ETD.password,undefined);
+  // Removable: authoring save passes the desired map only (second arg empty).
+  const removed=mergeRosterPortalSettings({portals:{}},{});
+  assert.equal(removed.portals.ETD,undefined);
+  const kept=mergeRosterPortalSettings(
+    {portals:{ETD:{url:'https://example.com/#/login'}}},
+    {portals:{ETD:{url:'https://old.example/#/login'}}}
+  );
+  assert.equal(kept.portals.ETD.url,'https://example.com/#/login');
+});
+
+test('SY-04 Custom activity and time-group bags survive settings merge',()=>{
+  const meta=mergeActivityMeta({
+    Custom1:{label:'Training ferry',code:'TF',color:'#112233'},
+    Custom9:{label:'Future',code:'F9',color:'#abcdef'}
+  });
+  assert.deepEqual(CUSTOM_ACTIVITY_SLOTS,['Custom1','Custom2','Custom3','Custom4']);
+  assert.equal(meta.Custom1.label,'Training ferry');
+  assert.equal(meta.Custom1.code,'TF');
+  assert.equal(meta.Custom9.label,'Future');
+  const bags=mergeActivityMetaBags(
+    {Custom2:{label:'Remote',code:'R2',color:'#000000'}},
+    {Custom1:{label:'Local',code:'L1',color:'#ffffff'}}
+  );
+  assert.equal(bags.Custom1.label,'Local');
+  assert.equal(bags.Custom2.label,'Remote');
+  const times=mergeTimeGroupSettingsBags(
+    {custom1:{showTotal:true,showCard:false,autoSync:false,name:'Block copy'},mystery:{showTotal:true}},
+    {custom1:{showTotal:false,showCard:true,autoSync:false},pic:{showTotal:true,showCard:false,autoSync:false}}
+  );
+  assert.equal(times.custom1.name,'Block copy');
+  assert.equal(times.custom1.showCard,true);
+  assert.equal(times.mystery.showTotal,true);
+  const local=db({
+    values:{
+      [KEYS.APP_SETTINGS_KEY]:{
+        activityMeta:{Custom3:{label:'L',code:'L',color:'#111111'}},
+        timeGroups:{custom2:{showTotal:true,name:'Local TG'}},
+        rosterPortal:{portals:{UAE:{url:'https://uae.example/#/login'}}},
+        password:'no'
+      },
+      [KEYS.TRIPS_KEY]:[],
+      [KEYS.EXPIRY_KEY]:[]
+    }
+  });
+  const remote=db({
+    values:{
+      [KEYS.APP_SETTINGS_KEY]:{
+        activityMeta:{Custom4:{label:'R',code:'R',color:'#222222'}},
+        timeGroups:{custom3:{showTotal:true,name:'Remote TG'}},
+        rosterPortal:{portals:{ETD:{url:'https://etd.example/#/login'}}},
+        token:'no'
+      },
+      [KEYS.TRIPS_KEY]:[],
+      [KEYS.EXPIRY_KEY]:[]
+    }
+  });
+  const merged=mergeUnifiedDatabases(local,remote,deps());
+  const settings=merged.values[KEYS.APP_SETTINGS_KEY];
+  assert.equal(settings.password,undefined);
+  assert.equal(settings.token,undefined);
+  assert.equal(settings.activityMeta.Custom3.label,'L');
+  assert.equal(settings.activityMeta.Custom4.label,'R');
+  assert.equal(settings.timeGroups.custom2.name,'Local TG');
+  assert.equal(settings.timeGroups.custom3.name,'Remote TG');
+  assert.equal(settings.rosterPortal.portals.UAE.url,'https://uae.example/#/login');
 });
