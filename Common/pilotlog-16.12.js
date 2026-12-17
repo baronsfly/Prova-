@@ -26,6 +26,7 @@ import {createWriteCore} from './modules/write-core.mjs';
 import {DEFAULT_ROSTER_ADAPTER_KEY,createRegisteredRosterReader} from './modules/roster-reader-registry.mjs';
 import {createBundledRosterCatalog,findPortalByStartUrl} from './modules/roster-provider-catalog.mjs';
 import {selectRosterProfile,assertDeclarativeProfile} from './modules/roster-config-cache.mjs';
+import {assessProviderCapability,adminPanelStatus} from './modules/roster-provider-onboarding.mjs';
 import {createEasaExport} from './modules/easa-export.mjs';
 import {createLogTenSqlite} from './modules/logten-sqlite.mjs';
 import {createLogTenMigration} from './modules/logten-migration.mjs';
