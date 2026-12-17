@@ -3,7 +3,14 @@
  * Screens are read-only consumers; Payroll supplies money via stub/adapter.
  */
 
-import {normalizeLayoverSettings, layoverFormVisibility, applyLayoverSettingsToPayrollConfig} from './layover-settings.mjs';
+import {
+  normalizeLayoverSettings,
+  layoverFormVisibility,
+  applyLayoverSettingsToPayrollConfig,
+  hasExplicitDeductionBasis,
+  resolveLayoverDeductionBasis,
+  LAYOVER_DEDUCTION_BASES
+} from './layover-settings.mjs';
 import {computeLayoverQuantities, formatPayableText, formatDurationText} from './layover-quantities.mjs';
 import {
   isHistoricalLayover,
@@ -25,6 +32,9 @@ export {
   normalizeLayoverSettings,
   layoverFormVisibility,
   applyLayoverSettingsToPayrollConfig,
+  hasExplicitDeductionBasis,
+  resolveLayoverDeductionBasis,
+  LAYOVER_DEDUCTION_BASES,
   computeLayoverQuantities,
   formatPayableText,
   formatDurationText,
@@ -63,6 +73,11 @@ export function createLayoverEngine({
   dutyEndMs,
   creditMinutes,
   isFlight,
+  fundamentalMins,
+  scheduledBlockMinutes,
+  actualBlockMinutes,
+  airTimeMinutes,
+  dutyDurationMinutes,
   stamp
 } = {}){
   const helpers = {
@@ -73,7 +88,12 @@ export function createLayoverEngine({
     dutyStartMs,
     dutyEndMs,
     creditMinutes,
-    isFlight
+    isFlight,
+    fundamentalMins,
+    scheduledBlockMinutes,
+    actualBlockMinutes,
+    airTimeMinutes,
+    dutyDurationMinutes
   };
 
   function currentSettings(){

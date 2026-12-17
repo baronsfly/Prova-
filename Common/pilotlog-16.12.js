@@ -10,7 +10,8 @@ import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
 import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,payrollDisplayLines,offsetMonth,validateUniversalConfig,syncProgressiveTiersFromUpTo,payBasisPartForDuty,sumPayBasisParts} from './modules/universal-payroll.mjs';
 import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,ACTIVITY_RULES,DUTY_TYPE_ALIASES,canonicalDutyType as menuCanonicalDutyType,activityRule as menuActivityRule,inferGroundDutyType,migrateActivityFields,mergeActivityMeta,activityDisplayLabel,groundSubtypeDisplayLabel,isAbsenceType} from './modules/activity-menu.mjs';
-import {createLayoverEngine,normalizeLayoverSettings,layoverFormVisibility,applyLayoverSettingsToPayrollConfig,mainLayoverCard,detailsLayoverView,includedEntriesView,pdfLayoverRows,formatDurationText,formatPayableText} from './modules/layover-engine.mjs';
+import {createLayoverEngine,normalizeLayoverSettings,layoverFormVisibility,applyLayoverSettingsToPayrollConfig,hasExplicitDeductionBasis,resolveLayoverDeductionBasis,LAYOVER_DEDUCTION_BASES,mainLayoverCard,detailsLayoverView,includedEntriesView,pdfLayoverRows,formatDurationText,formatPayableText} from './modules/layover-engine.mjs';
+import {assignActivityCredit,creditHoursSettingsFrom,creditWindowRejection,standbyKindFromEntry,hasConfiguredCreditBasis,evaluateCreditComponents,companyNightWindows} from './modules/activity-credit-assign.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
 import {createRosterPlanning} from './modules/roster-planning.mjs';
 import {createOperationalPersist,emptyOperationalDatabase,isOperationalDatabase,createDatabaseAdapter,createDatabaseValues} from './modules/operational-persist.mjs';
@@ -73,7 +74,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.36';
+const APP_VERSION='18.37';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -577,7 +578,7 @@ function entryBlockMins(entry){
 function calculatedTimeGroupValue(entry,key,allEntries=null){return activityEngine.calculatedTimeGroupValue(entry,key,allEntries)}
 function timeGroupFinalValue(entry,key,allEntries=null){return activityEngine.timeGroupFinalValue(entry,key,allEntries)}
 
-const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{},airportFormat:'IATA',dutyTiming:emptyDutyTiming(),showLayoversOnCalendar:true};
+const APP_DEFAULTS={homeBase:'CMN',flightPrefix:'MAC',aircraftPrefix:'CN-NM',profileName:'',profileRole:'Captain',profilePhotoData:'',profilePhotoUpdatedAt:'',nightStart:'18:00',nightEnd:'05:00',nightPremiumPct:50,currency:'MAD',currency2:'',payrollRegime:'IBC',macDependents:0,timeGroups:{},activityMeta:{},airportFormat:'IATA',dutyTiming:emptyDutyTiming(),showLayoversOnCalendar:true,creditHours:{}};
 function appSettings(){return {...APP_DEFAULTS,...loadObject(APP_SETTINGS_KEY,{}),dutyTiming:normalizeDutyTiming({...emptyDutyTiming(),...(loadObject(APP_SETTINGS_KEY,{}).dutyTiming||{})}),airportFormat:normalizeAirportFormat(loadObject(APP_SETTINGS_KEY,{}).airportFormat||APP_DEFAULTS.airportFormat)}}
 function configuredHomeBase(){return upper(databaseValue(APP_SETTINGS_KEY,{}).homeBase)}
 function reportBeforeMins(dutyType){return dutyReportBefore(dutyType,appSettings())}
@@ -823,6 +824,109 @@ activityEngine=createActivityEngine({
 function creditMinsForEntry(f,allEntries=null){return activityEngine.creditMinsForEntry(f,allEntries)}
 function calculateActivityMetrics(f,allEntries=null){return activityEngine.calculateActivityMetrics(f,allEntries)}
 function fundamentalMins(entry,name){return activityEngine.fundamentalMins(entry,name)}
+function creditHoursSettings(){return creditHoursSettingsFrom(appSettings().creditHours)}
+function creditAssignDeps(){
+  return {
+    timeSpanMins,
+    canonicalDutyType,
+    groundSubtype:groundDutySubtype,
+    airportCountry:code=>airportIndex[upper(code)]?.country||'',
+    homeBase:configuredHomeBase(),
+    fundamentalMins
+  };
+}
+function creditWriteProtected(row){
+  if(!row)return true;
+  if(row.manualFields?.credit===true)return true;
+  if(String(row.fieldSources?.credit||'').toLowerCase()==='manual')return true;
+  if(row.creditImported===true)return true;
+  if(row.source==='logten')return true;
+  if(String(row.fieldSources?.credit||'').toLowerCase()==='logten')return true;
+  if(isAbsenceType(row.dutyType))return true;
+  return false;
+}
+/** Apply Credit Hours Settings on Entry write only — never from Settings save alone. */
+function applyAutomaticCredit(row){
+  if(creditWriteProtected(row))return row;
+  const cfg=creditHoursSettings();
+  if(!hasConfiguredCreditBasis(row,cfg,creditAssignDeps()))return row;
+  const decision=assignActivityCredit(row,cfg,creditAssignDeps());
+  if(decision.action==='reject')return {...row,_creditReject:decision.message};
+  if(decision.action!=='set')return row;
+  const multi=evaluateCreditComponents(row,cfg,creditAssignDeps());
+  const fieldSources={...(row.fieldSources||{}),credit:'calculated'};
+  const timeOverrides={...(row.timeOverrides||{})};
+  delete timeOverrides.credit;
+  const next={...row,credit:decision.minutes,fieldSources,timeOverrides};
+  if(multi.action==='ok'&&multi.components?.length)next.creditComponents=multi.components;
+  return next;
+}
+function rejectUnacceptedCredit(row){
+  if(!row?._creditReject)return false;
+  const message=row._creditReject;
+  delete row._creditReject;
+  if($('entryLockStatus'))$('entryLockStatus').textContent=message;
+  alert(message);
+  return true;
+}
+function renderCreditHoursForm(){
+  const cfg=creditHoursSettings();
+  const night=cfg.companyNight||{};
+  const set=(id,value)=>{const el=$(id);if(el)el.value=value??''};
+  const check=(id,value)=>{const el=$(id);if(el)el.checked=!!value};
+  set('chFlightBasis',cfg.flight.basis);check('chFlightRounding',cfg.flight.rounding);set('chFlightDirection',cfg.flight.direction);set('chFlightMinutes',cfg.flight.minutes);
+  check('chAdditional',night.enabled);set('chAdditionalPercent',night.percent);set('chAdditionalScope',night.scope);set('chAdditionalCountries',night.countries);set('chAdditionalAirports',night.airports);set('chAdditionalFrom',night.from);set('chAdditionalUntil',night.to);set('chNightTz',night.tzRef||'utcOffset');set('chNightUtc',night.utcOffset||0);set('chNightRule',night.applicationRule||'');check('chNightReturn',night.includeReturnSector);
+  const roles=$('chSimulatorRoles');
+  const trainerOn=!!(payrollDraft||universalConfig()).profile?.functions?.training;
+  const simRoles=trainerOn?['pilot','instructor','examiner']:['pilot'];
+  if(roles&&!roles.dataset.built){
+    roles.innerHTML=['pilot','instructor','examiner'].map(role=>`<div data-sim-role="${role}"><b>${role==='pilot'?'Trainee (Pilot)':role[0].toUpperCase()+role.slice(1)}</b><label>Calculation Basis<select id="chSimBasis-${role}"><option value="">Choose basis</option><option value="scheduled">Scheduled Duration</option><option value="actual">Actual Duration</option><option value="fixed">Fixed Credit</option></select></label><label>Fixed Credit (HH:MM)<input id="chSimFixed-${role}" placeholder="0:00"></label></div>`).join('');
+    roles.dataset.built='1';
+  }
+  for(const role of ['pilot','instructor','examiner']){
+    const box=roles?.querySelector(`[data-sim-role="${role}"]`);
+    if(box)box.classList.toggle('hidden',!simRoles.includes(role));
+    set(`chSimBasis-${role}`,cfg.simulator[role].basis);set(`chSimFixed-${role}`,cfg.simulator[role].fixed);
+  }
+  set('chPositionBasis',cfg.positioning.basis);check('chPositionRounding',cfg.positioning.rounding);set('chPositionDirection',cfg.positioning.direction);set('chPositionMinutes',cfg.positioning.minutes);set('chPositionFixed',cfg.positioning.fixed);
+  const dutyEditor=(hostId,label,box)=>{
+    const host=$(hostId);if(!host)return;
+    if(!host.dataset.built){
+      const prefix=hostId.replace(/\W/g,'');
+      host.innerHTML=`<b>${label}</b><label>Calculation Basis<select id="${prefix}-basis"><option value="">Choose basis</option><option value="duration">Standby Duration</option><option value="percentage">Percentage of Standby Duration</option><option value="fixed">Fixed Credit</option></select></label><label>Credit Percentage<input id="${prefix}-percent" type="number" min="0" step="0.01"></label><label>Credit per Standby (HH:MM)<input id="${prefix}-fixed" placeholder="0:00"></label>`;
+      host.dataset.built='1';
+    }
+    const prefix=hostId.replace(/\W/g,'');
+    set(`${prefix}-basis`,box?.basis||'');set(`${prefix}-percent`,box?.percent||'');set(`${prefix}-fixed`,box?.fixed||'');
+  };
+  dutyEditor('chStandbyHome','Home Standby',cfg.standby.home);dutyEditor('chStandbyAirport','Airport Standby',cfg.standby.airport);
+  const ground=$('chGroundDuties');
+  if(ground&&!ground.dataset.built){
+    ground.innerHTML=GROUND_DUTY_SUBTYPES.map(name=>{const id=name.replace(/\s+/g,'');return `<div><b>${name}</b><label>Calculation Basis<select id="chGroundBasis-${id}"><option value="">Choose basis</option><option value="duration">Duty Duration</option><option value="percentage">Percentage of Duty Duration</option><option value="fixed">Fixed Credit</option></select></label><label>Credit Percentage<input id="chGroundPercent-${id}" type="number" min="0" step="0.01"></label><label>Credit per Duty (HH:MM)<input id="chGroundFixed-${id}" placeholder="0:00"></label></div>`}).join('');
+    ground.dataset.built='1';
+  }
+  for(const name of GROUND_DUTY_SUBTYPES){const id=name.replace(/\s+/g,'');set(`chGroundBasis-${id}`,cfg.ground[name]?.basis||'');set(`chGroundPercent-${id}`,cfg.ground[name]?.percent||'');set(`chGroundFixed-${id}`,cfg.ground[name]?.fixed||'')}
+  const show=(id,on)=>{const el=$(id);if(el)el.classList.toggle('hidden',!on)};
+  show('chFlightRoundingFields',$('chFlightRounding')?.checked);
+  show('chAdditionalFields',$('chAdditional')?.checked);
+}
+function creditHoursFromForm(){
+  const value=id=>$(id)?.value??'';
+  const on=id=>!!$(id)?.checked;
+  const role=name=>({basis:value(`chSimBasis-${name}`),fixed:value(`chSimFixed-${name}`)});
+  const ground={};
+  for(const name of GROUND_DUTY_SUBTYPES){const id=name.replace(/\s+/g,'');ground[name]={basis:value(`chGroundBasis-${id}`),percent:value(`chGroundPercent-${id}`),fixed:value(`chGroundFixed-${id}`)}}
+  const box=id=>({basis:value(`${id}-basis`),percent:value(`${id}-percent`),fixed:value(`${id}-fixed`)});
+  return creditHoursSettingsFrom({
+    flight:{basis:value('chFlightBasis'),rounding:on('chFlightRounding'),direction:value('chFlightDirection'),minutes:value('chFlightMinutes')},
+    companyNight:{enabled:on('chAdditional'),percent:value('chAdditionalPercent'),scope:value('chAdditionalScope'),countries:value('chAdditionalCountries'),airports:value('chAdditionalAirports'),from:value('chAdditionalFrom'),to:value('chAdditionalUntil'),tzRef:value('chNightTz'),utcOffset:value('chNightUtc'),applicationRule:value('chNightRule'),includeReturnSector:on('chNightReturn')},
+    simulator:{pilot:role('pilot'),instructor:role('instructor'),examiner:role('examiner')},
+    positioning:{basis:value('chPositionBasis'),rounding:on('chPositionRounding'),direction:value('chPositionDirection'),minutes:value('chPositionMinutes'),fixed:value('chPositionFixed')},
+    standby:{home:box('chStandbyHome'),airport:box('chStandbyAirport')},
+    ground,
+    creditRules:creditHoursSettings().creditRules||[]
+  });
+}
 function airTimeMins(f){return activityEngine.airTimeMins(f)}
 function groundTimeMins(f){return activityEngine.groundTimeMins(f)}
 function formRoleValue(existing={}){
@@ -1057,6 +1161,11 @@ function calcEntry(){
     if(alwaysCalculated.has(key)||settings[key]?.autoSync===true){
       if(key==='simulatorTime'&&input.simulatorTimeImported===true&&el.value&&settings.simulatorTime.autoSync!==true)return;
       if(key==='credit'&&dutyType==='Simulator'&&!userIsSimTrainer(input)&&!input.creditImported&&!entryFieldIsSource(input,'credit')&&!entryManualField(input,'credit')){el.value='';return}
+      if(key==='credit'&&hasConfiguredCreditBasis(input,creditHoursSettings(),creditAssignDeps())){
+        const decision=assignActivityCredit({...input,manualFields:{...input.manualFields,credit:false},fieldSources:{...input.fieldSources,credit:''}},creditHoursSettings(),creditAssignDeps());
+        if(decision.action==='set'){setDurationPicker(el,decision.minutes);formFieldSources.credit='calculated';return}
+        if(decision.action==='reject'){return}
+      }
       if(key==='credit'&&dutyType==='Ground Duty'&&!entryManualField(input,'credit')&&!entryFieldIsSource(input,'credit')&&!input.creditImported){
         const trainer=upper($('trainerTypeInput')?.value||'');
         setDurationPicker(el,trainer==='TNE'?0:trainer==='GI'||trainer==='SOD'||upper(input.courseType)==='SOD'?Math.round(paySettings().groundCredit*60):null);
@@ -1567,6 +1676,11 @@ const LayoverEngine=createLayoverEngine({
   },
   creditMinutes:entry=>creditMinsForEntry(entry),
   isFlight,
+  fundamentalMins,
+  scheduledBlockMinutes:entry=>fundamentalMins(entry,'schedBlock'),
+  actualBlockMinutes:entry=>fundamentalMins(entry,'block'),
+  airTimeMinutes:entry=>fundamentalMins(entry,'airTime'),
+  dutyDurationMinutes:entry=>fundamentalMins(entry,'dutyDuration'),
   stamp
 });
 const calculateTripMetrics=(start,end,flags)=>LayoverEngine.calculateTripMetrics(start,end,flags);
@@ -3120,6 +3234,8 @@ function parkPayrollStepFields(){
   if(profile&&profilePark&&profile.parentElement!==profilePark)profilePark.appendChild(profile);
   const night=$('payNightFields'),nightPark=$('payNightPark');
   if(night&&nightPark&&night.parentElement!==nightPark)nightPark.appendChild(night);
+  const credit=$('creditHoursForm'),creditPark=$('payCreditPark');
+  if(credit&&creditPark&&credit.parentElement!==creditPark)creditPark.appendChild(credit);
 }
 function renderPayrollConfigurator(){
   const box=$('payrollConfigurator');if(!box)return;
@@ -3179,7 +3295,7 @@ function renderPayrollConfigurator(){
   if(step.id==='activity'){
     const timeBasis=`${cfg.variable.time.enabled?`<label>Time Basis<select data-pay-path="variable.time.basis">${TIME_BASES.map(item=>`<option value="${item.id}"${cfg.variable.time.basis===item.id?' selected':''}>${item.label}</option>`).join('')}</select></label>`:''}`;
     const distanceBasis=`${cfg.variable.distance.enabled?`<label>Distance Basis<select data-pay-path="variable.distance.basis">${DISTANCE_BASES.map(item=>`<option value="${item.id}"${cfg.variable.distance.basis===item.id?' selected':''}>${item.label}</option>`).join('')}</select></label><label>Distance unit<select data-pay-path="distanceUnit"><option value="NM"${cfg.distanceUnit!=='KM'?' selected':''}>NM</option><option value="KM"${cfg.distanceUnit==='KM'?' selected':''}>KM</option></select></label><p class="hint">Manual route override always wins. Published missing → Great Circle is proposed for confirmation, not treated as contractual.</p>`:''}`;
-    body=`<p class="hint">Time Based / Distance Based / Sector Based Pay are independent. Progressive tiers use Up to; last band may be Unlimited. Annual period is visible but not settled until §21.</p><div class="pay-fixed-row">${check('variable.time.enabled','Time Based Pay',cfg.variable.time.enabled)}</div>${timeBasis}${tierEditor('time',cfg.variable.time,'h')}<div class="pay-fixed-row">${check('variable.distance.enabled','Distance Based Pay',cfg.variable.distance.enabled)}</div>${distanceBasis}${tierEditor('distance',cfg.variable.distance,cfg.distanceUnit==='KM'?'km':'NM')}<div class="pay-fixed-row">${check('variable.sector.enabled','Sector Based Pay',cfg.variable.sector.enabled)}</div>${tierEditor('sector',cfg.variable.sector,'sectors')}<div class="pay-fixed-row">${check('guaranteed.enabled','Guaranteed credit',cfg.guaranteed.enabled)}</div>${cfg.guaranteed.enabled?`<p class="hint">Duty Rig, Trip Rig and Daily Minimum stay separate. Live duty/trip units come from Core sessions and Layovers.</p><div class="pay-fixed-row">${check('guaranteed.dutyRig','Duty Rig',cfg.guaranteed.dutyRig)}${num('guaranteed.dutyRatio','Duty ratio',cfg.guaranteed.dutyRatio)}</div><div class="pay-fixed-row">${check('guaranteed.tripRig','Trip Rig',cfg.guaranteed.tripRig)}${num('guaranteed.tripRatio','Trip ratio',cfg.guaranteed.tripRatio)}</div><div class="pay-fixed-row">${check('guaranteed.dailyMinimum','Daily Minimum',cfg.guaranteed.dailyMinimum)}${num('guaranteed.dailyMinutes','Minutes',cfg.guaranteed.dailyMinutes)}</div><label>Result<select data-pay-path="guaranteed.mode"><option value="minimum"${cfg.guaranteed.mode!=='additional'?' selected':''}>Minimum guaranteed</option><option value="additional"${cfg.guaranteed.mode==='additional'?' selected':''}>Additional credit</option></select></label><label>Perimeter<select data-pay-path="guaranteed.perimeter"><option value="month"${cfg.guaranteed.perimeter!=='duty'&&cfg.guaranteed.perimeter!=='trip'?' selected':''}>Month</option><option value="duty"${cfg.guaranteed.perimeter==='duty'?' selected':''}>Duty</option><option value="trip"${cfg.guaranteed.perimeter==='trip'?' selected':''}>Trip</option></select></label>`:''}`;
+    body=`<div id="payCreditSlot"></div><p class="hint">Time Based / Distance Based / Sector Based Pay are independent. Progressive tiers use Up to; last band may be Unlimited. Annual period is visible but not settled until §21. Credit Hours Settings write on Entry edit only — never mass-rewrite saved Entries.</p><div class="pay-fixed-row">${check('variable.time.enabled','Time Based Pay',cfg.variable.time.enabled)}</div>${timeBasis}${tierEditor('time',cfg.variable.time,'h')}<div class="pay-fixed-row">${check('variable.distance.enabled','Distance Based Pay',cfg.variable.distance.enabled)}</div>${distanceBasis}${tierEditor('distance',cfg.variable.distance,cfg.distanceUnit==='KM'?'km':'NM')}<div class="pay-fixed-row">${check('variable.sector.enabled','Sector Based Pay',cfg.variable.sector.enabled)}</div>${tierEditor('sector',cfg.variable.sector,'sectors')}<div class="pay-fixed-row">${check('guaranteed.enabled','Guaranteed credit',cfg.guaranteed.enabled)}</div>${cfg.guaranteed.enabled?`<p class="hint">Duty Rig, Trip Rig and Daily Minimum stay separate. Live duty/trip units come from Core sessions and Layovers.</p><div class="pay-fixed-row">${check('guaranteed.dutyRig','Duty Rig',cfg.guaranteed.dutyRig)}${num('guaranteed.dutyRatio','Duty ratio',cfg.guaranteed.dutyRatio)}</div><div class="pay-fixed-row">${check('guaranteed.tripRig','Trip Rig',cfg.guaranteed.tripRig)}${num('guaranteed.tripRatio','Trip ratio',cfg.guaranteed.tripRatio)}</div><div class="pay-fixed-row">${check('guaranteed.dailyMinimum','Daily Minimum',cfg.guaranteed.dailyMinimum)}${num('guaranteed.dailyMinutes','Minutes',cfg.guaranteed.dailyMinutes)}</div><label>Result<select data-pay-path="guaranteed.mode"><option value="minimum"${cfg.guaranteed.mode!=='additional'?' selected':''}>Minimum guaranteed</option><option value="additional"${cfg.guaranteed.mode==='additional'?' selected':''}>Additional credit</option></select></label><label>Perimeter<select data-pay-path="guaranteed.perimeter"><option value="month"${cfg.guaranteed.perimeter!=='duty'&&cfg.guaranteed.perimeter!=='trip'?' selected':''}>Month</option><option value="duty"${cfg.guaranteed.perimeter==='duty'?' selected':''}>Duty</option><option value="trip"${cfg.guaranteed.perimeter==='trip'?' selected':''}>Trip</option></select></label>`:''}`;
   }
   if(step.id==='functions'){
     const remBases=[['perHour','Per Hour'],['perSector','Per Sector'],['perSession','Per Session'],['perDay','Per Day'],['perDuty','Per Duty']];
@@ -3239,7 +3355,19 @@ function renderPayrollConfigurator(){
         ${paidBy==='days'?`<label>Day basis<select data-pay-path="layover.components.tripDays.basis" data-pay-reveal><option value="calendar"${lay.dayBasis!=='hours24'?' selected':''}>Calendar Days</option><option value="hours24"${lay.dayBasis==='hours24'?' selected':''}>By 24 Hours</option></select></label>`:''}
         ${paidBy==='nights'?`<div class="pay-fixed-row"><label>Night window start<input data-pay-path="layover.components.nights.start" type="time" value="${esc(lay.nightWindow.start)}"></label><label>Night window end<input data-pay-path="layover.components.nights.end" type="time" value="${esc(lay.nightWindow.end)}"></label></div>`:''}
         <label>UTC offset (hours)<input data-pay-path="layover.utcOffsetHours" type="number" min="-12" max="12" step="1" value="${lay.utcOffsetHours}"></label>
-        ${paidBy==='hours'?`<fieldset><legend>Deduct from Total Duration</legend><div class="payroll-checks">${check('layover.deductions.credit','Credit Time',!!(cfg.layover.deductions.credit||cfg.layover.deductions.positioning))}${check('layover.deductions.flightTime','Flight Time',cfg.layover.deductions.flightTime)}${check('layover.deductions.dutyTime','Duty Time',cfg.layover.deductions.dutyTime)}</div></fieldset>`:''}
+        ${paidBy==='hours'?`<fieldset><legend>Deduct from Total Duration</legend>
+          <label>Deduction basis<select data-pay-path="layover.deductionBasis" data-pay-reveal>
+            <option value=""${!lay.deductionBasis?' selected':''}>Choose basis</option>
+            <option value="dutyDuration"${lay.deductionBasis==='dutyDuration'?' selected':''}>Duty Duration</option>
+            <option value="scheduledBlock"${lay.deductionBasis==='scheduledBlock'?' selected':''}>Scheduled Block</option>
+            <option value="actualBlock"${lay.deductionBasis==='actualBlock'?' selected':''}>Actual Block</option>
+            <option value="airTime"${lay.deductionBasis==='airTime'?' selected':''}>Air Time</option>
+          </select></label>
+          ${!lay.deductionBasis&&(lay.deduct.credit||lay.deduct.flight||lay.deduct.duty)?'<p class="hint">Previous multi-basis deductions are inactive until one basis is chosen. No automatic conversion.</p>':''}
+          ${lay.deductionBasis?`<label class="check-option"><input type="checkbox" data-pay-path="layover.deductionRounding.enabled" data-pay-reveal ${lay.deductionRounding?.enabled?'checked':''}> Rounding</label>
+          ${lay.deductionRounding?.enabled?`<label>Direction<select data-pay-path="layover.deductionRounding.direction"><option value="">Choose</option><option value="up"${lay.deductionRounding.direction==='up'?' selected':''}>Up</option><option value="down"${lay.deductionRounding.direction==='down'?' selected':''}>Down</option></select></label>
+          <label>Minutes<input data-pay-path="layover.deductionRounding.minutes" type="number" min="1" step="1" value="${esc(lay.deductionRounding.minutes??'')}"></label>`:''}`:''}
+        </fieldset>`:''}
         <div class="pay-block">${check('layover.components.offDaysAway.enabled','OFF Allowance',cfg.layover.components.offDaysAway.enabled)}${cfg.layover.components.offDaysAway.enabled?num('layover.components.offDaysAway.rate','Amount',cfg.layover.components.offDaysAway.rate):''}</div>
         <div class="pay-block">${check('layover.holidayAllowance.enabled','Holiday Allowance',!!cfg.layover.holidayAllowance?.enabled)}${cfg.layover.holidayAllowance?.enabled?num('layover.holidayAllowance.amount','Amount',cfg.layover.holidayAllowance.amount):''}</div>
         <div class="pay-block">${check('layover.components.perTrip.enabled','Paid per Trip',cfg.layover.components.perTrip.enabled)}${cfg.layover.components.perTrip.enabled?num('layover.components.perTrip.rate','Amount',cfg.layover.components.perTrip.rate):''}</div>
@@ -3270,6 +3398,9 @@ function mountPayrollStepFields(stepId){
   if(profile&&profileSlot&&profile.parentElement!==profileSlot)profileSlot.appendChild(profile);
   const night=$('payNightFields'),nightSlot=stepId==='functions'?$('payNightSlot'):$('payNightPark');
   if(night&&nightSlot&&night.parentElement!==nightSlot)nightSlot.appendChild(night);
+  const credit=$('creditHoursForm'),creditSlot=stepId==='activity'?$('payCreditSlot'):$('payCreditPark');
+  if(credit&&creditSlot&&credit.parentElement!==creditSlot)creditSlot.appendChild(credit);
+  if(stepId==='activity')renderCreditHoursForm();
   $('setCurrency2')?.classList.toggle('hidden',!(payrollDraft||universalConfig()).profile.secondCurrency);
 }
 function setPayPath(root,path,value){
@@ -3333,10 +3464,17 @@ function capturePayrollDraft(){
       utcOffsetHours:cfg.layover.utcOffsetHours,
       rate:rateBox?.rate??current.rate,
       currency:cfg.currency,
+      deductionBasis:cfg.layover.deductionBasis??current.deductionBasis,
+      deductionRounding:{
+        enabled:!!(cfg.layover.deductionRounding?.enabled??current.deductionRounding?.enabled),
+        direction:cfg.layover.deductionRounding?.direction??current.deductionRounding?.direction??'',
+        minutes:cfg.layover.deductionRounding?.minutes??current.deductionRounding?.minutes??''
+      },
+      // Preserve legacy multi flags as stored — never auto-migrate into deductionBasis.
       deduct:{
-        credit:!!(cfg.layover.deductions?.credit||cfg.layover.deductions?.positioning),
-        flight:!!cfg.layover.deductions?.flightTime,
-        duty:!!cfg.layover.deductions?.dutyTime
+        credit:!!(cfg.layover.deductions?.credit||cfg.layover.deductions?.positioning||current.deduct.credit),
+        flight:!!(cfg.layover.deductions?.flightTime||current.deduct.flight),
+        duty:!!(cfg.layover.deductions?.dutyTime||current.deduct.duty)
       },
       offAllowance:{enabled:!!cfg.layover.components?.offDaysAway?.enabled,amount:cfg.layover.components?.offDaysAway?.rate},
       holidayAllowance:{enabled:!!cfg.layover.holidayAllowance?.enabled,amount:cfg.layover.holidayAllowance?.amount},
@@ -5669,6 +5807,10 @@ const PilotLogEngine=Object.freeze({
   fundamental:(entry,name)=>fundamentalMins(entry,name),
   distance:resolveDistance,
   credit:(entry,context=null)=>creditMinsForEntry(entry,context),
+  creditAssign:(entry,settings=null)=>assignActivityCredit(entry,settings??creditHoursSettings(),creditAssignDeps()),
+  creditComponents:(entry,settings=null)=>evaluateCreditComponents(entry,settings??creditHoursSettings(),creditAssignDeps()),
+  companyNightWindows:(settings=null)=>companyNightWindows(settings??creditHoursSettings()),
+  layoverDeductionBasis:()=>resolveLayoverDeductionBasis(engineLayoverConfig()),
   dutySessions:(entries=null)=>buildDutySessions(entries||entryActivityRows()),
   operationalMonth:month=>operationalEntriesForMonth(month),
   operationalTrips:()=>operationalEntriesForTrips(),
@@ -6193,7 +6335,7 @@ function collectEntry(lockedOverride=null){
   Object.keys(manualFields).forEach(k=>{if(manualFields[k]===true)fieldSources[k]='manual'});Object.keys(timeOverrides).forEach(k=>{if(timeOverrides[k]===true&&fieldSources[k]!=='entry-default')fieldSources[k]='manual'});
   if(!timeOverrides.onDuty&&$('onDuty').value)fieldSources.onDuty=existing?.fieldSources?.onDuty||(($('schedOut').value&&$('onDuty').value===shiftTime($('schedOut').value,-reportBeforeMins(dutyType)))?'calculated':fieldSources.onDuty||'source');
   if(!timeOverrides.offDuty&&$('offDuty').value)fieldSources.offDuty=existing?.fieldSources?.offDuty||(($('schedIn').value&&$('offDuty').value===shiftTime($('schedIn').value,checkoutAfterMins(dutyType)))?'calculated':fieldSources.offDuty||'source');
-  return stamp(applyDutyToEntry({
+  const drafted=stamp(applyDutyToEntry({
     ...existing,...timeValues,
     id,dutyType,date:$('date').value,flightNo:flight?composeFlightNo($('flightNo').value):existing?.flightNo||'',
     reg:sim?upper($('reg').value):composeAircraftId($('reg').value),type:upper($('type').value),variant:upper($('variant')?.value||''),location:flight?'':existing?.location||'',
@@ -6212,6 +6354,8 @@ function collectEntry(lockedOverride=null){
     recordKind:'activity',activityCategory:'OPERATIONAL',activityStatus:ACTIVITY_STATUS.COMPLETED,
     completedAt:existing?.completedAt||new Date().toISOString()
   }));
+  // MC-01 Fase 3: Credit Hours / Company Night apply on Entry write event only.
+  return applyAutomaticCredit(drafted);
 }
 const ROSTER_ALARM_KEY='nexa_roster_alarm_plan_v1';
 const ROSTER_PORTAL_COMPANY_KEY='nexa_roster_portal_company_v1';
@@ -6487,7 +6631,9 @@ function persistEntry(lockIt=false){
   const id=$('editId').value,fs=entryActivityRows(),existing=id?fs.find(x=>x.id===id):null,rosterEdit=!!(existing&&entryRosterActivityContext?.id===existing.id&&rosterCanEditLockedActivity(existing));
   if(existing?.locked&&!lockIt&&!rosterEdit){alert('This entry is locked. Unlock it before editing.');return false}
   if(existing&&existing.activityStatus!=='DRAFT'&&!lockIt&&!formUserEdited)return existing;
-  const f=collectEntry(lockIt?true:(rosterEdit?null:false)),saved=upsertCoreActivity(f);rememberEquipment(saved);$('editId').value=saved.id;markCloudEdited('activities',saved,lockIt?'lock':(existing?'edit':'create'));
+  const f=collectEntry(lockIt?true:(rosterEdit?null:false));
+  if(rejectUnacceptedCredit(f))return false;
+  const saved=upsertCoreActivity(f);rememberEquipment(saved);$('editId').value=saved.id;markCloudEdited('activities',saved,lockIt?'lock':(existing?'edit':'create'));
   reconcileAllDuties();refreshEntrySuggestions();saveEntryDraft();scheduleAutoSync(lockIt?'lock-entry':'save-entry');return saved;
 }
 
@@ -7052,7 +7198,13 @@ document.addEventListener('DOMContentLoaded',async()=>{
     saveMonthExtras(month,{...ex,validated:null,validationUpdatedAt:new Date().toISOString()});
     await persistCoreActivities();scheduleAutoSync('payroll-unlocked');await renderPayroll();
   });
-  $('paySettingsForm').addEventListener('submit',e=>{e.preventDefault();if($('setNightStart').value===$('setNightEnd').value)return alert('Night start and end must differ.');capturePayrollDraft();const currency=upper($('setCurrency')?.value||payrollDraft.currency||'MAD');const currency2=payrollDraft.profile.secondCurrency?upper($('setCurrency2')?.value||''):'';payrollDraft.currency=ISO_CURRENCIES.includes(currency)?currency:'MAD';payrollDraft.currency2=ISO_CURRENCIES.includes(currency2)?currency2:'';const validation=validateUniversalConfig(payrollDraft);const blocking=validation.errors.filter(msg=>/must|overlaps|finite|0–100/.test(msg));if(blocking.length)return alert(blocking.join('\n'));saveAppSettings({currency2:payrollDraft.currency2,homeBase:upper($('setHomeBase').value),flightPrefix:cleanPrefix($('setFlightPrefix').value)||'MAC',aircraftPrefix:cleanPrefix($('setAircraftPrefix').value)||'CN-NM',currency:payrollDraft.currency,nightStart:$('setNightStart').value,nightEnd:$('setNightEnd').value,nightPremiumPct:Number($('setNightPremiumPct').value)});saveUniversalConfig(payrollDraft);applyPayrollEntryFields();updatePrefixUI();renderPayroll();scheduleAutoSync('payroll-settings');alert(validation.errors.length?`Payroll saved.\nNotes: ${validation.errors.join(' · ')}`:'Payroll saved.')});
+  $('paySettingsForm').addEventListener('submit',e=>{e.preventDefault();if($('setNightStart').value===$('setNightEnd').value)return alert('Night start and end must differ.');capturePayrollDraft();const currency=upper($('setCurrency')?.value||payrollDraft.currency||'MAD');const currency2=payrollDraft.profile.secondCurrency?upper($('setCurrency2')?.value||''):'';payrollDraft.currency=ISO_CURRENCIES.includes(currency)?currency:'MAD';payrollDraft.currency2=ISO_CURRENCIES.includes(currency2)?currency2:'';const creditHours=$('creditHoursForm')?creditHoursFromForm():creditHoursSettings();const rejection=creditWindowRejection(creditHours);if(rejection)return alert(rejection);const validation=validateUniversalConfig(payrollDraft);const blocking=validation.errors.filter(msg=>/must|overlaps|finite|0–100/.test(msg));if(blocking.length)return alert(blocking.join('\n'));
+    // MC-01 §0.7 / Fase 3: Settings save stores creditHours only — never mass-rewrite Entry Credit Hours.
+    saveAppSettings({currency2:payrollDraft.currency2,homeBase:upper($('setHomeBase').value),flightPrefix:cleanPrefix($('setFlightPrefix').value)||'MAC',aircraftPrefix:cleanPrefix($('setAircraftPrefix').value)||'CN-NM',currency:payrollDraft.currency,nightStart:$('setNightStart').value,nightEnd:$('setNightEnd').value,nightPremiumPct:Number($('setNightPremiumPct').value),creditHours});saveUniversalConfig(payrollDraft);applyPayrollEntryFields();updatePrefixUI();renderPayroll();scheduleAutoSync('payroll-settings');alert(validation.errors.length?`Payroll saved.\nNotes: ${validation.errors.join(' · ')}`:'Payroll saved.')});
+  $('creditHoursForm')?.addEventListener('change',()=>{
+    $('chFlightRoundingFields')?.classList.toggle('hidden',!$('chFlightRounding')?.checked);
+    $('chAdditionalFields')?.classList.toggle('hidden',!$('chAdditional')?.checked);
+  });
   $('payrollConfigurator')?.addEventListener('click',event=>{
     const goto=event.target.closest('[data-pay-goto]');
     if(goto){capturePayrollDraft();payrollStep=Number(goto.dataset.payGoto)||0;renderPayrollConfigurator();return}

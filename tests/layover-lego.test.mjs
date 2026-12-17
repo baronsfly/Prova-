@@ -274,43 +274,103 @@ test('PDF rows expose Out of Payroll for excluded trips',()=>{
   assert.ok(rows[0].outOfPayroll);
 });
 
-test('throwing Core helpers do not abort layover quantities',()=>{
+test('legacy multi-basis without explicit choice deducts nothing',()=>{
   const settings=normalizeLayoverSettings({
     enabled:true,paidBy:'hours',rate:25,currency:'MAD',
     deduct:{credit:true,flight:true,duty:true}
   });
-  const boom=()=>{throw new Error('HELPER_BOOM')};
+  assert.equal(settings.deductionBasis,null);
   const q=computeLayoverQuantities({
     start:'2026-12-21T08:00',end:'2026-12-22T08:00',settings,
     activities:[{id:'a1',date:'2026-12-21',dutyType:'Flight',dep:'CMN',arr:'TNG',credit:60,totalDuty:90}],
     helpers:{
       entryStartMs:()=>Date.parse('2026-12-21T10:00Z'),
       entryEndMs:()=>Date.parse('2026-12-21T12:00Z'),
-      isFlight:boom,
-      blockStartMs:boom,
-      blockEndMs:boom,
-      dutyStartMs:boom,
-      dutyEndMs:boom,
-      creditMinutes:boom
+      fundamentalMins:()=>90
+    }
+  });
+  assert.equal(q.deductedMinutes,0);
+  assert.equal(q.totalPayableMinutes,1440);
+  assert.ok(q.warnings.includes('legacyMultiBasisPendingChoice'));
+});
+
+test('explicit single basis reads official fundamentals once',()=>{
+  const settings=normalizeLayoverSettings({
+    enabled:true,paidBy:'hours',rate:25,currency:'MAD',
+    deductionBasis:'actualBlock',
+    deductionRounding:{enabled:true,direction:'up',minutes:15}
+  });
+  const q=computeLayoverQuantities({
+    start:'2026-12-21T08:00',end:'2026-12-22T08:00',settings,
+    activities:[
+      {id:'a1',date:'2026-12-21',dutyType:'Flight',dep:'CMN',arr:'TNG'},
+      {id:'a2',date:'2026-12-21',dutyType:'Flight',dep:'TNG',arr:'CMN'}
+    ],
+    helpers:{
+      entryStartMs:()=>Date.parse('2026-12-21T10:00Z'),
+      entryEndMs:()=>Date.parse('2026-12-21T12:00Z'),
+      fundamentalMins:(entry,name)=>name==='block'?67:null
+    }
+  });
+  // 01:07 → round up to 01:15 each; total deduction 02:30
+  assert.equal(q.deductedMinutes,150);
+  assert.equal(q.totalPayableMinutes,1440-150);
+  assert.equal(q.deductionBasis,'actualBlock');
+});
+
+test('duty duration deducts once per duty id with boundary warning',()=>{
+  const settings=normalizeLayoverSettings({
+    enabled:true,paidBy:'hours',rate:25,currency:'MAD',
+    deductionBasis:'dutyDuration'
+  });
+  const q=computeLayoverQuantities({
+    start:'2026-12-21T08:00',end:'2026-12-21T18:00',settings,
+    activities:[
+      {id:'s1',dutyId:'d1',date:'2026-12-21',dutyType:'Flight'},
+      {id:'s2',dutyId:'d1',date:'2026-12-21',dutyType:'Flight'}
+    ],
+    helpers:{
+      entryStartMs:()=>Date.parse('2026-12-21T10:00Z'),
+      entryEndMs:()=>Date.parse('2026-12-21T18:30Z'),
+      dutyStartMs:()=>Date.parse('2026-12-21T10:30Z'),
+      dutyEndMs:()=>Date.parse('2026-12-21T18:30Z'),
+      fundamentalMins:(entry,name)=>name==='dutyDuration'?480:null
+    }
+  });
+  assert.equal(q.deductedMinutes,480);
+  assert.ok(q.warnings.includes('dutyEndsAfterLayover'));
+});
+
+test('throwing Core helpers do not abort layover quantities',()=>{
+  const settings=normalizeLayoverSettings({
+    enabled:true,paidBy:'hours',rate:25,currency:'MAD',
+    deductionBasis:'actualBlock'
+  });
+  const boom=()=>{throw new Error('HELPER_BOOM')};
+  const q=computeLayoverQuantities({
+    start:'2026-12-21T08:00',end:'2026-12-22T08:00',settings,
+    activities:[{id:'a1',date:'2026-12-21',dutyType:'Flight',dep:'CMN',arr:'TNG'}],
+    helpers:{
+      entryStartMs:()=>Date.parse('2026-12-21T10:00Z'),
+      entryEndMs:()=>Date.parse('2026-12-21T12:00Z'),
+      fundamentalMins:boom
     }
   });
   assert.ok(q);
   assert.equal(q.totalDurationMinutes,1440);
   assert.ok(q.warnings.includes('helperFailed'));
-  // Credit helper boom → activity.credit; duty helper boom → entry window overlap; flight boom → 0
-  assert.equal(q.deductedMinutes,Math.max(60,120));
-  assert.equal(q.totalPayableMinutes,1440-Math.max(60,120));
+  assert.equal(q.deductedMinutes,0);
+  assert.equal(q.totalPayableMinutes,1440);
 });
 
 test('buildRecord survives helper boom via safe deductions',()=>{
   const engine=createLayoverEngine({
-    settings:()=>({enabled:true,paidBy:'hours',rate:25,currency:'MAD',deduct:{credit:true,flight:true,duty:true}}),
+    settings:()=>({enabled:true,paidBy:'hours',rate:25,currency:'MAD',deductionBasis:'dutyDuration'}),
     currency:()=>'MAD',
-    listIncludedActivities:()=>[{id:'a1',date:'2026-12-21',dutyType:'Flight',credit:30}],
+    listIncludedActivities:()=>[{id:'a1',date:'2026-12-21',dutyType:'Flight'}],
     entryStartMs:()=>{throw new Error('HELPER_BOOM')},
     entryEndMs:()=>{throw new Error('HELPER_BOOM')},
-    creditMinutes:()=>{throw new Error('HELPER_BOOM')},
-    isFlight:()=>{throw new Error('HELPER_BOOM')},
+    fundamentalMins:()=>{throw new Error('HELPER_BOOM')},
     stamp:row=>row
   });
   const trip=engine.buildRecord({
@@ -320,6 +380,31 @@ test('buildRecord survives helper boom via safe deductions',()=>{
   assert.ok(trip);
   assert.equal(trip.id,'t-boom');
   assert.equal(trip.trip,1440);
+});
+
+test('Layover engine result matches Payroll snap quantities',()=>{
+  const settings=normalizeLayoverSettings({
+    enabled:true,paidBy:'hours',rate:30,currency:'MAD',
+    deductionBasis:'scheduledBlock'
+  });
+  const engine=createLayoverEngine({
+    settings:()=>settings,
+    currency:()=>'MAD',
+    listIncludedActivities:()=>[{id:'a1',date:'2026-12-21',dutyType:'Flight'}],
+    entryStartMs:()=>Date.parse('2026-12-21T10:00Z'),
+    entryEndMs:()=>Date.parse('2026-12-21T12:00Z'),
+    fundamentalMins:(entry,name)=>name==='schedBlock'?120:null,
+    stamp:row=>row
+  });
+  const live=engine.calculate('2026-12-21T08:00','2026-12-22T08:00',{});
+  const trip=engine.buildRecord({
+    id:'t-same',createdDate:'2026-12-21',base:'CMN',stations:'TNG',
+    start:'2026-12-21T08:00',end:'2026-12-22T08:00'
+  });
+  assert.equal(live.quantities.totalPayableMinutes,trip.layover);
+  assert.equal(live.quantities.deductedMinutes,trip.duty);
+  assert.equal(live.quantities.totalPayableMinutes,1440-120);
+  assert.equal(live.payrollAmount.amount,((1440-120)/60)*30);
 });
 
 test('buildRecord edit upsert keeps the same trip id',()=>{
