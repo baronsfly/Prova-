@@ -323,7 +323,7 @@
 					AlarmKit,
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
-				PRODUCT_BUNDLE_IDENTIFIER = com.andreabarone.pilotlog.dev;
+				PRODUCT_BUNDLE_IDENTIFIER = com.andreabarone.nexa.sviluppo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
@@ -349,7 +349,7 @@
 					"-weak_framework",
 					AlarmKit,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.andreabarone.pilotlog.dev;
+				PRODUCT_BUNDLE_IDENTIFIER = com.andreabarone.nexa.sviluppo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
 				SWIFT_VERSION = 5.0;
