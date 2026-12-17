@@ -10,6 +10,7 @@ import {displayRows,editableRows,editableActivity,isEntryActivityRecord,copyJson
 import {createExpiryPresentation} from './modules/expiry-presentation.mjs';
 import {PAY_FUNCTIONS,TRAINING_ACTIVITIES,TIME_BASES,DISTANCE_BASES,defaultUniversalConfig,normalizeConfig,projectUniversalPayroll,projectLayovers,guaranteedCreditMinutes,resolveDistance,rememberRoute,entryFieldsForConfig,nexapayDocument,readNexapay,mergeNexapayImport,payrollCheckPdf,payrollDisplayLines,offsetMonth,validateUniversalConfig,syncProgressiveTiersFromUpTo,payBasisPartForDuty,sumPayBasisParts} from './modules/universal-payroll.mjs';
 import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,CUSTOM_ACTIVITY_SLOTS,ACTIVITY_RULES,DUTY_TYPE_ALIASES,canonicalDutyType as menuCanonicalDutyType,activityRule as menuActivityRule,inferGroundDutyType,migrateActivityFields,mergeActivityMeta,activityDisplayLabel,groundSubtypeDisplayLabel,isAbsenceType} from './modules/activity-menu.mjs';
+import {ENTRY_COMMON_FIELD_KEYS,entryFieldLabel,entryPlaceValue} from './modules/entry-common-fields.mjs';
 import {createLayoverEngine,normalizeLayoverSettings,layoverFormVisibility,applyLayoverSettingsToPayrollConfig,hasExplicitDeductionBasis,resolveLayoverDeductionBasis,LAYOVER_DEDUCTION_BASES,mainLayoverCard,detailsLayoverView,includedEntriesView,pdfLayoverRows,formatDurationText,formatPayableText} from './modules/layover-engine.mjs';
 import {assignActivityCredit,creditHoursSettingsFrom,creditWindowRejection,standbyKindFromEntry,hasConfiguredCreditBasis,evaluateCreditComponents,companyNightWindows} from './modules/activity-credit-assign.mjs';
 import {createLogbookSearch} from './modules/logbook-search.mjs';
@@ -91,7 +92,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.48';
+const APP_VERSION='18.49';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -830,7 +831,7 @@ async function ensureAirportDb(force=false){if(airportDbLoaded&&!force)return ai
 async function airport(code){await ensureAirportDb(false);return airportIndex[upper(code)]||null}
 async function updateAirportInfo(opts={}){
   const force=!!opts.force;
-  for(const [field,info] of [['dep','depInfo'],['arr','arrInfo'],['simLocation','simLocationInfo']]){
+  for(const [field,info] of [['dep','depInfo'],['arr','arrInfo']]){
     const input=$(field),out=$(info);if(!input||!out)continue;
     const focused=document.activeElement===input;
     // Never rewrite a focused place field (iPhone WKWebView + keyboard/autocomplete).
@@ -1063,7 +1064,8 @@ function formLegSnapshot(){
     flightNo:composeFlightNo($('flightNo')?.value||''),
     type:upper($('type')?.value||''),
     reg:composeAircraftId($('reg')?.value||''),
-    location:upper($('simLocation')?.value||''),
+    // DB-01: place is always `dep`; historical `location` is not written from the form.
+    location:'',
     dep:upper($('dep')?.value||''),
     arr:upper($('arr')?.value||''),
     schedOut:$('schedOut')?.value||'',
@@ -1150,15 +1152,16 @@ function setEntryTypeUI(){
   $('flightForm').classList.toggle('activity-layout',sim||positioning||ground);
   document.querySelector('.entry-counter-strip')?.classList.toggle('hidden',!flight);
   document.querySelectorAll('[data-entry-field]').forEach(el=>{el.classList.remove('hidden');el.querySelectorAll('input,select,textarea').forEach(x=>x.disabled=false)});
-  if($('regLabel'))$('regLabel').textContent=sim?'SIM Registration':'Aircraft ID';
-  if($('typeLabel'))$('typeLabel').textContent=sim?'SIM Type':'Aircraft Type';
-  if($('depLabel'))$('depLabel').textContent=sim?'Location':ground||standby?'Location':'From — IATA/ICAO';
+  // DB-01: one key per equivalent field; labels only change by activity context.
+  if($('regLabel'))$('regLabel').textContent=entryFieldLabel('reg',dt);
+  if($('typeLabel'))$('typeLabel').textContent=entryFieldLabel('type',dt);
+  if($('depLabel'))$('depLabel').textContent=(flight||positioning)?`${entryFieldLabel('dep',dt)} — IATA/ICAO`:entryFieldLabel('dep',dt);
   if($('aircraftPrefixLabel'))$('aircraftPrefixLabel').style.display=sim?'none':'';
   if($('reg'))$('reg').placeholder=sim?'SIM-01':'Q';
-  if($('onDutyLabel'))$('onDutyLabel').textContent=flight?'On Duty (Z)':'Duty On (Z)';
-  if($('offDutyLabel'))$('offDutyLabel').textContent=flight?'Off Duty (Z)':'Duty Off (Z)';
-  if($('schedOutLabel'))$('schedOutLabel').textContent=positioning?'Start (Z)':'Schedule OUT (Z)';
-  if($('schedInLabel'))$('schedInLabel').textContent=positioning?'End (Z)':'Schedule IN (Z)';
+  if($('onDutyLabel'))$('onDutyLabel').textContent=`${entryFieldLabel('onDuty',dt)} (Z)`;
+  if($('offDutyLabel'))$('offDutyLabel').textContent=`${entryFieldLabel('offDuty',dt)} (Z)`;
+  if($('schedOutLabel'))$('schedOutLabel').textContent=`${entryFieldLabel('schedOut',dt)} (Z)`;
+  if($('schedInLabel'))$('schedInLabel').textContent=`${entryFieldLabel('schedIn',dt)} (Z)`;
   $('schedOut').readOnly=false;$('schedIn').readOnly=false;$('blockDisplay').readOnly=false;
   TIME_GROUP_DEFS.forEach(({key})=>{const id=TIME_GROUP_INPUT_IDS[key];if($(id))$(id).readOnly=false});
 
@@ -6536,7 +6539,7 @@ function resetEntry(clearDraft=true,preview=false){
   $('approachType').dataset.loadedValue='';
   const f=$('flightForm');f.reset();$('editId').value='';$('entryDraftId').value=makeId();if($('rosterLinkId'))$('rosterLinkId').value='';
   if($('entrySourceDisplay'))$('entrySourceDisplay').dataset.source='manual';setEntrySourceDisplay('manual');updatePrefixUI();
-  $('date').value=today();$('dutyTypeFlight').value='Flight';$('role').value='PIC';$('seatPosition').value='';$('callFromDayOff').checked=false;$('approachType').value='';$('simLocation').value='';
+  $('date').value=today();$('dutyTypeFlight').value='Flight';$('role').value='PIC';$('seatPosition').value='';$('callFromDayOff').checked=false;$('approachType').value='';
   ['rolePicCheck','pfCheck','instructionCheck','examinerCheck','simInstructorCheck','simExaminerCheck','rhsCheck'].forEach(id=>{if($(id))$(id).checked=false});
   ['dayTakeoffs','nightTakeoffs','dayLandings','nightLandings'].forEach(id=>$(id).value=0);TIME_GROUP_DEFS.forEach(({key})=>{const el=$(TIME_GROUP_INPUT_IDS[key]);if(el)el.value=''});$('blockDisplay').value='';
   applyProfileDefaultsToEntry();$('entryTitle').textContent='Add Duty / Activity';setEntryLockedUI(false);setEntryTypeUI();if(!preview){calcEntry();updateAirportInfo()}renderEntryDraftShelf();formLoading=false;
@@ -6551,9 +6554,11 @@ function loadEntryToForm(f,options={}){
   resetEntry(false);formLoading=true;formTimeOverrides={...(f.timeOverrides||{})};formManualFields={...(f.manualFields||{})};formFieldSources={...(f.fieldSources||{})};const rosterActivity=!!options.rosterActivity,canonicalType=canonicalDutyType(f.dutyType||'Flight');
   $('editId').value=f.id;$('entryDraftId').value='';if($('rosterLinkId'))$('rosterLinkId').value=rosterActivity?(f.id||''):'';
   if($('entrySourceDisplay'))$('entrySourceDisplay').dataset.source=f.source||'manual';setEntrySourceDisplay(f.source||'manual');$('callFromDayOff').checked=!!f.callFromDayOff;
-  $('dutyTypeFlight').value=canonicalType;$('date').value=f.date||'';$('type').value=upper(f.type||'');$('variant').value=upper(f.variant||'');if($('trainerTypeInput'))$('trainerTypeInput').value=upper(f.trainerType??f.aerolineTrainerType??'');$('dep').value=upper(isSim(f)?(f.dep||f.location||''):(f.dep||''));$('arr').value=upper(f.arr||'');$('schedOut').value=f.schedOut||'';$('schedIn').value=f.schedIn||'';$('onDuty').value=f.onDuty||'';$('offDuty').value=f.offDuty||'';$('out').value=f.out||'';$('off').value=f.off||'';$('on').value=f.on||'';$('in').value=f.in||'';$('approachType').value=f.approachType||f.approaches?.[0]?.type||'';$('approachCategory').value=f.approachCategory||f.approaches?.[0]?.category||'';$('remarks').value=f.remarks||'';$('courseType').value=f.courseType||'';
+  $('dutyTypeFlight').value=canonicalType;$('date').value=f.date||'';$('type').value=upper(f.type||'');$('variant').value=upper(f.variant||'');if($('trainerTypeInput'))$('trainerTypeInput').value=upper(f.trainerType??f.aerolineTrainerType??'');
+  // DB-01: shared place key is `dep`; read legacy `location` when dep empty (migration undecided).
+  $('dep').value=upper(entryPlaceValue(f));$('arr').value=upper(f.arr||'');$('schedOut').value=f.schedOut||'';$('schedIn').value=f.schedIn||'';$('onDuty').value=f.onDuty||'';$('offDuty').value=f.offDuty||'';$('out').value=f.out||'';$('off').value=f.off||'';$('on').value=f.on||'';$('in').value=f.in||'';$('approachType').value=f.approachType||f.approaches?.[0]?.type||'';$('approachCategory').value=f.approachCategory||f.approaches?.[0]?.category||'';$('remarks').value=f.remarks||'';$('courseType').value=f.courseType||'';
   if($('groundDutyType'))$('groundDutyType').dataset.keepValue=canonicalType==='Ground Duty'?inferGroundDutyType(f):'';
-  $('flightNo').value=flightNoInput(f.flightNo||'');$('reg').value=isSim(f)?upper(f.reg||''):aircraftIdInput(f.reg||'');$('simLocation').value='';setDurationPicker($('blockDisplay'),entryHasTimeValue(f,'block')?numericTime(f.block):null);
+  $('flightNo').value=flightNoInput(f.flightNo||'');$('reg').value=isSim(f)?upper(f.reg||''):aircraftIdInput(f.reg||'');setDurationPicker($('blockDisplay'),entryHasTimeValue(f,'block')?numericTime(f.block):null);
   const loadedCrew=crewCarryData(f);CREW_NAME_FIELDS.forEach(id=>{if($(id))$(id).value=upper(loadedCrew[id]||'')});
   if($('goArounds'))$('goArounds').value=f.goArounds??'';$('pax').value=f.pax??'';$('fuelAboard').value=f.fuelAboard??'';$('fuelBurned').value=f.fuelBurned??'';$('fuelMinimum').value=f.fuelMinimum??'';if($('distanceNm'))$('distanceNm').value=f.distanceNm??'';
   $('rolePicCheck').checked=profilePicDefault(f);$('pfCheck').checked=f.pf===true||f.pf==='yes';$('instructionCheck').checked=f.instruction===true;$('examinerCheck').checked=f.examiner===true;$('simInstructorCheck').checked=f.simInstructor===true;$('simExaminerCheck').checked=f.simExaminer===true;$('rhsCheck').checked=f.rhs===true||upper(f.seatPosition||'')==='RIGHT';
@@ -6600,7 +6605,9 @@ function collectEntry(lockedOverride=null){
   const drafted=stamp(applyDutyToEntry({
     ...existing,...timeValues,
     id,dutyType,date:$('date').value,flightNo:flight?composeFlightNo($('flightNo').value):existing?.flightNo||'',
-    reg:sim?upper($('reg').value):composeAircraftId($('reg').value),type:upper($('type').value),variant:upper($('variant')?.value||''),location:flight?'':existing?.location||'',
+    reg:sim?upper($('reg').value):composeAircraftId($('reg').value),type:upper($('type').value),variant:upper($('variant')?.value||''),
+    // DB-01: do not write a second place key; keep historical location untouched until migration is decided.
+    location:existing?.location||'',
     dep:upper($('dep').value),arr:sim?existing?.arr||'':upper($('arr').value),schedOut:$('schedOut').value,schedIn:$('schedIn').value,schedBlock:c.schedBlock,
     dutyActivityEnd:!flight&&$('offDuty').value?$('offDuty').value:existing?.dutyActivityEnd,onDuty:$('onDuty').value,offDuty:$('offDuty').value,out:flight?$('out').value:existing?.out||'',off:flight?$('off').value:existing?.off||'',on:flight?$('on').value:existing?.on||'',in:flight?$('in').value:existing?.in||'',
     block:(flight||ground||standby)&&blockValue!==null?blockValue:flight?c.block:existing?.block??null,airTime:flight?c.airTime:existing?.airTime??null,credit:optionalDuration($('creditDisplay')?.value),totalDuty:optionalDuration($('totalDutyDisplay')?.value),timeOverrides,manualFields,fieldSources,
