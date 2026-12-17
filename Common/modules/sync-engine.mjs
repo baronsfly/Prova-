@@ -20,11 +20,14 @@ export const SYNC_CUSTOM_ACTIVITY_IDS=Object.freeze(['Custom1','Custom2','Custom
 /** SY-04: four Custom Time Group keys on entries + Settings.timeGroups (minutes / provenance / names). */
 export const SYNC_CUSTOM_TIME_KEYS=Object.freeze(['custom1','custom2','custom3','custom4']);
 
+/** DB-03: additional time-group keys that older clients must not wipe. */
+export const SYNC_DB03_TIME_KEYS=Object.freeze(['crossCountry','solo','groundTime','relief','sicNight']);
+
 /** SY-04: Entry fields that must survive sync / hash / backup even when older clients omit them. */
 export const SYNC_ENTRY_COVERAGE_FIELDS=Object.freeze([
   'reliefPilot','approaches','approachType','approachCategory',
   'simInstructor','simExaminer','simulatorTime','simulatorTimeImported','sfiSfe',
-  'remarks','source',...SYNC_CUSTOM_TIME_KEYS
+  'remarks','source',...SYNC_CUSTOM_TIME_KEYS,...SYNC_DB03_TIME_KEYS
 ]);
 
 /** SY-04: never sync credentials or provider session material with Settings. */

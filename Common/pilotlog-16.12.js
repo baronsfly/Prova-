@@ -92,7 +92,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.50';
+const APP_VERSION='18.51';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -534,6 +534,7 @@ function isA320Entry(f){
 }
 function totalFlightMins(f){return timeGroupFinalValue(f,'totalFlightTime')}
 
+// DB-03: 17 confirmed + 5 new + 4 Custom = 26. Custom keys stay custom1–4 (SY-04); card prose customTime* not adopted.
 const TIME_GROUP_DEFS=Object.freeze([
   Object.freeze({key:'totalFlightTime',label:'Total Flight Time'}),
   Object.freeze({key:'multiPilot',label:'Multi-pilot'}),
@@ -552,14 +553,25 @@ const TIME_GROUP_DEFS=Object.freeze([
   Object.freeze({key:'stbyTime',label:'Standby'}),
   Object.freeze({key:'credit',label:'Credit Hours'}),
   Object.freeze({key:'totalDuty',label:'Total Duty'}),
-  // SY-04: Custom time groups — distinct from Custom Activity Types; names live in Settings.timeGroups.
+  Object.freeze({key:'crossCountry',label:'Cross-country'}),
+  Object.freeze({key:'solo',label:'Solo'}),
+  Object.freeze({key:'groundTime',label:'Ground'}),
+  Object.freeze({key:'relief',label:'Relief'}),
+  Object.freeze({key:'sicNight',label:'SIC Night'}),
   Object.freeze({key:'custom1',label:'Custom 1'}),
   Object.freeze({key:'custom2',label:'Custom 2'}),
   Object.freeze({key:'custom3',label:'Custom 3'}),
   Object.freeze({key:'custom4',label:'Custom 4'})
 ]);
 const TIME_GROUP_KEYS=new Set(TIME_GROUP_DEFS.map(x=>x.key));
-const TIME_GROUP_INPUT_IDS=Object.freeze({totalFlightTime:'totalFlightTimeDisplay',multiPilot:'multiPilotDisplay',pic:'picDisplay',picUS:'picUSDisplay',sic:'sicDisplay',ifrTime:'ifrTimeDisplay',airTime:'airTimeDisplay',night:'night',picNight:'picNightDisplay',simulatorTime:'simulatorTimeDisplay',sfiSfe:'sfiSfeDisplay',dualGiven:'dualGivenDisplay',dualReceived:'dualReceivedDisplay',groundInstruction:'groundInstructionDisplay',stbyTime:'stbyTimeDisplay',credit:'creditDisplay',totalDuty:'totalDutyDisplay'});
+const TIME_GROUP_INPUT_IDS=Object.freeze({
+  totalFlightTime:'totalFlightTimeDisplay',multiPilot:'multiPilotDisplay',pic:'picDisplay',picUS:'picUSDisplay',sic:'sicDisplay',
+  ifrTime:'ifrTimeDisplay',airTime:'airTimeDisplay',night:'night',picNight:'picNightDisplay',simulatorTime:'simulatorTimeDisplay',
+  sfiSfe:'sfiSfeDisplay',dualGiven:'dualGivenDisplay',dualReceived:'dualReceivedDisplay',groundInstruction:'groundInstructionDisplay',
+  stbyTime:'stbyTimeDisplay',credit:'creditDisplay',totalDuty:'totalDutyDisplay',
+  crossCountry:'crossCountryDisplay',solo:'soloDisplay',groundTime:'groundTimeDisplay',relief:'reliefDisplay',sicNight:'sicNightDisplay',
+  custom1:'custom1Display',custom2:'custom2Display',custom3:'custom3Display',custom4:'custom4Display'
+});
 let formTimeOverrides={},formLoading=false;
 let formManualFields={};
 let formFieldSources={};
@@ -1184,7 +1196,8 @@ function setEntryTypeUI(){
     delete groundTypeEl.dataset.keepValue;
   }
 
-  const settings=timeGroupSettings(),applicable=flight?new Set(['totalFlightTime','multiPilot','pic','picUS','sic','ifrTime','airTime','night','picNight','dualGiven','dualReceived','credit','totalDuty']):sim?new Set(['simulatorTime','sfiSfe','credit','totalDuty']):ground?new Set(['groundInstruction','credit','totalDuty']):standby?new Set(['stbyTime','credit','totalDuty']):positioning?new Set(['credit','totalDuty']):custom?new Set(customRule.timeGroups||['credit','totalDuty']):new Set();
+  // DB-03: new Flight groups visible when showCard; auto rules for crossCountry/solo/relief/sicNight remain undecided (manual/stored).
+  const settings=timeGroupSettings(),applicable=flight?new Set(['totalFlightTime','multiPilot','pic','picUS','sic','ifrTime','airTime','night','picNight','dualGiven','dualReceived','crossCountry','solo','groundTime','relief','sicNight','custom1','custom2','custom3','custom4','credit','totalDuty']):sim?new Set(['simulatorTime','sfiSfe','custom1','custom2','custom3','custom4','credit','totalDuty']):ground?new Set(['groundInstruction','custom1','custom2','custom3','custom4','credit','totalDuty']):standby?new Set(['stbyTime','custom1','custom2','custom3','custom4','credit','totalDuty']):positioning?new Set(['custom1','custom2','custom3','custom4','credit','totalDuty']):custom?new Set([...(customRule.timeGroups||['credit','totalDuty']),'custom1','custom2','custom3','custom4']):new Set();
   document.querySelectorAll('[data-time-group]').forEach(el=>{const key=el.dataset.timeGroup;el.classList.toggle('hidden',!applicable.has(key)||(key!=='totalDuty'&&settings[key]?.showCard!==true))});
   document.querySelectorAll('[data-flight-counter]').forEach(el=>el.classList.toggle('hidden',!flight));
   const visibleTimeGroups=[...document.querySelectorAll('[data-time-group]')].some(el=>!el.classList.contains('hidden'));
@@ -1239,7 +1252,7 @@ function calcEntry(){
   setDurationPicker($('schedBlockDisplay'),c.schedBlock);
   if(!formTimeOverrides.block&&dutyType==='Flight')setDurationPicker($('blockDisplay'),c.block);
   input={...input,block:optionalDuration($('blockDisplay')?.value)??c.block,totalDuty:optionalDuration($('totalDutyDisplay')?.value),simulatorTime:optionalDuration($('simulatorTimeDisplay')?.value),credit:optionalDuration($('creditDisplay')?.value)};
-  const alwaysCalculated=new Set(['totalFlightTime','airTime','simulatorTime','sfiSfe','credit','totalDuty']);
+  const alwaysCalculated=new Set(['totalFlightTime','airTime','groundTime','simulatorTime','sfiSfe','credit','totalDuty']);
   TIME_GROUP_DEFS.forEach(({key})=>{
     const el=$(TIME_GROUP_INPUT_IDS[key]);if(!el)return;
     if(key==='totalDuty'&&(controlledDuty(input)||requiresManualDutyControl(input))){
@@ -6331,7 +6344,7 @@ async function toggleEntryLock(){
   if(!saved)return;markCloudEdited('activities',saved,'lock');await persistCoreActivities();
   loadEntryToForm(saved,{rosterActivity:entryReturnContext?.view==='rosterView'});show('addView');scheduleAutoSync('lock-entry');
 }
-const ENTRY_DRAFT_FIELDS=['approachCategory','variant','editId','rosterLinkId','entryDraftId','dutyTypeFlight','groundDutyType','date','flightNo','reg','type','courseType','trainerTypeInput','dep','arr','schedOut','schedIn','onDuty','offDuty','dutyStartDate','dutyEndDate','out','off','on','in','blockDisplay','totalFlightTimeDisplay','multiPilotDisplay','picDisplay','picUSDisplay','sicDisplay','ifrTimeDisplay','airTimeDisplay','night','picNightDisplay','simulatorTimeDisplay','sfiSfeDisplay','dualGivenDisplay','dualReceivedDisplay','groundInstructionDisplay','stbyTimeDisplay','creditDisplay','totalDutyDisplay','rolePicCheck','pfCheck','instructionCheck','examinerCheck','simInstructorCheck','simExaminerCheck','rhsCheck','callFromDayOff','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','approachType','goArounds','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','pax','fuelAboard','fuelBurned','fuelMinimum','remarks'];
+const ENTRY_DRAFT_FIELDS=['approachCategory','variant','editId','rosterLinkId','entryDraftId','dutyTypeFlight','groundDutyType','date','flightNo','reg','type','courseType','trainerTypeInput','dep','arr','schedOut','schedIn','onDuty','offDuty','dutyStartDate','dutyEndDate','out','off','on','in','blockDisplay','totalFlightTimeDisplay','multiPilotDisplay','picDisplay','picUSDisplay','sicDisplay','ifrTimeDisplay','airTimeDisplay','night','picNightDisplay','simulatorTimeDisplay','sfiSfeDisplay','dualGivenDisplay','dualReceivedDisplay','groundInstructionDisplay','stbyTimeDisplay','crossCountryDisplay','soloDisplay','groundTimeDisplay','reliefDisplay','sicNightDisplay','custom1Display','custom2Display','custom3Display','custom4Display','creditDisplay','totalDutyDisplay','rolePicCheck','pfCheck','instructionCheck','examinerCheck','simInstructorCheck','simExaminerCheck','rhsCheck','callFromDayOff','picName','sicName','soName','instructorName','examinerName','purserName','attendant1Name','attendant2Name','attendant3Name','approachType','goArounds','dayTakeoffs','nightTakeoffs','dayLandings','nightLandings','pax','fuelAboard','fuelBurned','fuelMinimum','remarks'];
 let entryDraftTimer=null;
 function entryDraftPool(){return []}
 function clearEntryDraft(){clearTimeout(entryDraftTimer);entryDraftTimer=null}

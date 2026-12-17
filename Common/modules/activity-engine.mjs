@@ -154,6 +154,17 @@ export function createActivityEngine({
       case'dualReceived':return isFlight(entry)?block:0;
       case'groundInstruction':return 0;
       case'stbyTime':return isStby(entry)&&entry?.onDuty&&entry?.offDuty?timeSpanMins(entry.onDuty,entry.offDuty):0;
+      case'groundTime':return groundTimeMins(entry);
+      // DB-03: crossCountry / solo / relief / sicNight — no automatic rule decided; calculated value stays absent (0 only when formula exists).
+      case'crossCountry':
+      case'solo':
+      case'relief':
+      case'sicNight':
+      case'custom1':
+      case'custom2':
+      case'custom3':
+      case'custom4':
+        return entryHasTimeValue(entry,key)?numericTime(entry[key])??0:0;
       case'credit':return policy.creditMinsForEntry(entry,allEntries);
       case'totalDuty':return entryDutyMins(entry);
       default:return 0;
