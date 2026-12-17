@@ -43,24 +43,29 @@ import {
 import {
   activityDeletionFromLedger as syncActivityDeletionFromLedger,
   applyLedgerToUnifiedRecords as syncApplyLedgerToUnifiedRecords,
+  applyRejoinDeletions as syncApplyRejoinDeletions,
   baseline as syncBaseline,
   buildSyncCrossCheck,
   changesSince as syncChangesSince,
   cloneSyncValue as syncCloneSyncValue,
   effectiveCloudDeletion as syncEffectiveCloudDeletion,
+  flushPendingLocals as syncFlushPendingLocals,
+  ledgerCollectionForKind as syncLedgerCollectionForKind,
   ledgerEventTime as syncLedgerEventTime,
   ledgerTarget as syncLedgerTarget,
   mergeSyncCollection as syncMergeSyncCollection,
   mergeSyncLedgers as syncMergeSyncLedgers,
   mergeUnifiedDatabases as syncMergeUnifiedDatabases,
   newerSyncRecord as syncNewerSyncRecord,
+  reconcilePendingAfterRejoin as syncReconcilePendingAfterRejoin,
   recordMap as syncRecordMap,
   rememberSyncBase as syncRememberSyncBase,
   seedSyncBases as syncSeedSyncBases,
   setReceived as syncSetReceived,
   syncRecordKey as syncSyncRecordKey,
   TRASH_REASON as syncTrashReason,
-  tryFieldLevelMerge as syncTryFieldLevelMerge
+  tryFieldLevelMerge as syncTryFieldLevelMerge,
+  wouldResurrectDeletedIdentity as syncWouldResurrectDeletedIdentity
 } from './modules/sync-engine.mjs';
 import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflictReview} from './modules/sync-ui.mjs';
 /*
@@ -79,7 +84,7 @@ import {drawSyncState as renderSyncState,reviewRecordConflict as showSyncConflic
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.40';
+const APP_VERSION='18.41';
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
 const SYNC_PROTOCOL='db8', SYNC_READY_KEY='pilotlog7_database_initialized', CLOUD_DIRTY_KEY='pilotlog7_cloud_dirty_v1', CLOUD_BASE_REV_KEY='pilotlog7_cloud_base_revision_v1', CLOUD_PENDING_IMPORT_KEY='pilotlog7_cloud_pending_import_v1';
@@ -4610,19 +4615,31 @@ async function persistReplica(){
   syncDirty();await queueFlightPersist();
 }
 async function attachReplica(session,meta,{manual=false}={}){
+  // SY-03: flush in-form locals before any realignment / generation change.
   flushCrewTyping();
   let db=operationalDatabase;const existing=db.replica162;
+  let pendingLocals=null;
   if(existing){
     if(existing.user!==session.user.id)throw Error('Account conflict: local data retained');
     if(existing.generation===meta.generation){
       existing.bases??={};
       existing.conflicts??={};
       if(!Object.keys(existing.bases).length)syncSeedSyncBases(existing,recordMap(db),contentHash);
+      // Same generation: still apply ledger deletions so a lagging device cannot keep deleted IDs live.
+      writeCore({kind:'trashCompact'});
+      const sameRemoved=syncApplyRejoinDeletions(db,db.values[SYNC_LEDGER_KEY]||[],{...syncEngineDeps(),directory});
+      for(const row of sameRemoved){
+        const [kind]=JSON.parse(row.key);
+        const collection=syncLedgerCollectionForKind(kind,syncEngineDeps());
+        if(collection)writeCore({kind:'trashStashUpdate',collection,item:row.value,value:row.value});
+      }
       return existing;
     }
-    if(existing.cursor||meta.revision<=Number(localStorage.getItem(CLOUD_BASE_REV_KEY))||changesSince(recordMap(db),existing).length||Object.keys(existing.sent).length||Object.keys(existing.conflicts||{}).length)
-      throw Error('Conflict: central baseline changed. Local data retained.');
-    bootKnown=existing.known;legacyDirty=false;
+    // SY-03: generation changed — save pending locals, then acquire the updated base.
+    // Do not abandon offline work; a zeroed rev after compaction must not resurrect deletes.
+    pendingLocals=syncFlushPendingLocals(recordMap(db),existing,storedHash);
+    bootKnown=existing.known;
+    legacyDirty=!!pendingLocals.length||!!Object.keys(existing.sent||{}).length||!!Object.keys(existing.conflicts||{}).length||legacyDirty;
   }
   const base=Number(localStorage.getItem(CLOUD_BASE_REV_KEY)||0);
   if(base>meta.revision)
@@ -4686,6 +4703,17 @@ async function attachReplica(session,meta,{manual=false}={}){
   if(Array.isArray(history))db.values[SYNC_LEDGER_KEY]=mergeSyncLedgers(db.values[SYNC_LEDGER_KEY],history);
   // Legacy non-replicated archives/settings can seed an empty device once.
   for(const [k,v] of Object.entries(remote.values))if(db.values[k]===undefined&&![ENTRY_DRAFT_KEY,ENTRY_DRAFTS_KEY,TRIPS_KEY,EXPIRY_KEY,FX_KEY,PAY_MONTH_KEY,PAY_SETTINGS_KEY,APP_SETTINGS_KEY,SYNC_LEDGER_KEY].includes(k))db.values[k]=copyJson(v);
+  // SY-03: apply deletions from the merged ledger, then re-apply still-valid offline edits.
+  writeCore({kind:'trashCompact'});
+  const rejoin=syncReconcilePendingAfterRejoin(pendingLocals||[],db,{...syncEngineDeps(),directory,storedHash});
+  for(const row of rejoin.removed||[]){
+    const [kind]=JSON.parse(row.key);
+    const collection=syncLedgerCollectionForKind(kind,syncEngineDeps());
+    if(collection)writeCore({kind:'trashStashUpdate',collection,item:row.value,value:row.value});
+  }
+  // Drop conflict markers for identities that are persistently deleted (no stale resurrection path).
+  for(const blocked of rejoin.blocked||[])delete conflicts[blocked.key];
+  for(const row of rejoin.removed||[])delete conflicts[row.key];
   delete db.preSync162;db.replica162={user:session.user.id,generation:meta.generation,known,cursor:0,sent:{},conflicts,bases:{}};
   syncSeedSyncBases(db.replica162,recordMap(db),contentHash);
   localStorage.setItem(CLOUD_BASE_REV_KEY,String(meta.revision));localStorage.setItem(SYNC_OWNER,session.user.id);
@@ -4857,12 +4885,28 @@ async function syncRecordChanges(session,meta,manual){
     syncRememberSyncBase(state,key,resolved);
     await persistReplica();
   }
+  // SY-03: apply ledger deletions before outbound so a lagging device cannot push resurrected IDs.
+  writeCore({kind:'trashCompact'});
+  const outboundRemoved=syncApplyRejoinDeletions(operationalDatabase,loadSyncLedger(),{...syncEngineDeps(),directory});
+  for(const row of outboundRemoved){
+    const [kind]=JSON.parse(row.key);
+    const collection=syncLedgerCollectionForKind(kind,syncEngineDeps());
+    if(collection)writeCore({kind:'trashStashUpdate',collection,item:row.value,value:row.value});
+    state.known[row.key]={hash:contentHash(null),rev:state.known[row.key]?.rev||0};
+    delete state.sent[row.key];delete state.conflicts[row.key];
+    syncRememberSyncBase(state,row.key,null);
+  }
   const local=recordMap(operationalDatabase),keys=[...new Set([...changesSince(local,state),...Object.keys(state.sent)])].filter(k=>!state.conflicts[k]);
   for(let i=0;i<keys.length;i+=40){
-    const now=recordMap(operationalDatabase),batch=[];
+    const now=recordMap(operationalDatabase),batch=[],ledger=loadSyncLedger();
     for(const key of keys.slice(i,i+40)){
       const value=now.get(key)??null,hash=contentHash(value),base=state.known[key]?.rev||0;
       if(!state.sent[key]&&hash===(state.known[key]?.hash??null))continue;
+      // SY-03: zeroed local rev after compaction does not make a deleted identity new — skip outbound.
+      if(syncWouldResurrectDeletedIdentity(key,value,ledger,syncEngineDeps())){
+        delete state.sent[key];
+        continue;
+      }
       batch.push({key,value,base,hash});state.sent[key]={hash,base};
     }
     if(batch.length){await backup();await persistReplica();let more=await request(copyJson(batch));while(more)more=await request([])}

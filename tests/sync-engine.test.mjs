@@ -2,17 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyLedgerToUnifiedRecords,
+  applyRejoinDeletions,
   applyTrashRetention,
   buildSyncCrossCheck,
   canExplicitRestore,
   compactTrashTombstone,
   deletionWinsOverUpdate,
   effectiveCloudDeletion,
+  filterValidPendingOps,
   findEquivalentActiveDelete,
+  flushPendingLocals,
   isRecoverableTrash,
   mergeSyncCollection,
   mergeSyncLedgers,
   mergeUnifiedDatabases,
+  reconcilePendingAfterRejoin,
   recordMap,
   rememberSyncBase,
   seedSyncBases,
@@ -20,7 +24,8 @@ import {
   threeWayMergeRecords,
   trashExpiresAt,
   tryFieldLevelMerge,
-  TRASH_RETENTION_MS
+  TRASH_RETENTION_MS,
+  wouldResurrectDeletedIdentity
 } from '../Common/modules/sync-engine.mjs';
 import {contentHash,storedHash} from '../Common/modules/record-digest.mjs';
 
@@ -251,4 +256,88 @@ test('SY-02 explicit RESTORE targets current deletion revision only',()=>{
   assert.equal(effectiveCloudDeletion('activities',{id:'a2'},stale,deps())?.eventId,'del-4');
   assert.equal(findEquivalentActiveDelete(ledger,{action:'delete',collection:'activities',recordId:'a2'},deps())?.eventId,'del-4');
   assert.deepEqual(compactTrashTombstone(deleted).payload,undefined);
+});
+
+test('SY-03 flush pending locals captures changes and unacked sent',()=>{
+  const key=JSON.stringify(['activity','a9']);
+  const row={id:'a9',remarks:'offline',_syncRev:2};
+  const map=new Map([[key,row]]);
+  const state={
+    known:{[key]:{hash:contentHash({id:'a9',remarks:'old',_syncRev:1}),rev:1}},
+    sent:{[JSON.stringify(['activity','a10'])]:{hash:contentHash({id:'a10'}),base:0}}
+  };
+  map.set(JSON.stringify(['activity','a10']),{id:'a10',remarks:'sent'});
+  const pending=flushPendingLocals(map,state,storedHash);
+  assert.equal(pending.some(op=>op.key===key),true);
+  assert.equal(pending.some(op=>op.key===JSON.stringify(['activity','a10'])),true);
+  assert.equal(pending.find(op=>op.key===key).base,1);
+});
+
+test('SY-03 blocks stale resurrection and keeps later inserts after delete-collection',()=>{
+  const goneKey=JSON.stringify(['activity','gone']);
+  const liveKey=JSON.stringify(['activity','later']);
+  const ledger=[
+    {eventId:'col-1',action:'delete-collection',collection:'activities',recordId:'*',sourceKey:'',at:'2026-04-01T00:00:00.000Z'},
+    {eventId:'del-x',action:'delete',collection:'activities',recordId:'gone',sourceKey:'',at:'2026-04-02T00:00:00.000Z',recordRev:3}
+  ];
+  const resurrect={id:'gone',remarks:'stale',_syncRev:0,_updatedAt:'2026-03-01T00:00:00.000Z'};
+  const later={id:'later',remarks:'new',_syncRev:1,_updatedAt:'2026-04-03T00:00:00.000Z'};
+  assert.equal(wouldResurrectDeletedIdentity(goneKey,resurrect,ledger,deps()),true);
+  assert.equal(wouldResurrectDeletedIdentity(liveKey,later,ledger,deps()),false);
+  // Zeroed local rev does not make the deleted identity new.
+  assert.equal(wouldResurrectDeletedIdentity(goneKey,{...resurrect,_syncRev:0},ledger,deps()),true);
+  const {valid,blocked}=filterValidPendingOps(
+    [{key:goneKey,value:resurrect,base:0},{key:liveKey,value:later,base:0}],
+    new Map([[goneKey,resurrect],[liveKey,later]]),
+    ledger,
+    {...deps(),storedHash}
+  );
+  assert.equal(blocked.length,1);
+  assert.equal(blocked[0].reason,'deleted-identity');
+  assert.equal(valid.length,1);
+  assert.equal(valid[0].key,liveKey);
+});
+
+test('SY-03 rejoin applies deletions and re-applies still-valid offline edits',()=>{
+  const gone={id:'gone',remarks:'keep-offline-edit',_syncRev:2,_updatedAt:'2026-05-01T00:00:00.000Z'};
+  const keep={id:'keep',remarks:'offline-remark',_syncRev:2,_updatedAt:'2026-05-01T00:00:00.000Z'};
+  const database=db({
+    records:[gone,{id:'keep',remarks:'from-base',_syncRev:1,_updatedAt:'2026-04-01T00:00:00.000Z'}],
+    values:{
+      [KEYS.SYNC_LEDGER_KEY]:[
+        {eventId:'del-gone',action:'delete',collection:'activities',recordId:'gone',sourceKey:'',at:'2026-05-02T00:00:00.000Z',recordRev:2}
+      ],
+      [KEYS.TRIPS_KEY]:[],
+      [KEYS.EXPIRY_KEY]:[]
+    }
+  });
+  const pending=[
+    {key:JSON.stringify(['activity','gone']),value:gone,base:0},
+    {key:JSON.stringify(['activity','keep']),value:keep,base:0}
+  ];
+  const result=reconcilePendingAfterRejoin(pending,database,{...deps(),storedHash});
+  assert.equal(result.blocked.length,1);
+  assert.equal(result.removed.some(row=>row.key===JSON.stringify(['activity','gone'])),true);
+  assert.equal(database.records.some(row=>row.id==='gone'),false);
+  assert.equal(database.records.find(row=>row.id==='keep')?.remarks,'offline-remark');
+  assert.equal(result.valid.some(op=>op.key===JSON.stringify(['activity','keep'])),true);
+  // Tombstones are not auto-collected by time (applyTrashRetention leaves identity).
+  const compacted=applyTrashRetention(database.values[KEYS.SYNC_LEDGER_KEY],Date.now()+TRASH_RETENTION_MS*5);
+  assert.equal(compacted.ledger.some(e=>e.eventId==='del-gone'&&e.action==='delete'),true);
+});
+
+test('SY-03 applyRejoinDeletions removes deleted identities from the live map',()=>{
+  const database=db({
+    records:[{id:'x1',dutyType:'Flight',_updatedAt:'2026-06-01T00:00:00.000Z'}],
+    values:{
+      [KEYS.SYNC_LEDGER_KEY]:[
+        {eventId:'d1',action:'delete',collection:'activities',recordId:'x1',sourceKey:'',at:'2026-06-02T00:00:00.000Z'}
+      ],
+      [KEYS.TRIPS_KEY]:[],
+      [KEYS.EXPIRY_KEY]:[]
+    }
+  });
+  const removed=applyRejoinDeletions(database,database.values[KEYS.SYNC_LEDGER_KEY],deps());
+  assert.equal(removed.length,1);
+  assert.equal(database.records.length,0);
 });

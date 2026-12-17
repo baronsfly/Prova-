@@ -550,3 +550,121 @@ export function buildSyncCrossCheck(db,state,options){
     ])].slice(0,12)
   };
 }
+
+/** Map a record-map kind onto the ledger collection name (SY-03). */
+export function ledgerCollectionForKind(kind,deps={}){
+  if(kind==='activity')return 'activities';
+  if(kind===deps.TRIPS_KEY||kind==='trips')return 'trips';
+  if(kind===deps.EXPIRY_KEY||kind==='expiry')return 'expiry';
+  return null;
+}
+
+/**
+ * SY-03: capture pending local ops before generation realignment.
+ * Includes changesSince + unacked sent. Does not mutate state.
+ */
+export function flushPendingLocals(map,state,storedHash){
+  const pending=[];
+  const seen=new Set();
+  const push=(key,value,base,hash)=>{
+    if(seen.has(key))return;
+    seen.add(key);
+    pending.push({
+      key,
+      value:value===undefined?null:cloneSyncValue(value),
+      base:Number(base)||0,
+      hash:hash??(typeof storedHash==='function'?storedHash(value):null)
+    });
+  };
+  for(const key of changesSince(map,state||{known:{}},storedHash)){
+    push(key,map.get(key)??null,state?.known?.[key]?.rev||0);
+  }
+  for(const [key,sent] of Object.entries(state?.sent||{})){
+    push(key,map.has(key)?map.get(key):null,sent?.base||0,sent?.hash);
+  }
+  return pending;
+}
+
+/**
+ * SY-03: a non-null write resurrects if the ledger still holds an effective delete
+ * for that identity. A zeroed local revision after compaction does not make it new.
+ * Explicit restore162 ledger rows are not treated as resurrection payloads here.
+ */
+export function wouldResurrectDeletedIdentity(key,value,ledger,deps){
+  if(value==null)return false;
+  let kind,id;
+  try{
+    [kind,id]=JSON.parse(key);
+  }catch{
+    return false;
+  }
+  if(!kind||!id)return false;
+  if(kind===deps.SYNC_LEDGER_KEY)return false;
+  const collection=ledgerCollectionForKind(kind,deps);
+  if(!collection)return false;
+  const probe=value&&typeof value==='object'?value:{id};
+  if(kind==='activity')return !!activityDeletionFromLedger(probe,ledger,deps);
+  return !!effectiveCloudDeletion(collection,probe,ledger,deps);
+}
+
+/**
+ * SY-03: drop pending ops that would reintroduce deleted identities.
+ * Keeps deletes (null) and independent edits of live identities.
+ * Old delete-collection events still spare later inserts via effectiveCloudDeletion.
+ */
+export function filterValidPendingOps(pending,map,ledger,deps){
+  const valid=[];
+  const blocked=[];
+  for(const op of pending||[]){
+    const value=Object.prototype.hasOwnProperty.call(op,'value')
+      ?(op.value??null)
+      :(map?.get?.(op.key)??null);
+    if(wouldResurrectDeletedIdentity(op.key,value,ledger,deps)){
+      blocked.push({...op,value,reason:'deleted-identity'});
+      continue;
+    }
+    valid.push({
+      ...op,
+      value,
+      base:Number(op.base)||0,
+      hash:op.hash??(typeof deps.storedHash==='function'?deps.storedHash(value):null)
+    });
+  }
+  return {valid,blocked};
+}
+
+/**
+ * SY-03: remove ledger-deleted identities from the live database after rejoin.
+ * Same rules for snapshot attach and delta receive. Does not invent tombstone GC.
+ * Returns removed live rows (for optional concurrent-update stash).
+ */
+export function applyRejoinDeletions(db,ledger,deps){
+  const removed=[];
+  if(!db)return removed;
+  const map=recordMap(db,deps);
+  for(const [key,value] of map){
+    if(value==null)continue;
+    if(!wouldResurrectDeletedIdentity(key,value,ledger,deps))continue;
+    setReceived(db,key,null,deps);
+    removed.push({key,value:cloneSyncValue(value)});
+  }
+  return removed;
+}
+
+/**
+ * SY-03: after a new base is acquired, re-apply still-valid offline edits and
+ * return the outbound queue (blocked resurrecting ops excluded).
+ */
+export function reconcilePendingAfterRejoin(pending,db,deps){
+  const ledger=db?.values?.[deps.SYNC_LEDGER_KEY]||[];
+  const removed=applyRejoinDeletions(db,ledger,deps);
+  const map=recordMap(db,deps);
+  const {valid,blocked}=filterValidPendingOps(pending,map,ledger,{...deps,storedHash:deps.storedHash});
+  for(const op of valid){
+    if(op.value==null)continue;
+    const current=map.get(op.key);
+    if(typeof deps.storedHash==='function'&&deps.storedHash(current)===deps.storedHash(op.value))continue;
+    setReceived(db,op.key,op.value,deps);
+  }
+  return {valid,blocked,removed};
+}
