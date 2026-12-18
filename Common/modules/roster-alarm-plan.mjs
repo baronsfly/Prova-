@@ -53,7 +53,7 @@ function zuluToUtc(date,hhmm){
   return Date.UTC(Number(date.slice(0,4)),Number(date.slice(5,7))-1,Number(date.slice(8,10)),Number(clock[1]),Number(clock[2]));
 }
 
-function uuidFromSeed(seed){
+export function uuidFromSeed(seed){
   let h1=0x811c9dc5,h2=0x811c9dc5,h3=0x01000193,h4=0x811c9dc5;
   const s=String(seed);
   for(let i=0;i<s.length;i++){
