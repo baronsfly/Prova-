@@ -104,7 +104,7 @@ import {
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.63';
+const APP_VERSION='18.64';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -243,19 +243,41 @@ async function protectArchive(open,name,purpose,pack){
   try{await migrateStore(db,name,purpose,pack)}finally{db.close()}
 }
 async function initFlightStore(){
+  // Open DB first (native OS-PLUG-FILE / localDataKey). Do not await protect/device-key
+  // work here — that can hang after FS on empty installs and never reach roster/splash dismiss.
   await migrateLocalArchives(false);
   await operationalPersist.initialize();
-  await migrateLocalArchives(true);
-  if(flightStoreReady){
-    await protectArchive(openFlightStoreDb,FLIGHT_DB_STORE,key=>String(key));
-    if(!window.PilotLogNative?.isNative&&!await readLocalRecord(FLIGHT_DB_RECORD+'.verified'))await ensureEmergency();
-    await readLegacyFlightStore();
-    await protectArchive(openWeeklyBackupDb,BACKUP_STORE,key=>'backup/'+key);
-    await protectArchive(openLogTenArchiveDb,LOGTEN_ARCHIVE_STORE,()=>'logten',packLogTen);
-    await browserStore().migrate();
-  }
   recoverAccountSwitch();
   return operationalDatabase;
+}
+async function finishFlightStoreProtection(){
+  // Deferred after splash+roster (18.59-style: encrypt only after initialize; never block UI).
+  await migrateLocalArchives(true);
+  if(!flightStoreReady)return;
+  await protectArchive(openFlightStoreDb,FLIGHT_DB_STORE,key=>String(key));
+  if(!window.PilotLogNative?.isNative&&!await readLocalRecord(FLIGHT_DB_RECORD+'.verified'))await ensureEmergency();
+  await readLegacyFlightStore();
+  await protectArchive(openWeeklyBackupDb,BACKUP_STORE,key=>'backup/'+key);
+  await protectArchive(openLogTenArchiveDb,LOGTEN_ARCHIVE_STORE,()=>'logten',packLogTen);
+  await browserStore().migrate();
+}
+function forceDismissStartupSplash(reason=''){
+  try{
+    rosterStartupSplash=false;
+    const splash=$('nexaBoot');
+    if(splash)splash.remove();
+    if(reason)console.info('NexA splash dismissed:', reason);
+  }catch(error){console.warn('NexA splash dismiss failed', reason, error)}
+}
+function bootStep(step,fn){
+  console.info('NexA boot step:', step);
+  try{return fn()}
+  catch(error){console.error('NexA boot step failed:', step, error);return undefined}
+}
+async function bootStepAsync(step,fn){
+  console.info('NexA boot step:', step);
+  try{return await fn()}
+  catch(error){console.error('NexA boot step failed:', step, error);return undefined}
 }
 // Display projections can reuse immutable copies. Editors still receive independent mutable copies.
 function displayActivityRows(){return displayRows(operationalDatabase?.records)}
@@ -8378,7 +8400,7 @@ function storedTrips(){return (load(TRIPS_KEY)||[]).filter(Boolean).map(normaliz
 
 document.addEventListener('DOMContentLoaded',async()=>{
   const startupTime=Date.now();
-  try{await initFlightStore()}catch(error){
+  try{console.info('NexA boot step: initFlightStore');await initFlightStore();console.info('NexA boot step: initFlightStore done')}catch(error){
     document.body.textContent='PilotLog could not open the saved data. Reopen the app or restore a JSON backup. Your data has been preserved.';
     if(!window.PilotLogNative?.isNative){
       const recover=document.createElement('button');recover.textContent='Recover verified local copy';
@@ -8393,8 +8415,14 @@ document.addEventListener('DOMContentLoaded',async()=>{
     }
     const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.setAttribute('aria-label','Ripristina backup PilotLog');document.body.appendChild(input);
     input.addEventListener('change',async()=>{const file=input.files?.[0];if(!file)return;try{const payload=await readBackupFile(file),restored=validateFullBackupPayload(payload);if(!confirm('Sostituire i dati locali con questo backup?'))return;await installFullBackup(payload,()=>operationalPersist.recoverFromBackup(normalizeOperationalDatabase(restored.database)));location.reload()}catch(e){alert('Ripristino non completato: '+e.message)}});
+    forceDismissStartupSplash('initFlightStore-failed');
     return;
   }
+  // After FS open: always leave splash and show roster before any further awaits can hang.
+  forceDismissStartupSplash('after-fs');
+  try{show('rosterView')}catch(error){console.error('NexA early roster show failed',error)}
+  console.info('NexA boot: post-FS continuing');
+
   try{
     const prepared=prepareLegacyCloudReset({database:operationalDatabase,storage:localStorage,runtime:window.NexADesktop?.runtime});
     if(prepared.persist)await operationalPersist.install(prepared.database);
@@ -8927,7 +8955,14 @@ document.addEventListener('DOMContentLoaded',async()=>{
   window.addEventListener('pagehide',()=>{try{flushExpiryAutosave();saveEntryDraft()}catch{};flushFlightStore().catch(()=>{})});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'){try{flushExpiryAutosave();saveEntryDraft()}catch{};flushFlightStore().catch(()=>{})}});
 
-  populateCurrencySelect($('tripCashCurrency'),QUICK_CASH_CURRENCIES);updateAppHeader();resetEntry(false);refreshEntrySuggestions();[...CREW_NAME_FIELDS,'expiryEndorsedBy'].forEach(id=>setupSmartAutocomplete(id,()=>entrySuggestionDb.crew,4));setupSmartAutocomplete('type',()=>entrySuggestionDb.types);resetTrip();resetDutyEditor();$('payrollMonth').value=monthNow();displayMonthPicker($('payrollMonth'));displayMonthPicker($('payslipDocumentMonth'));$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||'';renderDuty();applyPayrollEntryFields();updatePrefixUI();updateProfilePhotoSettings();updateCurrencyUI();try{show('rosterView');render()}catch(error){console.error('Startup roster failed',error);try{dismissRosterSplash()}catch{};const splash=$('nexaBoot');splash?.remove();rosterStartupSplash=false;try{show('rosterView')}catch{}};syncDatabaseReady=true;drawSyncState();scheduleAutoSync('startup',startupTime);
+  try{
+    populateCurrencySelect($('tripCashCurrency'),QUICK_CASH_CURRENCIES);updateAppHeader();resetEntry(false);refreshEntrySuggestions();[...CREW_NAME_FIELDS,'expiryEndorsedBy'].forEach(id=>setupSmartAutocomplete(id,()=>entrySuggestionDb.crew,4));setupSmartAutocomplete('type',()=>entrySuggestionDb.types);resetTrip();resetDutyEditor();if($('payrollMonth')){$('payrollMonth').value=monthNow();displayMonthPicker($('payrollMonth'))}if($('payslipDocumentMonth'))displayMonthPicker($('payslipDocumentMonth'));if($('cloudEmail'))$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||'';renderDuty();applyPayrollEntryFields();updatePrefixUI();updateProfilePhotoSettings();updateCurrencyUI();
+  }catch(error){console.error('NexA boot widgets failed',error)}
+  try{show('rosterView');render()}catch(error){console.error('NexA boot roster failed',error)}
+  forceDismissStartupSplash('boot-widgets');
+  syncDatabaseReady=true;try{drawSyncState();scheduleAutoSync('startup',startupTime)}catch(error){console.error('NexA boot sync failed',error)}
+  // Defer tip protect/device-key/emergency/archive migrate until AFTER splash+roster (empty install must proceed).
+  Promise.resolve().then(()=>finishFlightStoreProtection()).catch(error=>console.error('NexA deferred protect failed',error));
   startPayslips().catch(error=>{
     $('payslipStatus').textContent='Payslip archive unavailable.';
     console.warn('Payslip initialization failed',error);
@@ -8937,6 +8972,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   window.addEventListener('pilotlog-native-pause',()=>{try{flushExpiryAutosave();saveEntryDraft()}catch{};flushFlightStore().catch(e=>console.error('Save on pause failed',e))});
 
   if(!window.PilotLogNative?.isNative&&'serviceWorker' in navigator){navigator.serviceWorker.register('./sw-16.12.js').catch(err=>console.warn('Offline cache unavailable',err));}
+  forceDismissStartupSplash('boot-end');
   console.log('NexA '+APP_VERSION+(BUILD_ID?' · '+BUILD_ID:'')+' loaded');
 });
 
