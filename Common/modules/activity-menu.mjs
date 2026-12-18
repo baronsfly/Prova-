@@ -1,5 +1,24 @@
-import {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,canonicalDutyType} from './activity-types.mjs';
-export {ACTIVITY_MENU,GROUND_DUTY_SUBTYPES,DUTY_TYPE_ALIASES,canonicalDutyType,inferGroundDutyType,migrateActivityFields,isAbsenceType} from './activity-types.mjs';
+import {ACTIVITY_MENU,CUSTOM_ACTIVITY_SLOTS,GROUND_DUTY_SUBTYPES,canonicalDutyType,isCustomActivityType} from './activity-types.mjs';
+export {ACTIVITY_MENU,CUSTOM_ACTIVITY_SLOTS,GROUND_DUTY_SUBTYPES,DUTY_TYPE_ALIASES,canonicalDutyType,isCustomActivityType,inferGroundDutyType,migrateActivityFields,isAbsenceType} from './activity-types.mjs';
+
+/**
+ * DB-02 Custom Activity rules (defined before wiring — not Flight rules):
+ * - editor: entry (shared Entry form, not Flight editor)
+ * - credit: stored (manual / imported only; no Flight schedule auto-credit)
+ * - trip: zero (no automatic Trip membership)
+ * - totals: other (not Flight / Simulator totals buckets)
+ * - fields: Location (dep) + Duty On/Off + Block + Credit Hours + Total Duty
+ * Company codes bind via Settings code on the stable slot id, never via renamable label.
+ */
+const CUSTOM_ACTIVITY_RULE=Object.freeze({
+  editor:'entry',
+  credit:'stored',
+  trip:'zero',
+  totals:'other',
+  rosterEditLocked:true,
+  fields:Object.freeze(['dep','onDuty','offDuty','block']),
+  timeGroups:Object.freeze(['credit','totalDuty'])
+});
 
 export const ACTIVITY_RULES=Object.freeze({
   Flight:Object.freeze({editor:'flight',credit:'flight-schedule',trip:'duty',totals:'flight',rosterEditLocked:false}),
@@ -11,7 +30,11 @@ export const ACTIVITY_RULES=Object.freeze({
   'Sick Leave':Object.freeze({editor:'entry',credit:'zero',trip:'zero',totals:'other',rosterEditLocked:true}),
   'Annual Leave':Object.freeze({editor:'entry',credit:'zero',trip:'zero',totals:'other',rosterEditLocked:true}),
   'Other Leave':Object.freeze({editor:'entry',credit:'zero',trip:'zero',totals:'other',rosterEditLocked:true}),
-  'Day Off':Object.freeze({editor:'entry',credit:'zero',trip:'zero',totals:'other',rosterEditLocked:true})
+  'Day Off':Object.freeze({editor:'entry',credit:'zero',trip:'zero',totals:'other',rosterEditLocked:true}),
+  Custom1:CUSTOM_ACTIVITY_RULE,
+  Custom2:CUSTOM_ACTIVITY_RULE,
+  Custom3:CUSTOM_ACTIVITY_RULE,
+  Custom4:CUSTOM_ACTIVITY_RULE
 });
 
 const DEFAULT_ACTIVITY_META=Object.freeze({
@@ -36,18 +59,40 @@ const DEFAULT_GROUND_SUBTYPE_META=Object.freeze({
 export function activityRule(value){
   const raw=value&&typeof value==='object'?(value.dutyType||value.type||''):value;
   const type=canonicalDutyType(raw,'Flight');
+  if(isCustomActivityType(type))return {type,...CUSTOM_ACTIVITY_RULE};
   return {type,...(ACTIVITY_RULES[type]||{editor:'entry',credit:'stored',trip:'duty',totals:'other',rosterEditLocked:true})};
 }
 
 export function mergeActivityMeta(stored={}){
   const out={};
   for(const type of ACTIVITY_MENU){
+    if(isCustomActivityType(type)){
+      const src=stored[type]&&typeof stored[type]==='object'?stored[type]:{};
+      out[type]={
+        id:type,
+        label:String(src.label||type).trim()||type,
+        code:String(src.code||'').trim(),
+        color:String(src.color||'').trim()
+      };
+      continue;
+    }
     const base=DEFAULT_ACTIVITY_META[type]||{label:type,code:'',color:''};
     const src=stored[type]&&typeof stored[type]==='object'?stored[type]:{};
     out[type]={
       label:String(src.label||base.label||type).trim()||type,
       code:String(src.code||base.code||'').trim(),
       color:String(src.color||base.color||'').trim()
+    };
+  }
+  // Preserve unknown activity-type meta from newer clients (forward-compat).
+  for(const [key,value] of Object.entries(stored||{})){
+    if(key==='groundSubtypes'||out[key]||!value||typeof value!=='object'||Array.isArray(value))continue;
+    if(!('label' in value||'code' in value||'color' in value))continue;
+    out[key]={
+      id:key,
+      label:String(value.label||key).trim()||key,
+      code:String(value.code||'').trim(),
+      color:String(value.color||'').trim()
     };
   }
   const ground={};

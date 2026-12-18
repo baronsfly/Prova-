@@ -1,3 +1,6 @@
+/** DB-02: nine fixed types + four Custom slots = 13. Custom ids are stable (Custom1–4). */
+export const CUSTOM_ACTIVITY_SLOTS=Object.freeze(['Custom1','Custom2','Custom3','Custom4']);
+
 export const ACTIVITY_MENU=Object.freeze([
   'Flight',
   'Simulator',
@@ -7,7 +10,8 @@ export const ACTIVITY_MENU=Object.freeze([
   'Day Off',
   'Sick Leave',
   'Annual Leave',
-  'Other Leave'
+  'Other Leave',
+  ...CUSTOM_ACTIVITY_SLOTS
 ]);
 
 export const GROUND_DUTY_SUBTYPES=Object.freeze([
@@ -52,16 +56,29 @@ export const DUTY_TYPE_ALIASES=Object.freeze({
   'OFF':'Day Off',
   'SICK LEAVE':'Sick Leave',
   'ANNUAL LEAVE':'Annual Leave',
-  'OTHER LEAVE':'Other Leave'
+  'OTHER LEAVE':'Other Leave',
+  'CUSTOM1':'Custom1',
+  'CUSTOM 1':'Custom1',
+  'CUSTOM2':'Custom2',
+  'CUSTOM 2':'Custom2',
+  'CUSTOM3':'Custom3',
+  'CUSTOM 3':'Custom3',
+  'CUSTOM4':'Custom4',
+  'CUSTOM 4':'Custom4'
 });
 
 function upperKey(value){
   return String(value??'').trim().toUpperCase().replace(/\s+/g,' ');
 }
 
+export function isCustomActivityType(value){
+  return CUSTOM_ACTIVITY_SLOTS.includes(String(value??'').trim());
+}
+
 export function canonicalDutyType(value,fallback='Flight'){
   const raw=String(value??'').trim();
   if(!raw)return fallback;
+  if(isCustomActivityType(raw))return raw;
   return DUTY_TYPE_ALIASES[upperKey(raw)]||raw;
 }
 
