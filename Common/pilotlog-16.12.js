@@ -104,7 +104,7 @@ import {
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.62';
+const APP_VERSION='18.63';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -5476,19 +5476,30 @@ function show(id,options={}){
     placeFlightPanel(entryReturnContext?.view||flightOwner);
     return;
   }
+  const leavingSettings=!$('settingsView')?.classList.contains('hidden')&&id!=='settingsView';
+  if(leavingSettings&&!options.settingsLeaveResolved&&settingsDirty()){
+    requestSettingsFormSave(id);
+    return;
+  }
+  if(settingsConfirmation)return;
   closeTransientPanels();
 
   if(!$('addView').classList.contains('hidden')&&id!=='addView'&&formUserEdited)saveEntryDraft();
 
+  const openingFlights=id==='flightsView'&&$('flightsView')?.classList.contains('hidden');
+  if(openingFlights){logbookWindowEnd='';logbookOldestMonth=''}
+  if(id!=='todayView')mobileBriefingController?.close();
+  if(id==='todayView'&&!phoneTodayShell())id='rosterView';
   const dashboardMode=id==='dashboardView';
   document.querySelectorAll('main>section').forEach(s=>{
     const visible=s.id===id||(dashboardMode&&s.id==='totalsView');
     s.classList.toggle('hidden',!visible);
   });
 
-  document.querySelectorAll('.nav button').forEach(b=>
-    b.classList.toggle('active',b.dataset.view===id)
-  );
+  document.querySelectorAll('.nav button').forEach(b=>{
+    const more=b.hasAttribute('data-phone-more');
+    b.classList.toggle('active',more?PHONE_MORE_VIEWS.has(id):b.dataset.view===id);
+  });
   if(id!=='flightsView')cancelLogbookAutoLoad();
 
   const fresh=viewVersions.get(id)===viewVersion();
@@ -5499,10 +5510,16 @@ function show(id,options={}){
   if(id==='payrollView'&&!fresh)renderPayroll(true);
   if(id==='expiryView'&&!fresh)renderExpiry();
   if(id==='settingsView'&&!fresh)renderSettings();
+  if(id==='todayView')renderTodayBriefing();
 
   if(id==='flightsView'){
+    if(options.logbookEntryId&&!String(logbookSearchQuery||'').trim()){
+      const hit=(operationalDatabase?.records||[]).find(row=>row?.id===options.logbookEntryId);
+      const month=String(hit?.date||'').slice(0,7);
+      if(/^\d{4}-\d{2}$/.test(month)){logbookWindowEnd=month;logbookOldestMonth=''}
+    }
     if(options.logbookEntryId&&!document.querySelector('[data-logbook-entry-id="'+CSS.escape(String(options.logbookEntryId))+'"]')){
-      const ordered=entryActivityRows().filter(isCompletedLogbookEntry).filter(f=>logbookMatchesQuery(f,logbookSearchQuery)).sort(compareLogbookEntries);
+      const ordered=completedLogbookRecords().filter(f=>logbookMatchesQuery(f,logbookSearchQuery)).sort(compareLogbookEntries);
       const idx=ordered.findIndex(f=>f.id===options.logbookEntryId);if(idx>=0)logbookRenderLimit=Math.max(logbookRenderLimit,idx+1);
     }
     const anchor=options.logbookEntryId&&document.querySelector('[data-logbook-entry-id="'+CSS.escape(String(options.logbookEntryId))+'"]');
@@ -5877,9 +5894,9 @@ function rosterCalendarEvents(dayGroups){
   }
   return events;
 }
-function rosterCalendarCells(month,groupsByDate,todayKey){
+function rosterCalendarCells(month,groupsByDate,todayKey,layoverSpans){
   return rosterCalendarDates(month).map(date=>{
-    const dayGroups=groupsByDate.get(date)||[],events=rosterCalendarEvents(dayGroups),layover=rosterDateHasLayover(date),outside=date.slice(0,7)!==month,selected=date===rosterSelectedDate,isToday=date===todayKey,visible=events.slice(0,2),extra=Math.max(0,events.length-visible.length);
+    const dayGroups=groupsByDate.get(date)||[],events=rosterCalendarEvents(dayGroups),layover=dateInLayoverSpans(date,layoverSpans),outside=date.slice(0,7)!==month,selected=date===rosterSelectedDate,isToday=date===todayKey,visible=events.slice(0,2),extra=Math.max(0,events.length-visible.length);
     return`<button type="button" class="roster-calendar-day${outside?' outside':''}${selected?' selected':''}${isToday?' today':''}${layover?' layover':''}${events.length?' has-events':''}" data-roster-date="${date}" aria-pressed="${selected?'true':'false'}"><span class="roster-day-number">${Number(date.slice(8,10))}</span><span class="roster-day-events">${visible.map(ev=>`<span class="roster-event roster-event-${ev.type}${ev.locked?' roster-event-locked':''}">${esc(ev.label)}</span>`).join('')}${extra?`<span class="roster-event-more">+${extra}</span>`:''}</span></button>`;
   }).join('');
 }
@@ -5894,15 +5911,21 @@ function rosterMonthActualBlockMins(rows){
   return sum((rows||[]).filter(isFlight),entryBlockMins);
 }
 let rosterRenderRevision=0,rosterStartupSplash=true;
-function dismissRosterSplash(){if(!rosterStartupSplash)return;rosterStartupSplash=false;$('nexaBoot')?.remove()}
+function dismissRosterSplash(){
+  if(!rosterStartupSplash)return;
+  rosterStartupSplash=false;
+  const splash=$('nexaBoot');
+  if(!splash)return;
+  setTimeout(()=>splash.remove(),Math.max(0,1050-(performance.now()-rosterSplashStarted)));
+}
 async function renderRoster(){
   const revision=++rosterRenderRevision;
   const box=$('rosterList');if(!box){dismissRosterSplash();return}
-  cleanupRosterDuplicates();
   if($('aerolineImportStatus'))$('aerolineImportStatus').textContent=aerolineImportStatusText();
   
-  const todayKey=isoDateLocal(new Date()),rows=displayActivityRows(),groups=rosterGroups(rows),groupsByDate=rosterGroupsByDate(groups),month=rosterCalendarMonth||monthNow();
-  const panelMonths=[rosterShiftMonth(month,-1),month,rosterShiftMonth(month,1)],calendarPanels=panelMonths.map((panelMonth,i)=>`<div class="roster-calendar-panel${i===1?' current':''}" data-roster-panel-month="${panelMonth}"><div class="roster-calendar-grid">${rosterCalendarCells(panelMonth,groupsByDate,todayKey)}</div></div>`).join('');
+  const todayKey=isoDateLocal(new Date()),month=rosterCalendarMonth||monthNow(),panelMonths=rosterPanelMonths(month);
+  const rows=displayRowsInMonths(panelMonths),groups=rosterGroups(rows),groupsByDate=rosterGroupsByDate(groups),layoverSpans=rosterLayoverSpans();
+  const calendarPanels=panelMonths.map((panelMonth,i)=>`<div class="roster-calendar-panel${i===1?' current':''}" data-roster-panel-month="${panelMonth}"><div class="roster-calendar-grid">${rosterCalendarCells(panelMonth,groupsByDate,todayKey,layoverSpans)}</div></div>`).join('');
   const monthRows=monthCreditEntries(month,rows),monthGroups=groups.filter(g=>String(g.date||'').slice(0,7)===month),monthSchedule=rosterMonthScheduledBlockMins(monthRows),monthActual=rosterMonthActualBlockMins(monthRows),monthDuty=rosterMonthDutyMins(monthGroups,monthRows),monthCredit=monthCreditMins(month,rows);
   const selectedDate=rosterSelectedDate,selectedGroups=selectedDate?(groupsByDate.get(selectedDate)||[]):[];
   box.innerHTML=`
@@ -5912,13 +5935,12 @@ async function renderRoster(){
       <div class="roster-calendar-viewport" data-roster-calendar-swipe><div class="roster-calendar-track">${calendarPanels}</div></div>
       <div class="roster-month-totals"><div><span>SCHEDULED BLOCK HOURS</span><b>${fmt(monthSchedule)}</b></div><div><span>ACTUAL BLOCK HOURS</span><b>${fmt(monthActual)}</b></div><div><span>TOT DUTY</span><b>${fmt(monthDuty)}</b></div><div><span>TOT CREDIT</span><b>${fmt(monthCredit)}</b></div></div>
       <div class="roster-month-actions">
-        <button type="button" class="roster-portal-btn" data-roster-portal title="UPDATE roster for selected month"><span>ROSTER</span><b>UPDATE</b></button>
-        <button type="button" class="roster-alarm-btn hidden" data-roster-alarm aria-label="Alarms" title="Alarms" aria-expanded="false"><span>ALARMS</span><b aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 7.5v5l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></b></button>
+        <button type="button" class="roster-portal-btn" data-roster-portal title="Open roster portal"><span>ROSTER PORTAL</span><b>Update</b></button>
+        <button type="button" class="roster-alarm-btn hidden" data-roster-alarm data-alarm-set="0" aria-label="Alarms" title="Alarms" aria-expanded="false"><b aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 7.5v5l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.2 4.2 3.8 6.6M17.8 4.2l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></b><span data-alarm-next>Not Set</span></button>
       </div>
     </div>
-    <div id="rosterRestDetails"></div>
     <div class="roster-agenda" id="rosterAgenda">
-      <div class="roster-agenda-title">${rosterSelectedDate?`<button type="button" class="secondary" aria-expanded="false" data-add-roster-entry="${esc(rosterSelectedDate)}">+ Add Flight</button>`:'Roster details'}<button type="button" class="secondary" data-roster-shot>📷 entry</button></div>
+      <div class="roster-agenda-title">${rosterSelectedDate?`<button type="button" class="secondary" aria-expanded="false" data-add-roster-entry="${esc(rosterSelectedDate)}">+ Add Entry</button>`:'Roster details'}<button type="button" class="secondary" data-roster-shot>📷 entry</button></div>
       <div class="roster-agenda-list" id="rosterAgendaDetails">Loading…</div>
     </div>`;
   displayMonthPicker($('rosterMonthSelect'));
@@ -5926,7 +5948,6 @@ async function renderRoster(){
   dismissRosterSplash();
   await Promise.allSettled([
     (async()=>{try{const html=selectedDate?await rosterGroupHtml(selectedGroups,true):'<div class="empty">Select a day to view its roster details.</div>';if(revision===rosterRenderRevision)$('rosterAgendaDetails').innerHTML=html}catch(error){console.error('Roster agenda failed',error);if(revision===rosterRenderRevision)$('rosterAgendaDetails').textContent='Unable to load details for this day.'}})(),
-    (async()=>{try{const html=await weeklyRestRosterHtml(displayActivityRows(),selectedDate);if(revision===rosterRenderRevision)$('rosterRestDetails').innerHTML=html}catch(error){console.error('Roster rest details failed',error);if(revision===rosterRenderRevision)$('rosterRestDetails').textContent='Rest details unavailable.'}})()
   ]);
 }
 
@@ -8906,7 +8927,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   window.addEventListener('pagehide',()=>{try{flushExpiryAutosave();saveEntryDraft()}catch{};flushFlightStore().catch(()=>{})});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'){try{flushExpiryAutosave();saveEntryDraft()}catch{};flushFlightStore().catch(()=>{})}});
 
-  populateCurrencySelect($('tripCashCurrency'),QUICK_CASH_CURRENCIES);updateAppHeader();resetEntry(false);refreshEntrySuggestions();[...CREW_NAME_FIELDS,'expiryEndorsedBy'].forEach(id=>setupSmartAutocomplete(id,()=>entrySuggestionDb.crew,4));setupSmartAutocomplete('type',()=>entrySuggestionDb.types);resetTrip();resetDutyEditor();$('payrollMonth').value=monthNow();displayMonthPicker($('payrollMonth'));displayMonthPicker($('payslipDocumentMonth'));$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||'';renderDuty();applyPayrollEntryFields();updatePrefixUI();updateProfilePhotoSettings();updateCurrencyUI();show('rosterView');render();syncDatabaseReady=true;drawSyncState();scheduleAutoSync('startup',startupTime);
+  populateCurrencySelect($('tripCashCurrency'),QUICK_CASH_CURRENCIES);updateAppHeader();resetEntry(false);refreshEntrySuggestions();[...CREW_NAME_FIELDS,'expiryEndorsedBy'].forEach(id=>setupSmartAutocomplete(id,()=>entrySuggestionDb.crew,4));setupSmartAutocomplete('type',()=>entrySuggestionDb.types);resetTrip();resetDutyEditor();$('payrollMonth').value=monthNow();displayMonthPicker($('payrollMonth'));displayMonthPicker($('payslipDocumentMonth'));$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||'';renderDuty();applyPayrollEntryFields();updatePrefixUI();updateProfilePhotoSettings();updateCurrencyUI();try{show('rosterView');render()}catch(error){console.error('Startup roster failed',error);try{dismissRosterSplash()}catch{};const splash=$('nexaBoot');splash?.remove();rosterStartupSplash=false;try{show('rosterView')}catch{}};syncDatabaseReady=true;drawSyncState();scheduleAutoSync('startup',startupTime);
   startPayslips().catch(error=>{
     $('payslipStatus').textContent='Payslip archive unavailable.';
     console.warn('Payslip initialization failed',error);
