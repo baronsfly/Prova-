@@ -1,6 +1,10 @@
+/**
+ * Overnight Morocco night premium + Roster TOT CREDIT alignment.
+ * MC-01 Fase 4: payroll-projection.mjs removed (zero app callers); tier/credit checks stay local.
+ */
 import {createActivityEngine} from '../Common/modules/activity-engine.mjs';
 import {createRosterPlanning} from '../Common/modules/roster-planning.mjs';
-import {projectPayroll,tierPay} from '../Common/modules/payroll-projection.mjs';
+import {existsSync} from 'node:fs';
 
 function mins(t){
   const m=String(t||'').trim().match(/^(\d+):(\d{1,2})$/);
@@ -18,6 +22,17 @@ function isFlight(f){return f?.dutyType==='Flight'}
 function inMonth(date,month){return String(date||'').slice(0,7)===month}
 function scheduleBlockMins(f){return f?.schedOut&&f?.schedIn?timeSpanMins(f.schedOut,f.schedIn):0}
 function fmt(m){return `${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`}
+
+/** Former payroll-projection.tierPay — kept inline for regression only. */
+function tierPay(hours,st){
+  hours=Math.max(0,Number(hours)||0);
+  const a=Number(st.t1Max)||0,b=Math.max(a,Number(st.t2Max)||a),c=Math.max(b,Number(st.t3Max)||b);
+  let left=hours,total=0,h=Math.min(left,a);total+=h*Number(st.t1Rate||0);left-=h;
+  h=Math.min(Math.max(0,left),b-a);total+=h*Number(st.t2Rate||0);left-=h;
+  h=Math.min(Math.max(0,left),c-b);total+=h*Number(st.t3Rate||0);left-=h;
+  if(left>0)total+=left*Number(st.t4Rate||0);
+  return total;
+}
 
 const engine=createActivityEngine({
   upper:v=>String(v||'').toUpperCase(),
@@ -92,20 +107,23 @@ const rosterCredit=planning.monthCreditMins(month);
 const fs=planning.operationalEntriesForMonth(month);
 const stalePayroll=fs.reduce((n,f)=>n+engine.creditMinsForEntry(f,fs),0);
 const st={t1Max:25,t1Rate:170,t2Max:50,t2Rate:370,t3Max:75,t3Rate:665,t4Rate:1400,base:0,allowance:0,transport:0,pos:0,telephone:0,uniform:0,meal:0,deduction:0,joinDate:'2014-04-01',trainingRate:0,layoverRate:25,simAllowance:0,dayOffRate:0};
-const aligned=projectPayroll({
-  st,rosterPrimary:true,fs,creditFs:planning.monthCreditEntries(month),tripResults:[],extras:{arrears:0},dayOffEvents:[],month
-},{creditMinsForEntry:engine.creditMinsForEntry,instructionSectorForPayroll:()=>false,isSim:()=>false,userIsSimTrainer:()=>false,isFlight});
+const creditFs=planning.monthCreditEntries(month);
+const alignedCreditMins=creditFs.reduce((n,f)=>n+engine.creditMinsForEntry(f,creditFs),0);
 
 if(rosterCredit!==retCredit)throw new Error(`roster credit ${fmt(rosterCredit)} != return ${fmt(retCredit)}`);
 if(stalePayroll===rosterCredit)throw new Error('expected planning subset to under-count before alignment');
-if(aligned.creditMins!==rosterCredit)throw new Error(`payroll ${fmt(aligned.creditMins)} != roster ${fmt(rosterCredit)}`);
+if(alignedCreditMins!==rosterCredit)throw new Error(`aligned ${fmt(alignedCreditMins)} != roster ${fmt(rosterCredit)}`);
 if(tierPay(89,st)!==49725)throw new Error('tier pay regression at 89:00');
+
+if(existsSync(new URL('../Common/modules/payroll-projection.mjs', import.meta.url))){
+  throw new Error('payroll-projection.mjs should be removed');
+}
 
 console.log(JSON.stringify({
   ok:true,
   overnightPair:fmt(total),
   rosterCredit:fmt(rosterCredit),
   stalePayroll:fmt(stalePayroll),
-  alignedPayroll:fmt(aligned.creditMins),
+  alignedPayroll:fmt(alignedCreditMins),
   gapFixed:fmt(rosterCredit-stalePayroll)
 },null,2));

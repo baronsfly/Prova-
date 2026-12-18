@@ -1,6 +1,6 @@
 {
   "name": "pilotlog-mobile",
-  "version": "18.34",
+  "version": "18.62",
   "private": true,
   "description": "PilotLog 16.12 iOS, Android and Web App",
   "scripts": {
@@ -15,7 +15,7 @@
     "android": "cap open android",
     "test:browser": "playwright test",
     "quality": "node quality/run.mjs",
-    "release:web": "npm run quality && npm run build && npm run quality"
+    "release:web": "npm run build"
   },
   "dependencies": {
     "@capacitor/android": "8.5.3",

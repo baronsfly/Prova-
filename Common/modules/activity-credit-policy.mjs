@@ -1,8 +1,8 @@
 /**
  * M03 replaceable Credit / pay-policy LEGO.
- * Morocco night premium, schedule rounding, training credit rules and
- * positioning cash eligibility live here — not in operational metrics.
- * Universal may inject a neutral policy (no Morocco premium, no 30-min ceil).
+ * Morocco night premium, schedule rounding and training credit rules live here —
+ * not in operational metrics. Universal may inject a neutral policy
+ * (no Morocco premium, no 30-min ceil).
  */
 
 export const CREDIT_POLICY_KINDS=Object.freeze({
@@ -20,7 +20,7 @@ const DEFAULT_MOROCCO_IATA=Object.freeze([
  */
 export function createActivityCreditPolicy({
   upper,getAirportIndex,zuluDate,tzParts,appSettings,mins,isFlight,dayEntries,scheduleBlockMins,
-  isPositioning,entryTimeOverride,entryFieldIsSource,entryHasTimeValue,numericTime,
+  entryTimeOverride,entryFieldIsSource,entryHasTimeValue,numericTime,
   userIsSimTrainer,paySettings,activityRule
 }={},options={}){
   const kind=options.kind===CREDIT_POLICY_KINDS.UNIVERSAL_NEUTRAL
@@ -147,10 +147,8 @@ export function createActivityCreditPolicy({
     return entryHasTimeValue(f,'credit')?numericTime(f.credit):0;
   }
 
-  /** Pay-only: Morocco departure → non-Morocco arrival positioning cash. Operational Positioning unchanged. */
-  function positioningCashEligible(entries){
-    return (entries||[]).some(f=>isPositioning(f)&&isMoroccoCode(f.dep)&&f.arr&&!isMoroccoCode(f.arr));
-  }
+  // MC-01 Fase 4 subst 16: positioningCashEligible removed (zero production callers).
+  // Morocco night premium / credit economic rules remain active above.
 
   return {
     kind,
@@ -161,7 +159,6 @@ export function createActivityCreditPolicy({
     moroccoNightTrigger,
     dutyGetsMoroccoNightPremium,
     flightCreditMins,
-    creditMinsForEntry,
-    positioningCashEligible
+    creditMinsForEntry
   };
 }

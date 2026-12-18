@@ -1,10 +1,18 @@
 /**
- * Layover Allowance settings (§05 articulation).
+ * Layover Allowance settings (§05 articulation + MC-01 Fase 3 §10).
  * Times/units only live in Layover; rates/currency are Settings inputs for Payroll.
+ * Single deduction basis only after explicit user choice — no auto-migration of legacy multi-basis.
  */
 
 const LAYOVER_PAID_BY = Object.freeze(['hours', 'days', 'nights']);
 const LAYOVER_DAY_BASIS = Object.freeze(['hours24', 'calendar']);
+/** Official §10 bases. Credit Hours is never a layover deduction base. */
+export const LAYOVER_DEDUCTION_BASES = Object.freeze([
+  'dutyDuration',
+  'scheduledBlock',
+  'actualBlock',
+  'airTime'
+]);
 
 export function emptyLayoverSettings(){
   return {
@@ -15,6 +23,10 @@ export function emptyLayoverSettings(){
     utcOffsetHours: 0,
     rate: null,
     currency: '',
+    /** Explicit single basis only. null = none chosen (legacy multi-basis not migrated). */
+    deductionBasis: null,
+    deductionRounding: {enabled: false, direction: '', minutes: ''},
+    /** Legacy multi-basis checkboxes — retained for read; never auto-converted to deductionBasis. */
     deduct: {credit: false, flight: false, duty: false},
     offAllowance: {enabled: false, amount: null},
     holidayAllowance: {enabled: false, amount: null},
@@ -41,9 +53,32 @@ function clockOr(value, fallback){
   return /^\d{1,2}:\d{2}$/.test(text) ? text : fallback;
 }
 
+function normalizeDeductionBasis(value){
+  const id = String(value || '').trim();
+  if(LAYOVER_DEDUCTION_BASES.includes(id)) return id;
+  // Aliases from UI / older drafts — still explicit single choices, not multi-legacy.
+  if(id === 'duty' || id === 'totalDuty') return 'dutyDuration';
+  if(id === 'scheduled' || id === 'schedBlock') return 'scheduledBlock';
+  if(id === 'block' || id === 'flight' || id === 'actual') return 'actualBlock';
+  if(id === 'air') return 'airTime';
+  return null;
+}
+
+/**
+ * Explicit single basis only. Legacy deduct.{credit,flight,duty} never implies a basis.
+ */
+export function hasExplicitDeductionBasis(settings){
+  return normalizeDeductionBasis(settings?.deductionBasis) != null;
+}
+
+export function resolveLayoverDeductionBasis(settings){
+  return normalizeDeductionBasis(settings?.deductionBasis);
+}
+
 /**
  * Normalize Settings → Layover Allowance from payroll config shape or LEGO shape.
  * Does not invent contract rules; only maps known keys.
+ * Does NOT auto-migrate legacy multi-basis deduct flags into deductionBasis.
  */
 export function normalizeLayoverSettings(raw, opts = {}){
   const base = emptyLayoverSettings();
@@ -53,7 +88,7 @@ export function normalizeLayoverSettings(raw, opts = {}){
   }
 
   // Already LEGO-shaped
-  if(raw.paidBy || raw.nightWindow || raw.enablePaidInCash != null || raw.deduct){
+  if(raw.paidBy || raw.nightWindow || raw.enablePaidInCash != null || raw.deduct || raw.deductionBasis != null){
     base.enabled = raw.enabled === true;
     base.paidBy = LAYOVER_PAID_BY.includes(raw.paidBy) ? raw.paidBy : 'hours';
     base.dayBasis = LAYOVER_DAY_BASIS.includes(raw.dayBasis) ? raw.dayBasis : 'calendar';
@@ -64,6 +99,12 @@ export function normalizeLayoverSettings(raw, opts = {}){
     base.utcOffsetHours = clampOffset(raw.utcOffsetHours);
     base.rate = numOrNull(raw.rate);
     base.currency = String(raw.currency || opts.currency || '');
+    base.deductionBasis = normalizeDeductionBasis(raw.deductionBasis);
+    base.deductionRounding = {
+      enabled: !!raw.deductionRounding?.enabled,
+      direction: String(raw.deductionRounding?.direction || ''),
+      minutes: raw.deductionRounding?.minutes ?? ''
+    };
     base.deduct = {
       credit: !!raw.deduct?.credit,
       flight: !!raw.deduct?.flight,
@@ -94,6 +135,13 @@ export function normalizeLayoverSettings(raw, opts = {}){
   const rateBox = base.paidBy === 'nights' ? c.nights : base.paidBy === 'days' ? c.tripDays : c.layoverHours;
   base.rate = numOrNull(rateBox?.rate ?? lay.rate);
   base.currency = String(opts.currency || lay.currency || '');
+  // Explicit single basis only — never infer from multi-flag legacy deductions.
+  base.deductionBasis = normalizeDeductionBasis(lay.deductionBasis ?? d.basis ?? d.deductionBasis);
+  base.deductionRounding = {
+    enabled: !!(lay.deductionRounding?.enabled || d.rounding?.enabled),
+    direction: String(lay.deductionRounding?.direction || d.rounding?.direction || ''),
+    minutes: lay.deductionRounding?.minutes ?? d.rounding?.minutes ?? ''
+  };
   base.deduct = {
     credit: !!(d.positioning || d.credit || d.otherActivities),
     flight: !!d.flightTime,
@@ -113,11 +161,14 @@ export function normalizeLayoverSettings(raw, opts = {}){
 /** Which Add Layover controls are visible for the current settings. */
 export function layoverFormVisibility(settings){
   const s = normalizeLayoverSettings(settings);
+  const hasBasis = hasExplicitDeductionBasis(s);
   return {
     showHoursFields: s.enabled && s.paidBy === 'hours',
     showDaysFields: s.enabled && s.paidBy === 'days',
     showNightsFields: s.enabled && s.paidBy === 'nights',
-    showDeductHints: s.enabled && s.paidBy === 'hours' && (s.deduct.credit || s.deduct.flight || s.deduct.duty),
+    showDeductHints: s.enabled && s.paidBy === 'hours' && hasBasis,
+    showLegacyDeductPending: s.enabled && s.paidBy === 'hours' && !hasBasis && (s.deduct.credit || s.deduct.flight || s.deduct.duty),
+    deductionBasis: s.deductionBasis,
     showNotReceived: s.enableNotReceived === true,
     showPaidInCash: s.enablePaidInCash === true,
     showHoliday: s.holidayAllowance.enabled === true,
@@ -136,12 +187,16 @@ export function applyLayoverSettingsToPayrollConfig(config, settings){
   lay.enableNotReceived = s.enableNotReceived;
   lay.utcOffsetHours = s.utcOffsetHours;
   lay.holidayAllowance = {enabled: s.holidayAllowance.enabled, amount: s.holidayAllowance.amount};
+  lay.deductionBasis = s.deductionBasis;
+  lay.deductionRounding = {...s.deductionRounding};
+  // Preserve legacy multi flags as stored (no auto-clear / no auto-migrate).
   lay.deductions = {
     ...(lay.deductions || {}),
     flightTime: s.deduct.flight,
     dutyTime: s.deduct.duty,
     positioning: s.deduct.credit,
-    credit: s.deduct.credit
+    credit: s.deduct.credit,
+    basis: s.deductionBasis
   };
   const components = {...(lay.components || {})};
   const clear = key => ({...(components[key] || {}), enabled: false});

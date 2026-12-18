@@ -110,19 +110,11 @@ test('Training credit rules stay in credit policy; manuals/imported preserved',(
   assert.equal(engine.creditMinsForEntry({dutyType:'Flight',credit:120,timeOverrides:{credit:true}}),120);
 });
 
-test('positioningCashEligible is pay-only Morocco→abroad',()=>{
+test('Morocco positioning cash path removed; operational Positioning duration remains',()=>{
   const policy=createActivityCreditPolicy(baseDeps());
-  assert.equal(policy.positioningCashEligible([
-    {dutyType:'Positioning',dep:'CMN',arr:'BRU'}
-  ]),true);
-  assert.equal(policy.positioningCashEligible([
-    {dutyType:'Positioning',dep:'BRU',arr:'CMN'}
-  ]),false);
-  assert.equal(policy.positioningCashEligible([
-    {dutyType:'Flight',dep:'CMN',arr:'BRU'}
-  ]),false);
-  // Operational positioning duration remains engine entryDutyMins, not cash eligibility
+  assert.equal(typeof policy.positioningCashEligible,'undefined');
   const engine=createActivityEngine(baseDeps());
+  assert.equal(typeof engine.positioningCashEligible,'undefined');
   assert.equal(engine.entryDutyMins({dutyType:'Positioning',schedOut:'10:00',schedIn:'12:30'}),150);
 });
 
@@ -140,4 +132,71 @@ test('Activity Engine operates without Payroll modules',async()=>{
   assert.equal(metrics.block,127);
   assert.equal(metrics.airTime,105);
   assert.equal(metrics.credit,150); // ceil 130→150, no Morocco premium on BRU dep
+});
+
+import {pfEventClock,pfCounterValues} from '../Common/modules/activity-engine.mjs';
+
+test('PF event clocks use OFF/ON with independent OUT/IN fallbacks',()=>{
+  assert.equal(pfEventClock({off:'10:15',out:'10:05'},'takeoff'),'10:15');
+  assert.equal(pfEventClock({out:'10:05'},'takeoff'),'10:05');
+  assert.equal(pfEventClock({},'takeoff'),'');
+  assert.equal(pfEventClock({on:'12:00',in:'12:12'},'landing'),'12:00');
+  assert.equal(pfEventClock({in:'12:12'},'landing'),'12:12');
+});
+
+test('PF counters leave empty when event clocks are missing; zero when PF off',()=>{
+  assert.deepEqual(pfCounterValues({pf:false,hasTakeoffTime:false,hasLandingTime:false}),{
+    dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0
+  });
+  assert.deepEqual(pfCounterValues({pf:true,takeoffIsNight:true,landingIsNight:false,hasTakeoffTime:true,hasLandingTime:true}),{
+    dayTakeoffs:0,nightTakeoffs:1,dayLandings:1,nightLandings:0
+  });
+  assert.deepEqual(pfCounterValues({pf:true,takeoffIsNight:false,landingIsNight:true,hasTakeoffTime:false,hasLandingTime:true}),{
+    dayTakeoffs:null,nightTakeoffs:null,dayLandings:0,nightLandings:1
+  });
+});
+
+test('Locked entries read saved fundamentals only — no reconstruction',()=>{
+  const engine=createActivityEngine(baseDeps({entryBlockMins:()=>999}));
+  const locked={
+    locked:true,dutyType:'Flight',date:'2026-11-19',dep:'BRU',arr:'CMN',
+    schedOut:'10:00',schedIn:'12:10',out:'10:05',off:'10:15',on:'12:00',in:'12:12',
+    schedBlock:111,block:222,airTime:333,totalDuty:444,simulatorTime:0,night:55,groundTime:11,credit:66
+  };
+  const metrics=engine.calculateActivityMetrics(locked);
+  assert.equal(metrics.schedBlock,111);
+  assert.equal(metrics.block,222);
+  assert.equal(metrics.airTime,333);
+  assert.equal(metrics.totalDuty,444);
+  assert.equal(metrics.groundTime,11);
+  assert.equal(metrics.credit,66);
+  assert.equal(engine.fundamentalMins(locked,'block'),222);
+  assert.equal(engine.fundamentalMins(locked,'airTime'),333);
+  assert.equal(engine.calculatedTimeGroupValue(locked,'pic'),0); // no saved pic → empty→0 for group display
+  assert.equal(engine.airTimeMins({...locked,locked:true,airTime:null}),0);
+});
+
+test('Ground Time is Total Flight Time minus Air Time',()=>{
+  const engine=createActivityEngine(baseDeps({entryBlockMins:()=>127}));
+  const flight={
+    dutyType:'Flight',date:'2026-11-19',dep:'BRU',arr:'CMN',
+    out:'10:05',off:'10:15',on:'12:00',in:'12:12',block:127
+  };
+  assert.equal(engine.airTimeMins(flight),105);
+  assert.equal(engine.totalFlightTimeMins(flight),127);
+  assert.equal(engine.groundTimeMins(flight),22);
+  assert.equal(engine.calculateActivityMetrics(flight).groundTime,22);
+});
+
+test('Official fundamentalMins aliases match §3 names',()=>{
+  const engine=createActivityEngine(baseDeps({entryBlockMins:e=>e?.block||0}));
+  const flight={
+    dutyType:'Flight',date:'2026-11-19',dep:'BRU',arr:'CMN',role:'PIC',
+    schedOut:'10:00',schedIn:'12:10',out:'10:05',off:'10:15',on:'12:00',in:'12:12',block:127,
+    onDuty:'09:20',offDuty:'12:42'
+  };
+  assert.equal(engine.fundamentalMins(flight,'scheduledBlock'),130);
+  assert.equal(engine.fundamentalMins(flight,'actualBlock'),127);
+  assert.equal(engine.fundamentalMins(flight,'airTime'),105);
+  assert.equal(engine.fundamentalMins(flight,'dutyDuration'),202);
 });
