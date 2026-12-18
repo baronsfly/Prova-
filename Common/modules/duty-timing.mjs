@@ -1,17 +1,16 @@
 /**
  * Configurable report / checkout offsets for Entry.
- * Flight · Simulator · Ground course · Positioning.
+ * Flight · Simulator · Ground course only — Positioning stays schedule-as-is.
  * Values live in app settings; no company-specific hardcodes in call sites.
  */
 
-const TYPES=Object.freeze(['Flight','Simulator','GroundCourse','Positioning']);
+const TYPES=Object.freeze(['Flight','Simulator','GroundCourse']);
 
 export function emptyDutyTiming(){
   return {
     Flight:{before:0,checkout:0},
     Simulator:{before:0,checkout:0},
-    GroundCourse:{before:0,checkout:0},
-    Positioning:{before:0,checkout:0}
+    GroundCourse:{before:0,checkout:0}
   };
 }
 
@@ -34,7 +33,7 @@ function normalizeRow(row){
 
 export function normalizeDutyTiming(raw){
   const out=emptyDutyTiming();
-  const src=raw&&typeof raw==='object'?rowObject(raw):{};
+  const src=raw&&typeof raw==='object'?raw:{};
   for(const type of TYPES){
     const key=type==='GroundCourse'?(src.GroundCourse||src['Ground Course']||src.GroundDuty||src['Ground Duty']):src[type];
     out[type]=normalizeRow(key);
@@ -42,17 +41,12 @@ export function normalizeDutyTiming(raw){
   return out;
 }
 
-function rowObject(raw){
-  return raw&&typeof raw==='object'?raw:{};
-}
-
-/** Map Entry dutyType → settings row. Standby / OFF → null. */
+/** Map Entry dutyType → settings row. Positioning / Standby / OFF → null. */
 export function dutyTimingKey(dutyType){
   const u=String(dutyType||'').trim().toUpperCase();
   if(u==='FLIGHT')return'Flight';
   if(u==='SIMULATOR'||u==='SIM')return'Simulator';
   if(u==='GROUND DUTY'||u==='GROUND COURSE'||u==='GROUND')return'GroundCourse';
-  if(u==='POSITIONING'||u==='DHD'||u==='DHP')return'Positioning';
   return null;
 }
 

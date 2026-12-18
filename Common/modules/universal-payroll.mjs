@@ -9,14 +9,14 @@ export const PAY_FUNCTIONS=[
   {id:'custom',label:'Custom Function'}
 ];
 
-const TIME_BASES=[
+export const TIME_BASES=[
   {id:'airTime',label:'Air Time'},
   {id:'scheduledBlock',label:'Scheduled Block'},
   {id:'actualBlock',label:'Actual Block'},
   {id:'creditHours',label:'Credit Hours'}
 ];
 
-const DISTANCE_BASES=[
+export const DISTANCE_BASES=[
   {id:'greatCircle',label:'Great Circle Distance'},
   {id:'published',label:'Company Published Distance'}
 ];

@@ -1,10 +1,12 @@
 /**
  * Read-only view models (§01 Main, §03 Details, §04 Included, §06 PDF).
- * Screens read the stored layover fields.
+ * Screens never feed other modules — they only read from DB / engine outputs.
+ * Display adapter recovers 16.12 carriers when new LEGO fields are empty/0 (no DB write).
  */
 
 import {formatDurationText, formatPayableText} from './layover-quantities.mjs';
-import {normalizeStoredTrip} from './universal-payroll.mjs';
+import {toPayrollLayoverInput} from './layover-contracts.mjs';
+import {projectPayrollLayoverAmount} from './universal-payroll.mjs';
 
 function monthYearFromStart(start){
   const d = new Date(String(start || '').includes('T') && !/[Z+-]\d{2}:?\d{2}$/.test(start) ? `${start}Z` : start);
@@ -24,20 +26,89 @@ function positiveNumber(value){
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** Display reads the stored minutes and the stored amount. */
+function sumComponentGross(components){
+  if(!Array.isArray(components) || !components.length) return 0;
+  return components.reduce((sum, row) => sum + positiveNumber(row?.gross), 0);
+}
+
+/**
+ * Pure display resolve: new non-zero wins; else 16.12 carriers
+ * (overrides, universalLayover, M08 live projector, trip−duty, rate×hours). Never writes DB.
+ */
 export function resolveLayoverDisplay(trip = {}, opts = {}){
-  const row = normalizeStoredTrip(trip) || {};
-  const payableMins = positiveNumber(row.layover);
-  const durationMins = positiveNumber(row.trip);
-  const notReceived = !!row.notReceived;
-  const currency = String(row.allowanceCurrency || opts.currency || '').toUpperCase();
-  const amountValue = notReceived ? 0 : positiveNumber(row.allowance);
-  const cashText = positiveNumber(row.cashAmount) > 0
-    ? moneyText(row.cashAmount, row.cashCurrency)
+  const q = trip?.layoverQuantities || null;
+  const snap = trip?.universalLayover || null;
+  const overrides = trip?.tripOverrides || null;
+
+  const qPayableMins = positiveNumber(q?.totalPayableMinutes);
+  const qQty = positiveNumber(q?.payableQuantity);
+  const qNonHours = !!(q && q.payableUnit && q.payableUnit !== 'hours' && qQty > 0);
+  const hasNewPayable = !!(q && (qPayableMins > 0 || qNonHours));
+
+  let payableMins = 0;
+  let payableText = '';
+  if(hasNewPayable){
+    payableText = formatPayableText(q);
+    payableMins = qPayableMins || (q.payableUnit === 'hours' ? Math.round(qQty * 60) : 0);
+  }else{
+    const storedLay = positiveNumber(trip?.layover);
+    if(storedLay > 0){
+      payableMins = storedLay;
+    }else{
+      const overrideLay = positiveNumber(overrides?.layover);
+      const snapLay = positiveNumber(snap?.paidLayoverMinutes);
+      const tripMins = Number(trip?.trip);
+      const dutyMins = Number(trip?.duty);
+      const recovered = Number.isFinite(tripMins) && Number.isFinite(dutyMins)
+        ? Math.max(0, tripMins - dutyMins)
+        : 0;
+      payableMins = overrideLay || snapLay || recovered || 0;
+    }
+    payableText = formatDurationText(payableMins);
+  }
+
+  const durationMins = positiveNumber(q?.totalDurationMinutes)
+    || positiveNumber(trip?.trip)
+    || positiveNumber(snap?.tripMinutes)
+    || 0;
+
+  // §02 Not Received: zeros Calculated Amount; time stays visible; nothing to Payroll.
+  const notReceived = !!(trip?.notReceived || q?.notReceived);
+  let amountValue = 0;
+  let currency = String(trip?.allowanceCurrency || opts.currency || '').toUpperCase();
+  if(!notReceived){
+    amountValue = positiveNumber(trip?.allowance);
+    if(!amountValue){
+      amountValue = positiveNumber(overrides?.allowance)
+        || positiveNumber(snap?.grossTotal)
+        || sumComponentGross(snap?.components);
+    }
+    if(!amountValue && opts.payrollConfig){
+      const live = projectPayrollLayoverAmount({
+        config: opts.payrollConfig,
+        input: toPayrollLayoverInput(trip, q || trip?.layoverQuantities || null)
+      });
+      amountValue = positiveNumber(live.amount);
+      if(!currency) currency = String(live.currency || opts.currency || '').toUpperCase();
+    }
+    if(!amountValue){
+      const rate = positiveNumber(trip?.hourlyRate) || positiveNumber(opts.rate);
+      if(rate > 0 && payableMins > 0){
+        amountValue = Math.round((payableMins / 60) * rate * 100) / 100;
+      }
+    }
+  }
+  if(!currency){
+    currency = String(snap?.currency || opts.currency || '').toUpperCase();
+  }
+
+  const cashText = positiveNumber(trip?.cashAmount) > 0
+    ? moneyText(trip.cashAmount, trip.cashCurrency)
     : '';
+
   return {
     payableMins,
-    payableText: formatDurationText(payableMins),
+    payableText,
     durationMins,
     durationText: formatDurationText(durationMins),
     amountValue,
@@ -45,6 +116,7 @@ export function resolveLayoverDisplay(trip = {}, opts = {}){
     currency,
     cashText,
     notReceived,
+    // Historical freeze removed — always editable.
     amountFrozen: false
   };
 }
@@ -57,21 +129,20 @@ function xorDisplayMoney(display){
 
 /** §01 Main card row */
 export function mainLayoverCard(trip, opts = {}){
-  const row = normalizeStoredTrip(trip) || {};
-  const name = opts.name || row.name || 'LAYOVER';
-  const display = resolveLayoverDisplay(row, opts);
+  const name = opts.name || trip.stations || 'LAYOVER';
+  const display = resolveLayoverDisplay(trip, opts);
   const money = xorDisplayMoney(display);
   return {
-    id: row.id,
+    id: trip.id,
     name,
-    monthYear: monthYearFromStart(row.start),
-    start: row.start,
-    end: row.end,
+    monthYear: monthYearFromStart(trip.start),
+    start: trip.start,
+    end: trip.end,
     totalPayableTime: display.payableText,
     amount: money.amount,
     cash: money.cash,
     payableMins: display.payableMins,
-    amountValue: display.cashText ? positiveNumber(row.cashAmount) : display.amountValue,
+    amountValue: display.cashText ? positiveNumber(trip?.cashAmount) : display.amountValue,
     amountFrozen: false,
     readOnly: false
   };
@@ -79,20 +150,19 @@ export function mainLayoverCard(trip, opts = {}){
 
 /** §03 Details */
 export function detailsLayoverView(trip, opts = {}){
-  const row = normalizeStoredTrip(trip) || {};
-  const display = resolveLayoverDisplay(row, opts);
+  const display = resolveLayoverDisplay(trip, opts);
   const money = xorDisplayMoney(display);
   return {
-    id: row.id,
-    name: opts.name || row.name || 'LAYOVER',
-    start: row.start,
-    end: row.end,
+    id: trip.id,
+    name: opts.name || trip.stations || 'LAYOVER',
+    start: trip.start,
+    end: trip.end,
     totalDuration: display.durationText,
     totalPayableTime: display.payableText,
     amount: money.amount,
     // No separate "Cash Received" row — XOR folds cash into Amount.
     cashReceived: '',
-    remarks: row.remarks || '',
+    remarks: trip.remarks || '',
     amountFrozen: false,
     readOnly: false,
     canEdit: true,
@@ -100,20 +170,21 @@ export function detailsLayoverView(trip, opts = {}){
   };
 }
 
-/** §04 Included Entries — only the deduction types selected in settings. */
-export function includedEntriesView(entries = [], quantities = null, deduct = null){
-  const flags = {
-    credit: !!deduct?.credit,
-    flight: !!deduct?.flight,
-    duty: !!deduct?.duty
-  };
-  const byId = new Map((quantities?.included || []).map(row => [row.id, row]));
-  return (entries || []).map(entry => {
-    const row = byId.get(entry.id) || {};
+/** §04 Included Entries — omit zero deductions; Duty Time only on last duty leg. */
+export function includedEntriesView(entries = [], quantities = null){
+  const deducted = new Map((quantities?.included || []).map(row => [row.id, row]));
+  const list = entries || [];
+  const lastDutyIndex = [...list].map((e, i) => ({e, i})).reverse().find(x => Number(x.e.totalDuty) > 0 || deducted.get(x.e.id)?.dutyMinutes > 0)?.i ?? -1;
+
+  return list.map((entry, index) => {
+    const row = deducted.get(entry.id) || {};
+    const credit = Number(row.creditMinutes || 0);
+    const flight = Number(row.flightMinutes || 0);
+    const duty = index === lastDutyIndex ? Number(row.dutyMinutes || entry.totalDuty || 0) : 0;
     const deductions = [];
-    if(flags.credit && Number(row.creditMinutes) > 0) deductions.push({label: 'Credit Time', text: formatDurationText(row.creditMinutes)});
-    if(flags.flight && Number(row.flightMinutes) > 0) deductions.push({label: 'Flight Time', text: formatDurationText(row.flightMinutes)});
-    if(flags.duty && Number(row.dutyMinutes) > 0) deductions.push({label: 'Duty Time', text: formatDurationText(row.dutyMinutes)});
+    if(credit > 0) deductions.push({label: 'Credit Time', text: formatDurationText(credit)});
+    if(flight > 0) deductions.push({label: 'Flight Time', text: formatDurationText(flight)});
+    if(duty > 0) deductions.push({label: 'Duty Time', text: formatDurationText(duty)});
     return {
       id: entry.id,
       date: entry.date || '',
@@ -130,12 +201,11 @@ export function includedEntriesView(entries = [], quantities = null, deduct = nu
 
 /** §06 PDF Layover columns + Out of Payroll */
 export function pdfLayoverRows(trips = [], opts = {}){
-  return (trips || []).map(source => {
-    const trip = normalizeStoredTrip(source) || {};
+  return (trips || []).map(trip => {
     const display = resolveLayoverDisplay(trip, opts);
     const notReceived = display.notReceived || !!trip.notReceived;
     const paidInCash = !!trip.paidInCash;
-    const inPayroll = !(notReceived || paidInCash || trip.payslipInclusion === 'outside' || trip.paidOutsidePayslip);
+    const inPayroll = !(notReceived || paidInCash || trip.payslipInclusion === 'outside' || trip.paidOutsidePayslip || trip.universalLayover?.payslip === 'excluded');
     const amount = inPayroll ? display.amountText : '';
     let outOfPayroll = '';
     if(notReceived){
@@ -150,7 +220,7 @@ export function pdfLayoverRows(trips = [], opts = {}){
       outOfPayroll = display.cashText;
     }
     return {
-      name: trip.name || 'Layover',
+      name: trip.stations || 'Layover',
       startDate: String(trip.start || '').slice(0, 10),
       totalTime: display.payableText,
       amount,
@@ -165,13 +235,12 @@ export function addLayoverProjectionView(quantities, payrollAmount, opts = {}){
     return {empty: true, htmlHint: 'Enter Layover start and Layover end.'};
   }
   const rows = [
-    {label: 'Total Duration', value: formatDurationText(quantities.totalDurationMinutes), money: ''}
+    {label: 'Total Duration', value: formatDurationText(quantities.totalDurationMinutes), money: ''},
+    {label: 'Total Payable Time', value: formatPayableText(quantities), money: ''}
   ];
-  const deduct = quantities.deduct || {};
-  if(deduct.duty) rows.push({label: 'Total Duty Sum', value: formatDurationText(quantities.dutySumMinutes), money: ''});
-  if(deduct.credit) rows.push({label: 'Total Credit Sum', value: formatDurationText(quantities.creditSumMinutes), money: ''});
-  if(deduct.flight) rows.push({label: 'Total Flight Sum', value: formatDurationText(quantities.flightSumMinutes), money: ''});
-  rows.push({label: 'Total Payable Time', value: formatPayableText(quantities), money: ''});
+  if(quantities.deductedMinutes > 0){
+    rows.splice(1, 0, {label: 'Deductions', value: formatDurationText(quantities.deductedMinutes), money: ''});
+  }
   const amount = payrollAmount?.amount != null && Number(payrollAmount.amount) > 0
     ? moneyText(payrollAmount.amount, payrollAmount.currency || opts.currency)
     : '';

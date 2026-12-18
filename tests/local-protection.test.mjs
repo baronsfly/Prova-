@@ -104,3 +104,35 @@ test('a damaged primary blocks startup and leaves the verified emergency copy in
   assert.deepEqual((await adapter.readFlightStore()).records,data.records);
   db.close();delete globalThis.window;delete globalThis.localStorage;
 });
+
+test('ensureEmergency skips plaintext or missing primary without aborting open',async()=>{
+  const {createDatabaseAdapter,emptyOperationalDatabase}=await import('../Common/modules/operational-persist.mjs');
+  const {protect}=await import('../Common/modules/local-crypto.mjs?ensure-emergency');
+  globalThis.window={};
+  for(const seed of ['missing','plaintext','encrypted']){
+    globalThis.indexedDB=new IDBFactory();
+    const adapter=createDatabaseAdapter({FLIGHT_DB_NAME:'emergency-test',FLIGHT_DB_STORE:'records',FLIGHT_DB_RECORD:'current'});
+    if(seed!=='missing'){
+      const value=seed==='encrypted'?await protect(emptyOperationalDatabase(),'current'):emptyOperationalDatabase();
+      const db=await adapter.openFlightStoreDb();
+      await req(db.transaction('records','readwrite').objectStore('records').put(value,'current'));
+      db.close();
+    }
+    await assert.doesNotReject(()=>adapter.ensureEmergency());
+    const verified=await adapter.readLocalRecord('current.verified');
+    assert.equal(!!verified,seed==='encrypted');
+  }
+  delete globalThis.window;
+});
+
+test('minting a replacement device key cannot open ciphertext sealed by a prior profile',async()=>{
+  globalThis.indexedDB=new IDBFactory();
+  const writer=await reload('poison-seed');
+  const sealed=await writer.protect(data,'pilotlog-database-v1');
+  globalThis.indexedDB=new IDBFactory();
+  const next=await reload('poison-open');
+  await assert.rejects(next.reveal(sealed,'pilotlog-database-v1'),/key unavailable/);
+  // protect() mints a replacement key — sealed data from the prior profile must stay closed.
+  await next.protect({ok:true},'unrelated');
+  await assert.rejects(next.reveal(sealed,'pilotlog-database-v1'));
+});

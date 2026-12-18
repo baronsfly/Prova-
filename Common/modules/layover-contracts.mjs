@@ -3,8 +3,6 @@
  * Layover ↔ Payroll (amounts), Persistence/Sync (trips key), Core (included activities).
  */
 
-import {normalizeStoredTrip} from './universal-payroll.mjs';
-
 /** Persistence trips key (Main `TRIPS_KEY`): pilotlog7_trips_v1 — single collection name. */
 /**
  * Historical amount freeze removed — old layovers are fully editable.
@@ -18,26 +16,24 @@ export function isHistoricalLayover(_tripOrStart){
  * OUT → Payroll: quantities + flags only. Payroll owns money.
  */
 export function toPayrollLayoverInput(trip, quantities){
-  const row = normalizeStoredTrip(trip || {});
-  const q = quantities && quantities.totalPayableMinutes != null ? quantities : null;
-  const payable = Number(q?.totalPayableMinutes ?? row.layover ?? 0) || 0;
+  const q = quantities || trip?.layoverQuantities || null;
   return {
-    tripId: row.id || '',
-    name: row.name || '',
-    start: row.start || q?.start || '',
-    end: row.end || q?.end || '',
-    totalDurationMinutes: Number(q?.totalDurationMinutes ?? row.trip ?? 0) || 0,
-    totalPayableMinutes: payable,
+    tripId: trip?.id || '',
+    name: trip?.stations || '',
+    start: trip?.start || q?.start || '',
+    end: trip?.end || q?.end || '',
+    totalDurationMinutes: Number(q?.totalDurationMinutes ?? trip?.trip ?? 0) || 0,
+    totalPayableMinutes: Number(q?.totalPayableMinutes ?? trip?.layover ?? 0) || 0,
     payableUnit: q?.payableUnit || 'hours',
-    payableQuantity: Number(q?.payableQuantity ?? (payable / 60)) || 0,
-    sendPayableToPayroll: q ? q.sendPayableToPayroll === true : !(row.notReceived || row.paidInCash || row.payslipInclusion === 'outside' || row.paidOutsidePayslip),
-    notReceived: !!(q?.notReceived ?? row.notReceived),
-    paidInCash: !!(q?.paidInCash ?? row.paidInCash),
-    holiday: !!(q?.holiday ?? row.holiday),
-    off: !!(q?.off ?? row.off),
-    cashAmount: Number(row.cashAmount || 0) || 0,
-    cashCurrency: String(row.cashCurrency || '').toUpperCase(),
-    remarks: row.remarks || ''
+    payableQuantity: Number(q?.payableQuantity ?? (Number(q?.totalPayableMinutes || trip?.layover || 0) / 60)) || 0,
+    sendPayableToPayroll: q ? q.sendPayableToPayroll === true : !(trip?.notReceived || trip?.paidInCash || trip?.payslipInclusion === 'outside' || trip?.paidOutsidePayslip),
+    notReceived: !!(q?.notReceived ?? trip?.notReceived),
+    paidInCash: !!(q?.paidInCash ?? trip?.paidInCash),
+    holiday: !!(q?.holiday ?? trip?.holiday),
+    off: !!(q?.off ?? trip?.off),
+    cashAmount: Number(trip?.cashAmount || 0) || 0,
+    cashCurrency: String(trip?.cashCurrency || '').toUpperCase(),
+    remarks: trip?.remarks || ''
   };
 }
 
@@ -49,42 +45,68 @@ export function toPersistedTripRecord({
   id,
   createdDate,
   base,
-  name,
+  stations,
   start,
   end,
   remarks = '',
   cashAmount = 0,
   cashCurrency = '',
   creditMins = null,
-  allowance = null,
-  allowanceCurrency = null,
   quantities,
   stamp = (row) => row
 } = {}){
-  const prior = normalizeStoredTrip(existing || {});
   const q = quantities;
-  const payslipOutside = !!(q?.notReceived || q?.paidInCash);
-  const payslipInclusion = payslipOutside ? 'outside' : 'included';
-  const storedAllowance = allowance == null
-    ? (Number(prior?.allowance) > 0 ? Number(prior.allowance) : 0)
-    : (Number(allowance) || 0);
-  const storedCurrency = allowanceCurrency == null
-    ? (storedAllowance > 0 ? String(prior?.allowanceCurrency || '').toUpperCase() : '')
-    : (storedAllowance > 0 ? String(allowanceCurrency || prior?.allowanceCurrency || '').toUpperCase() : '');
+  const payslipOutside = !!(q?.notReceived || q?.paidInCash || !q?.sendPayableToPayroll && (q?.notReceived || q?.paidInCash));
+  const payslipInclusion = (q?.notReceived || q?.paidInCash) ? 'outside' : 'included';
+
+  const quantityText = q?.payableUnit === 'hours'
+    ? `${Math.floor((q.totalPayableMinutes || 0) / 60)}:${String((q.totalPayableMinutes || 0) % 60).padStart(2, '0')}`
+    : q?.payableUnit === 'days'
+      ? `${q.payableQuantity} ${q.payableQuantity === 1 ? 'Day' : 'Days'}`
+      : `${q.payableQuantity} ${q.payableQuantity === 1 ? 'Night' : 'Nights'}`;
+
+  const prevSnap = existing?.universalLayover || null;
+  const prevAllowance = Number(existing?.allowance);
+  const preserveAllowance = Number.isFinite(prevAllowance) && prevAllowance > 0;
+  const prevGross = Number(prevSnap?.grossTotal);
+  const preserveGross = Number.isFinite(prevGross) && prevGross > 0;
+  const preserveComponents = Array.isArray(prevSnap?.components) && prevSnap.components.length > 0;
+
+  const snap = q ? {
+    engine: 'layover-lego',
+    tripMinutes: q.totalDurationMinutes,
+    deductedMinutes: q.deductedMinutes,
+    paidLayoverMinutes: q.totalPayableMinutes,
+    payableUnit: q.payableUnit,
+    payableQuantity: q.payableQuantity,
+    quantityText,
+    payslip: payslipInclusion === 'outside' ? 'excluded' : 'included',
+    warnings: q.warnings || [],
+    included: q.included || [],
+    // Guard M08 wipe: keep prior money carriers on re-save.
+    ...(preserveGross ? {grossTotal: prevGross} : {}),
+    ...(prevSnap?.currency ? {currency: String(prevSnap.currency).toUpperCase()} : {}),
+    ...(preserveComponents ? {components: prevSnap.components} : {})
+  } : prevSnap;
 
   return stamp({
-    ...prior,
+    ...existing,
     id,
     ...(existing ? {} : {createdDate}),
-    base: String(base || prior?.base || '').toUpperCase(),
-    name: String(name ?? prior?.name ?? '').toUpperCase(),
+    base: String(base || '').toUpperCase(),
+    stations: String(stations || '').toUpperCase(),
     start,
     end,
-    trip: q?.totalDurationMinutes ?? prior?.trip ?? 0,
-    duty: q?.deductedMinutes ?? prior?.duty ?? 0,
-    layover: q?.totalPayableMinutes ?? prior?.layover ?? 0,
-    allowance: storedAllowance,
-    allowanceCurrency: storedCurrency,
+    trip: q?.tripMinutes ?? existing?.trip ?? 0,
+    duty: q?.dutyMinutes ?? existing?.duty ?? 0,
+    layover: q?.layoverMinutes ?? existing?.layover ?? 0,
+    // Guard M08 wipe: do not force allowance:0 over stored money.
+    allowance: preserveAllowance ? prevAllowance : 0,
+    allowanceCurrency: preserveAllowance
+      ? String(existing?.allowanceCurrency || '').toUpperCase()
+      : '',
+    universalLayover: snap,
+    layoverQuantities: q || existing?.layoverQuantities || null,
     payslipInclusion,
     paidOutsidePayslip: payslipInclusion === 'outside',
     notReceived: !!q?.notReceived,
@@ -93,7 +115,7 @@ export function toPersistedTripRecord({
     off: !!q?.off,
     cashAmount: Number(cashAmount) || 0,
     cashCurrency: Number(cashAmount) > 0 ? String(cashCurrency || '').toUpperCase() : '',
-    creditMins: Math.max(0, Math.round(Number(creditMins ?? prior?.creditMins) || 0)) || 0,
+    creditMins: Math.max(0, Math.round(Number(creditMins ?? existing?.creditMins) || 0)) || 0,
     remarks: String(remarks || '').trim()
   });
 }

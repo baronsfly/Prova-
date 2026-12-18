@@ -1,17 +1,13 @@
 /**
- * Former hourly-rate trip-projection suite — now asserts Layover LEGO stub Payroll boundary.
+ * Former hourly-rate trip-projection suite — Layover LEGO Payroll boundary.
+ * MC-01 Fase 4: trip-projection.mjs removed (zero callers).
  */
 import {createLayoverEngine} from '../Common/modules/layover-engine.mjs';
-import {createTripProjection} from '../Common/modules/trip-projection.mjs';
+import {existsSync} from 'node:fs';
 
 function assert(cond,msg){if(!cond)throw new Error(msg)}
 
-try{
-  createTripProjection();
-  throw new Error('legacy createTripProjection should throw');
-}catch(error){
-  assert(/LEGACY_LAYOVER_DISABLED/.test(String(error.message||error)),'legacy path disabled');
-}
+assert(!existsSync(new URL('../Common/modules/trip-projection.mjs', import.meta.url)),'legacy trip-projection gone');
 
 function engine(rate){
   return createLayoverEngine({

@@ -52,19 +52,17 @@ async function seal(value,key,purpose) {
   const bytes=await crypto.subtle.encrypt(parameters(purpose,iv),key,plain);
   return {format,version:1,iv:toBase64(iv),data:toBase64(new Uint8Array(bytes))};
 }
-async function openBytes(value,key,purpose) {
+async function unseal(value,key,purpose) {
   if(!isEncrypted(value)||value.version!==1)throw Error('Unsupported protected format.');
   const iv=fromBase64(value.iv);
   if(iv.length!==12)throw Error('Invalid encryption parameters.');
-  return crypto.subtle.decrypt(parameters(purpose,iv),key,fromBase64(value.data));
-}
-async function unseal(value,key,purpose) {
-  return JSON.parse(decoder.decode(await openBytes(value,key,purpose)));
+  const bytes=await crypto.subtle.decrypt(parameters(purpose,iv),key,fromBase64(value.data));
+  return JSON.parse(decoder.decode(bytes));
 }
 export async function protect(value,purpose) {
   const key=await deviceKey(true), envelope=await seal(value,key,purpose);
-  // The AES-GCM tag is checked before the previous durable copy is replaced.
-  await openBytes(envelope,key,purpose);
+  // Authentication is verified before replacing the preceding durable copy.
+  await unseal(envelope,key,purpose);
   return envelope;
 }
 export async function reveal(value,purpose) {

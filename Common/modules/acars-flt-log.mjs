@@ -4,11 +4,6 @@ function flightDigits(value){
   return String(value||'').toUpperCase().replace(/[A-Z]$/,'').replace(/\D/g,'').replace(/^0+/,'');
 }
 
-function carrierDigits(value){
-  const compact=String(value||'').toUpperCase().replace(/\s+/g,'');
-  const prefixed=compact.match(/^(?:3O|MAC)(\d+)[A-Z]?$/);
-  return flightDigits(prefixed?prefixed[1]:compact);
-}
 export function acarsFlightMatches(openFlightNo, acarsId){
   const open=String(openFlightNo||'').toUpperCase().replace(/\s+/g,'');
   const log=String(acarsId||'').toUpperCase().replace(/\s+/g,'');
@@ -16,8 +11,8 @@ export function acarsFlightMatches(openFlightNo, acarsId){
   if (/^(3O|MAC)\d+[A-Z]?$/.test(open) && /^(3O|30)\d+[A-Z]?$/.test(log)) {
     return flightDigits(open.replace(/^(3O|MAC)/,''))===flightDigits(log.slice(2));
   }
-  const digits=carrierDigits(open);
-  return digits.length>=3 && carrierDigits(log).endsWith(digits);
+  const digits=flightDigits(open);
+  return digits.length>=3 && flightDigits(log).endsWith(digits);
 }
 
 export function stationsMatch(left,right,lookup){

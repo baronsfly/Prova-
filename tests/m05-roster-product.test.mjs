@@ -5,8 +5,8 @@ import {displayAirportCode,formatAirportPair,normalizeAirportFormat} from '../Co
 import {planRosterAlarms} from '../Common/modules/roster-alarm-plan.mjs';
 import {createDutySessions} from '../Common/modules/duty-sessions.mjs';
 
-test('duty timing keys map Positioning, Ground course and Simulator',()=>{
-  assert.equal(dutyTimingKey('Positioning'),'Positioning');
+test('duty timing keys skip Positioning and map Ground course',()=>{
+  assert.equal(dutyTimingKey('Positioning'),null);
   assert.equal(dutyTimingKey('Ground Course'),'GroundCourse');
   assert.equal(dutyTimingKey('Simulator'),'Simulator');
 });
@@ -14,9 +14,7 @@ test('duty timing keys map Positioning, Ground course and Simulator',()=>{
 test('duty timing defaults are zero — no company hardcode',()=>{
   const timing=normalizeDutyTiming({});
   assert.deepEqual(timing.Flight,{before:0,checkout:0});
-  assert.deepEqual(timing.Positioning,{before:0,checkout:0});
   assert.equal(reportBeforeMins('Flight',{dutyTiming:timing}),0);
-  assert.equal(reportBeforeMins('Positioning',{dutyTiming:{Positioning:{before:45,checkout:10}}}),45);
   assert.equal(checkoutAfterMins('Simulator',{dutyTiming:{Simulator:{before:90,checkout:15}}}),15);
 });
 

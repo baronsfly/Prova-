@@ -7,28 +7,26 @@ export function stableHash128(value){
 
 function canonicalJsonValue(v){
   if(Array.isArray(v))return v.map(canonicalJsonValue);
-  if(v&&typeof v==='object'){
-    // Ordinary JSON records keep V8's fast JSON serialization path. Fall back
-    // for prototype-sensitive keys and custom serializers to preserve semantics.
-    const out=Object.hasOwn(v,'__proto__')||typeof v.toJSON==='function'||
-      typeof Object.prototype.toJSON==='function'?Object.create(null):{};
-    for(const k of Object.keys(v).sort())out[k]=canonicalJsonValue(v[k]);
-    return out;
-  }
+  if(v&&typeof v==='object'){const out=Object.create(null);for(const k of Object.keys(v).sort())out[k]=canonicalJsonValue(v[k]);return out}
   return v;
 }
 export function canonicalJsonStringify(v){return JSON.stringify(canonicalJsonValue(v??null))}
 export function sectionDigest(v){return stableHash128(canonicalJsonStringify(v))}
 export function legacySectionDigest(v){return stableHash128(JSON.stringify(v??null))}
 
+const storedHashes=new WeakMap();
+// Only use this cache for immutable records held by the database.
 export function storedHash(row){
-  return contentHash(row);
+  if(row==null||typeof row!=='object')return contentHash(row);
+  if(!storedHashes.has(row))storedHashes.set(row,contentHash(row));
+  return storedHashes.get(row);
 }
 export function contentHash(value){
   if(value==null)return null;
   if(typeof value!=='object'||Array.isArray(value))return sectionDigest(value);
-  const {_updatedAt,_syncRev,photoData,profilePhotoData,...content}=value;
+  // createdAt is create-identity provenance (first insert only), not content.
+  const {_updatedAt,_syncRev,createdAt,...content}=value;
   if(content.locked===false)delete content.locked;
-  for(const key of ['manualFields','timeOverrides','fieldSources','logtenImportConflicts'])if(content[key]&&Object.keys(content[key]).length===0)delete content[key];
+  for(const key of ['manualFields','timeOverrides','fieldSources','logtenImportConflicts','syncFieldConflicts'])if(content[key]&&Object.keys(content[key]).length===0)delete content[key];
   return sectionDigest(content);
 }

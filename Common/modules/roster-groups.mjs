@@ -6,14 +6,13 @@ export function createRosterGroups({
   function rosterFlightDigits(v){
     const s=cleanPrefix(v);
     let m=s.match(/^3O(\d+)$/i);if(m)return m[1];
-    const prefix=cleanPrefix(appSettings().flightPrefix||'');
+    const prefix=cleanPrefix(appSettings().flightPrefix||'MAC');
     if(prefix&&s.startsWith(prefix)&&/^\d+$/.test(s.slice(prefix.length)))return s.slice(prefix.length);
     m=s.match(/(\d+)$/);return m?m[1]:s;
   }
   function rosterFlightLabel(v){
     const d=rosterFlightDigits(v);
-    const prefix=cleanPrefix(appSettings().flightPrefix||'');
-    return /^\d+$/.test(d)?(prefix?prefix+d:d):upper(v);
+    return /^\d+$/.test(d)?`3O${d}`:upper(v);
   }
   function rosterSectorKey(r){
     // Same physical sector can arrive twice (e.g. 3O485 and MAC485).
@@ -93,7 +92,7 @@ export function createRosterGroups({
     return merged;
   }
   function rosterGroups(rows){
-    const home=upper(appSettings().homeBase||'');
+    const home=upper(appSettings().homeBase||'CMN');
     const rs=rosterFlightRows(rows).sort((a,b)=>entryChrono(a).localeCompare(entryChrono(b)));
     const ds=dutyActivityRows(rows),by={},groups=[];
     // AeroLINE crewScheduleBlockId is the strongest duty-group signal. Fall back to date when absent.

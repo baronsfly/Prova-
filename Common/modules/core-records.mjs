@@ -1,5 +1,5 @@
 import {contentHash,storedHash} from './record-digest.mjs';
-import {editableRows,editableWhere,editableActivity,isEntryActivityRecord} from './activity-reads.mjs';
+import {editableRows,editableActivity,isEntryActivityRecord} from './activity-reads.mjs';
 import {DUTY_TYPE_ALIASES,inferGroundDutyType,migrateActivityFields} from './activity-types.mjs';
 
 const ACTIVITY_STATUS=Object.freeze({DRAFT:'DRAFT',PLANNED:'PLANNED',OPEN:'OPEN',COMPLETED:'COMPLETED'});
@@ -122,7 +122,6 @@ export function createCoreRecords({makeActivityId,recordRevision,entryManualFiel
     return merged;
   }
   function mergeCoreActivities(a,b){
-    if(a&&b&&contentHash(a)===contentHash(b))return a;
     let primary;
     const ta=String(a?._updatedAt||''),tb=String(b?._updatedAt||'');
     if(ta!==tb)primary=ta>tb?a:b;
@@ -225,8 +224,14 @@ export function createCoreActivityWriter({
         const hash=contentHash(row);
         if(storedHash(old)===hash||contentHash(normalizeCoreActivity(old))===hash)return old;
       }
+      const now=new Date().toISOString();
       const revision=old?recordRevision(old)+1:Math.max(1,recordRevision(row));
-      return {...row,_syncRev:revision,_updatedAt:new Date().toISOString()};
+      // Create identity: createdAt only on first insert; never overwrite or backfill on edit.
+      if(!old)return {...row,_syncRev:revision,_updatedAt:now,createdAt:row.createdAt||now};
+      const stamped={...row,_syncRev:revision,_updatedAt:now};
+      if(old.createdAt)stamped.createdAt=old.createdAt;
+      else delete stamped.createdAt;
+      return stamped;
     });
     if(next.length===prior.size&&next.every(row=>prior.get(row.id)===row))return false;
     recordsReplacing(db.records,next,prior);
@@ -258,7 +263,7 @@ export function createCoreActivityWriter({
   }
   function removeCoreActivities(predicate,options={}){
     if(options.manual!==true)throw new Error('PilotLog safety block: Core records can be removed only by an explicit manual user action.');
-    return commitCoreActivities(editableWhere(getDatabase()?.records,row=>!predicate(row)));
+    return commitCoreActivities(editableRows(getDatabase()?.records).filter(row=>!predicate(row)));
   }
   async function persistCoreActivities(){
     await flushDatabase();

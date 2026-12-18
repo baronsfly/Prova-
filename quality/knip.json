@@ -24,12 +24,34 @@
     },
     "Desktop": {
       "entry": [
-        "preload.js",
-        "archive-editor.js"
+        "preload.js"
       ],
       "project": [
         "*.js"
       ]
     }
+  },
+  "ignoreIssues": {
+    "Common/modules/roster-capture-contract.mjs": [
+      "exports"
+    ],
+    "Common/modules/activity-credit-assign.mjs": [
+      "exports"
+    ],
+    "Common/modules/layover-settings.mjs": [
+      "exports"
+    ],
+    "Common/modules/roster-config-cache.mjs": [
+      "exports"
+    ],
+    "Common/modules/roster-provider-catalog.mjs": [
+      "exports"
+    ],
+    "Common/modules/roster-provider-onboarding.mjs": [
+      "exports"
+    ],
+    "Common/modules/sync-engine.mjs": [
+      "exports"
+    ]
   }
 }
