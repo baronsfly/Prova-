@@ -29,9 +29,15 @@ export function startAddress(value) {
   return url.href;
 }
 
-export function rosterSummary(payload) {
+/** Locate AeroLINE root (may have empty list). Unknown format → null. */
+export function rosterRoot(payload) {
   const candidates = [payload, payload?.data, payload?.result, payload?.response, payload?.body];
-  const root = candidates.find(item => Array.isArray(item?.mainCrewScheduleInfoList));
+  return candidates.find(item => item && typeof item === 'object' && Array.isArray(item.mainCrewScheduleInfoList)) || null;
+}
+
+export function rosterSummary(payload) {
+  const root = rosterRoot(payload);
+  // Preserve prior contract: summary only when the schedule list is non-empty.
   if (!root?.mainCrewScheduleInfoList.length) return null;
   return {
     start: String(root.schStartDate || '').slice(0, 10),
@@ -50,15 +56,72 @@ function utf8Bytes(text) {
   return Buffer.byteLength(text);
 }
 
-export function acceptRosterCapture(jsonText, month, limit = ROSTER_PORTAL_LIMIT_BYTES) {
+/**
+ * RA-01: distinct capture outcomes. Empty list, unknown format, and wrong month
+ * are separate codes. None authorize deletions.
+ */
+export function inspectRosterCapture(jsonText, month, limit = ROSTER_PORTAL_LIMIT_BYTES) {
   const text = String(jsonText || '');
-  if (!text || utf8Bytes(text) > limit) return null;
+  if (!text || utf8Bytes(text) > limit) {
+    return {ok: false, code: 'unknown_format', message: 'Roster capture is empty or exceeds size limit.', authorizeDeletes: false};
+  }
   let payload;
   try { payload = JSON.parse(text); }
-  catch { return null; }
-  const summary = rosterSummary(payload);
-  if (!rosterSummaryMatchesMonth(summary, month)) return null;
-  return {json: text, summary, payload};
+  catch {
+    return {ok: false, code: 'unknown_format', message: 'Roster capture is not valid JSON.', authorizeDeletes: false};
+  }
+  const root = rosterRoot(payload);
+  if (!root) {
+    return {
+      ok: false,
+      code: 'unknown_format',
+      message: 'Roster format not supported yet',
+      authorizeDeletes: false,
+      payload
+    };
+  }
+  const summary = {
+    start: String(root.schStartDate || '').slice(0, 10),
+    end: String(root.schEndDate || '').slice(0, 10),
+    crew: String(root.crewName || ''),
+    rows: root.mainCrewScheduleInfoList.length
+  };
+  if (!summary.rows) {
+    return {
+      ok: false,
+      code: 'empty',
+      message: 'AeroLINE schedule list is empty.',
+      authorizeDeletes: false,
+      summary,
+      payload,
+      json: text
+    };
+  }
+  if (!rosterSummaryMatchesMonth(summary, month)) {
+    return {
+      ok: false,
+      code: 'wrong_month',
+      message: `Roster period ${summary.start || '(missing)'} does not match requested month ${month || ''}.`,
+      authorizeDeletes: false,
+      summary,
+      payload,
+      json: text
+    };
+  }
+  return {
+    ok: true,
+    code: 'ok',
+    authorizeDeletes: false,
+    summary,
+    payload,
+    json: text
+  };
+}
+
+export function acceptRosterCapture(jsonText, month, limit = ROSTER_PORTAL_LIMIT_BYTES) {
+  const inspected = inspectRosterCapture(jsonText, month, limit);
+  if (!inspected.ok) return null;
+  return {json: inspected.json, summary: inspected.summary, payload: inspected.payload};
 }
 
 function hubByValue(value) {

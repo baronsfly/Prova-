@@ -1,4 +1,4 @@
-export function createAerolineRoster({upper,appSettings,rosterFlightLabel,rosterFlightDigits,normalDate,timeSpanMins,shiftTime,mins,rosterActivitySameIdentity,reportBeforeMins,checkoutAfterMins}){
+export function createAerolineRoster({upper,appSettings,rosterFlightLabel,rosterFlightDigits,normalDate,timeSpanMins,shiftTime,mins,rosterActivitySameIdentity}){
 const AEROLINE_VALIDATION_SKIP=new Set(['CMC','A320/IR','JSIM','TRN','WP']);
 function aerolineRoot(payload){
   const candidates=[payload,payload?.data,payload?.result,payload?.response,payload?.body];
@@ -96,6 +96,82 @@ function parseAerolineValidations(root){
   }
   return out;
 }
+/**
+ * RA-01: typed reader outcome. Interprets only — never writes Core / cloud / Settings.
+ * Distinct codes: ok | empty | unknown_format | wrong_month. None authorize deletions.
+ */
+function readAerolineRoster(payload,{month}={}){
+  const root=aerolineRoot(payload);
+  if(!root){
+    return{
+      ok:false,
+      code:'unknown_format',
+      message:'This JSON does not contain an AeroLINE crew schedule.',
+      adapterKey:'aeroline',
+      authorizeDeletes:false
+    };
+  }
+  const main=Array.isArray(root.mainCrewScheduleInfoList)?root.mainCrewScheduleInfoList:[];
+  const start=String(root.schStartDate||'').slice(0,10);
+  const end=String(root.schEndDate||'').slice(0,10);
+  const summary={
+    start,
+    end,
+    crew:String(root.crewName||''),
+    rows:main.length
+  };
+  const requested=String(month||'').trim();
+  if(requested&&(!start||start.slice(0,7)!==requested)){
+    return{
+      ok:false,
+      code:'wrong_month',
+      message:`Roster period ${start||'(missing)'} does not match requested month ${requested}.`,
+      adapterKey:'aeroline',
+      summary,
+      authorizeDeletes:false
+    };
+  }
+  if(!main.length){
+    return{
+      ok:false,
+      code:'empty',
+      message:'AeroLINE schedule list is empty.',
+      adapterKey:'aeroline',
+      summary,
+      root,
+      start,
+      end,
+      monthLabel:aerolineMonthLabel(root),
+      authorizeDeletes:false
+    };
+  }
+  const parsed=parseAerolineRosterObject(payload);
+  const coverage=!!(parsed.start&&parsed.end&&(parsed.flights.length+parsed.activities.length+parsed.daysOff.length)>0);
+  return{
+    ok:true,
+    code:'ok',
+    adapterKey:'aeroline',
+    summary:{
+      start:parsed.start,
+      end:parsed.end,
+      crew:String(parsed.root?.crewName||''),
+      rows:main.length
+    },
+    parsed,
+    root:parsed.root,
+    flights:parsed.flights,
+    activities:parsed.activities,
+    daysOff:parsed.daysOff,
+    validations:parsed.validations,
+    unsupported:parsed.unsupported,
+    start:parsed.start,
+    end:parsed.end,
+    monthLabel:parsed.monthLabel,
+    coverage,
+    warnings:parsed.unsupported.length?[`Unsupported codes: ${parsed.unsupported.join(', ')}`]:[],
+    authorizeDeletes:false
+  };
+}
 function parseAerolineRosterObject(payload){
   const root=aerolineRoot(payload);if(!root)throw new Error('This JSON does not contain an AeroLINE crew schedule.');
   const main=root.mainCrewScheduleInfoList||[];
@@ -136,17 +212,14 @@ function parseAerolineRosterObject(payload){
         }else if(eventCode==='SOD'){
           if(start.date)activities.push({aerolineKey:key,aerolineBlockId:String(r.crewScheduleBlockId||''),date:start.date,dutyType:'Ground Duty',groundDutyType:'Office Duty',courseType:'SOD',trainerType:'SOD',onDuty:start.time,offDuty:end.time,source:'aeroline',aerolineRosterPlanned:true});
         }else if(eventCode==='MED'){
-          if(start.date)activities.push({aerolineKey:key,aerolineBlockId:String(r.crewScheduleBlockId||''),dutyType:'Duty',date:start.date,onDuty:start.time,offDuty:end.time,totalDuty:timeSpanMins(start.time,end.time),credit:0,location:upper(r.eventEndLoc||r.eventStartLoc||appSettings().homeBase||''),remarks:'AeroLINE • MED • Medical examination',source:'aeroline',aerolineRosterPlanned:true,fieldSources:{onDuty:'aeroline',offDuty:'aeroline'}});
+          if(start.date)activities.push({aerolineKey:key,aerolineBlockId:String(r.crewScheduleBlockId||''),dutyType:'Duty',date:start.date,onDuty:start.time,offDuty:end.time,totalDuty:timeSpanMins(start.time,end.time),credit:0,location:upper(r.eventEndLoc||r.eventStartLoc||appSettings().homeBase||'CMN'),remarks:'AeroLINE • MED • Medical examination',source:'aeroline',aerolineRosterPlanned:true,fieldSources:{onDuty:'aeroline',offDuty:'aeroline'}});
         }else if(eventCode==='DHD'||eventCode==='DHP'||eventCode==='HSBY'||eventCode==='STBY'){
-          if(start.date){const positioning=eventCode==='DHD'||eventCode==='DHP';
-            const report=positioning?shiftTime(start.time,-reportBeforeMins('Positioning')):start.time;
-            const release=positioning?shiftTime(end.time,checkoutAfterMins('Positioning')):end.time;
-            activities.push({
+          if(start.date){const positioning=eventCode==='DHD'||eventCode==='DHP';activities.push({
             aerolineKey:key,aerolineBlockId:String(r.crewScheduleBlockId||''),dutyType:positioning?'Positioning':'Standby',date:start.date,
             flightNo:'',dep:upper(r.eventStartLoc||''),arr:upper(r.eventEndLoc||''),type:upper(r.fleetType||''),reg:aerolineRegistration(r),
             schedOut:positioning?start.time:'',schedIn:positioning?end.time:'',schedBlock:positioning?timeSpanMins(start.time,end.time):0,
-            onDuty:report,offDuty:release,totalDuty:timeSpanMins(report,release),fieldSources:{onDuty:positioning?'calculated':'aeroline',offDuty:positioning?'calculated':'aeroline',schedOut:'aeroline',schedIn:'aeroline',totalDuty:'calculated'},
-            out:'',off:'',on:'',in:'',block:null,credit:0,rolePic:false,instruction:false,simInstructor:false,simExaminer:false,night:null,sim:'no',ifr:'',pf:'no',approachType:'',
+            onDuty:start.time,offDuty:end.time,totalDuty:timeSpanMins(start.time,end.time),fieldSources:{onDuty:'aeroline',offDuty:'aeroline',schedOut:'aeroline',schedIn:'aeroline',totalDuty:'calculated'},
+            out:'',off:'',on:'',in:'',block:null,credit:0,rolePic:false,instruction:false,simInstructor:false,simExaminer:false,night:null,ifr:'',pf:'no',approachType:'',
             dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,courseType:'',remarks:`AeroLINE • ${eventCode}`,source:'aeroline',aerolineRosterPlanned:true,rosterHidden:false,locked:false
           })}
         }else unsupported.push(eventCode);
@@ -163,13 +236,11 @@ function parseAerolineRosterObject(payload){
           const fullName=upper(r.trainingSlotName||r.trainingProgramDesc||tm?.trainingTypeDesc||r.trainingProgramCode||'AEROLINE TRAINING');
           const desc=upper(r.trainingProgramDesc||tm?.trainingTypeDesc||'');
           const trainingLocationDirect=sim?upper(tm?.trainLocOrFlight||''):upper(r.trainingLocation||'');
-          const report=shiftTime(start.time,-reportBeforeMins(dutyType));
-          const release=shiftTime(end.time,checkoutAfterMins(dutyType));
           activities.push({
             aerolineKey:key,aerolineBlockId:String(r.crewScheduleBlockId||''),dutyType,...(dutyType==='Ground Duty'?{groundDutyType:'Ground Training'}:{}),date:start.date,flightNo:'',location:sim?trainingLocationDirect:'',dep:trainingLocationDirect,arr:'',type:upper(r.fleetType||''),reg:aerolineRegistration(r),
-            schedOut:start.time,schedIn:end.time,schedBlock:timeSpanMins(start.time,end.time),onDuty:report,offDuty:release,fieldSources:{schedOut:'aeroline',schedIn:'aeroline',schedBlock:'calculated',onDuty:'calculated',offDuty:'calculated'},out:'',off:'',on:'',in:'',block:null,
-            simulatorTime:sim?timeSpanMins(start.time,end.time):null,totalDuty:timeSpanMins(report,release),credit:null,
-            rolePic:false,instruction:false,simInstructor:sim&&crew.selfIsTrainer===true,simExaminer:false,night:null,sim:sim?'yes':'no',ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,
+            schedOut:start.time,schedIn:end.time,schedBlock:timeSpanMins(start.time,end.time),onDuty:shiftTime(start.time,sim?-90:-60),offDuty:shiftTime(end.time,30),fieldSources:{schedOut:'aeroline',schedIn:'aeroline',schedBlock:'calculated',onDuty:'calculated',offDuty:'calculated'},out:'',off:'',on:'',in:'',block:null,
+            simulatorTime:sim?timeSpanMins(start.time,end.time):null,totalDuty:timeSpanMins(shiftTime(start.time,sim?-90:-60),shiftTime(end.time,30)),credit:null,
+            rolePic:false,instruction:false,simInstructor:sim&&crew.selfIsTrainer===true,simExaminer:false,night:null,ifr:'',pf:'no',approachType:'',dayTakeoffs:0,nightTakeoffs:0,dayLandings:0,nightLandings:0,
             courseType:upper(r.trainingProgramCode||tm?.trainingType||r.trainingSlotName||''),remarks:desc&&desc!==fullName?`${fullName} • ${desc}`:fullName,source:'aeroline',aerolineRosterPlanned:true,rosterHidden:false,locked:false,
             picName:crew.picName,sicName:crew.sicName,soName:'',instructorName:crew.instructorName,aerolineTrainerType:trainerType,
             aerolineJoiningPilot:upper(tm?.joiningPilot||''),aerolineTrainerName:upper(tm?.trainerName||''),aerolineTrainingLabel:aerolineTrainingLabel(tm,r),aerolineTrainingSlotName:fullName
@@ -206,5 +277,5 @@ function aerolineThanksDates(root){
   }
   return out;
 }
-return {aerolineRoot,aerolineDateTime,aerolineMonthLabel,aerolineFlightKey,aerolineEventKey,aerolineTrainingKey,aerolineNormalizePersonName,aerolineSamePerson,aerolinePeople,aerolineSelfName,aerolineOtherCrew,aerolineRegistration,aerolineTrainingMeta,aerolineTrainingForFlight,aerolineTrainingForActivity,aerolineTrainingLabel,aerolineIsAlc,aerolineIsLineTraining,aerolineIsSimulatorTraining,aerolineTrainingCrewFields,aerolineValidationCategory,parseAerolineValidations,parseAerolineRosterObject,aerolineWithinRange,aerolineTimeDistance,aerolineRosterMatch,aerolineActivityMatch,aerolineThanksDates};
+return {aerolineRoot,aerolineDateTime,aerolineMonthLabel,aerolineFlightKey,aerolineEventKey,aerolineTrainingKey,aerolineNormalizePersonName,aerolineSamePerson,aerolinePeople,aerolineSelfName,aerolineOtherCrew,aerolineRegistration,aerolineTrainingMeta,aerolineTrainingForFlight,aerolineTrainingForActivity,aerolineTrainingLabel,aerolineIsAlc,aerolineIsLineTraining,aerolineIsSimulatorTraining,aerolineTrainingCrewFields,aerolineValidationCategory,parseAerolineValidations,parseAerolineRosterObject,readAerolineRoster,aerolineWithinRange,aerolineTimeDistance,aerolineRosterMatch,aerolineActivityMatch,aerolineThanksDates,adapterKey:'aeroline'};
 }
