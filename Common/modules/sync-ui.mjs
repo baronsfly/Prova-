@@ -1,61 +1,44 @@
-import {normalizeStoredTrip} from './universal-payroll.mjs';
-
 export function reviewRecordConflict(kind,id,local,central,deps){
   function describe(row){
     if(!row)return 'Absent';
     if(kind==='activity')return [row.date,row.flightNo||row.dutyType,row.dep,row.arr].filter(Boolean).join(' · ');
-    if(kind===deps.TRIPS_KEY){const trip=normalizeStoredTrip(row);return [trip.name||'Trip',trip.start,trip.end].filter(Boolean).join(' · ')}
+    if(kind===deps.TRIPS_KEY)return [row.stations||'Trip',row.start,row.end].filter(Boolean).join(' · ');
     if(kind===deps.EXPIRY_KEY)return [deps.expiryTitle(row),row.expiry].filter(Boolean).join(' · ');
     if(kind===deps.APP_SETTINGS_KEY)return 'Account settings';
     if(kind===deps.PAY_SETTINGS_KEY)return 'Payroll settings';
     return [kind===deps.FX_KEY?'Exchange rate':kind===deps.PAY_MONTH_KEY?'Payroll month':'Record',id].join(' · ');
   }
+  function formatValue(value,key){
+    if(value==null)return '—';
+    if(/photoData/i.test(key||''))return 'Attachment present';
+    if(typeof value==='object')return JSON.stringify(value);
+    return String(value);
+  }
   const heading=describe(local||central);
   const dialog=deps.$('tripConflictDialog');
-  const warning='Using this device will overwrite the cloud version.';
+  const fieldConflicts=deps.conflictItem?.fieldConflicts||local?.syncFieldConflicts||null;
+  const partial=!!deps.conflictItem?.partialMerged;
+  const warning=partial
+    ?'Independent fields were already merged. Conflicting fields still keep both versions until you choose.'
+    :'Using this device will overwrite the cloud version.';
   if(!dialog?.showModal){
-    if(typeof document==='undefined'||typeof document.createElement!=='function'||typeof document.body?.append!=='function'){
-      return Promise.resolve('later');
-    }
-    const fallback=document.createElement('dialog');
-    fallback.setAttribute('aria-label','Review conflicting versions');
-    const form=document.createElement('form');
-    form.method='dialog';
-    const title=document.createElement('h3');
-    title.textContent='Review conflicting versions';
-    const detail=document.createElement('p');
-    detail.textContent=`${heading}\n${warning}`;
-    detail.style.whiteSpace='pre-wrap';
-    const actions=document.createElement('div');
-    actions.className='actions';
-    for(const [value,label] of [['later','Decide later'],['local','Use this device'],['central','Use cloud']]){
-      const button=document.createElement('button');
-      button.value=value;
-      button.textContent=label;
-      button.className=value==='central'?'primary':'secondary';
-      actions.append(button);
-    }
-    form.append(title,detail,actions);
-    fallback.append(form);
-    fallback.returnValue='later';
-    document.body.append(fallback);
-    if(typeof fallback.showModal!=='function'){
-      fallback.remove();
-      return Promise.resolve('later');
-    }
-    return new Promise(resolve=>{
-      fallback.addEventListener('close',()=>{
-        const choice=fallback.returnValue||'later';
-        fallback.remove();
-        resolve(choice);
-      },{once:true});
-      fallback.showModal();
-    });
+    const answer=globalThis.window.prompt(`${heading}\n${warning}\nType DEVICE or CLOUD. Cancel to decide later.`,'');
+    return Promise.resolve(({DEVICE:'local',CLOUD:'central'})[String(answer).trim().toUpperCase()]||'later');
   }
   deps.$('tripConflictId').textContent=heading;
   const cells=deps.$('tripConflictComparison');
   cells.replaceChildren();
-  const keys=Object.keys({...central,...local}).filter(key=>!['id','_syncRev','_updatedAt'].includes(key)&&deps.contentHash(local?.[key])!==deps.contentHash(central?.[key]));
+  if(fieldConflicts&&Object.keys(fieldConflicts).length){
+    const note=document.createElement('p');
+    note.textContent=warning;
+    cells.append(note);
+    for(const [field,sides] of Object.entries(fieldConflicts)){
+      const line=document.createElement('div');
+      line.textContent=`${field}: device=${formatValue(sides.local,field)} · cloud=${formatValue(sides.remote,field)}`;
+      cells.append(line);
+    }
+  }
+  const keys=Object.keys({...central,...local}).filter(key=>!['id','_syncRev','_updatedAt','syncFieldConflicts'].includes(key)&&deps.contentHash(local?.[key])!==deps.contentHash(central?.[key]));
   for(const [label,row] of [['This device',local],['Cloud',central]]){
     const section=document.createElement('section');
     const title=document.createElement('b');
@@ -66,8 +49,7 @@ export function reviewRecordConflict(kind,id,local,central,deps){
     section.append(summary);
     for(const key of keys){
       const line=document.createElement('div');
-      const value=row?.[key];
-      line.textContent=key+': '+(value==null?'—':/photoData/i.test(key)?'Attachment present':typeof value==='object'?JSON.stringify(value):String(value));
+      line.textContent=key+': '+formatValue(row?.[key],key);
       section.append(line);
     }
     cells.append(section);
