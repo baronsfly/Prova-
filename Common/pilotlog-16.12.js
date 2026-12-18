@@ -94,7 +94,7 @@ import {briefingCalendarDate,buildTodayBriefing,emptyTodayBriefingOffsets,groups
 (() => {
 'use strict';
 const VERSION='16.12'; // Existing backup and replication format.
-const APP_VERSION='18.65';
+const APP_VERSION='18.66';
 const rosterProviderCatalog=createBundledRosterCatalog();
 const BUILD_ID='20261130T125135Z-423d8a3'; // stamped by scripts/build.mjs
 const TRIPS_KEY='pilotlog7_trips_v1', PAY_SETTINGS_KEY='pilotlog7_pay_settings_v1', PAY_MONTH_KEY='pilotlog7_pay_month_v1', FX_KEY='pilotlog7_fx_v1', APP_SETTINGS_KEY='pilotlog7_app_settings_v1', LAST_EMAIL_KEY='pilotlog7_last_email_v1', ENTRY_DRAFT_KEY='pilotlog7_entry_draft_v1', ENTRY_DRAFTS_KEY='pilotlog8_entry_drafts_v1', CLOUD_TOMBSTONES_KEY='pilotlog7_local_delete_queue_v1', SYNC_LEDGER_KEY='pilotlog8_sync_ledger_v1', EXPIRY_KEY='pilotlog7_expiry_v1', RECONCILIATION_REVIEW_KEY='pilotlog9_reconciliation_review_v1', LOGTEN_ARCHIVE_META_KEY='pilotlog7_logten_archive_meta_v1', AEROLINE_CONFIG_KEY='pilotlog7_aeroline_config_v1', SYNC_DEVICE_KEY='pilotlog7_device_v1';
@@ -433,11 +433,13 @@ function editCrewDirectory(value,remove){
   refreshEntrySuggestions();
 }
 function bindCrewDirectory(){
+  // Tip-only UI; Congelata/blindo HTML has no crewDirectory panel — skip cleanly.
+  if(!$('crewDirectory'))return;
   $('crewDirectory').addEventListener('toggle',()=>{if($('crewDirectory').open){refreshEntrySuggestions();renderCrewDirectory()}});
-  $('crewDirectoryName').addEventListener('input',()=>{directoryLimit=50;renderCrewDirectory()});
-  $('crewDirectoryForm').addEventListener('submit',e=>{e.preventDefault();editCrewDirectory($('crewDirectoryName').value,false)});
-  $('crewDirectoryList').addEventListener('click',e=>{const button=e.target.closest('[data-remove-crew]');if(button)editCrewDirectory(button.dataset.removeCrew,true)});
-  $('crewDirectoryMore').addEventListener('click',()=>{directoryLimit+=50;renderCrewDirectory()});
+  $('crewDirectoryName')?.addEventListener('input',()=>{directoryLimit=50;renderCrewDirectory()});
+  $('crewDirectoryForm')?.addEventListener('submit',e=>{e.preventDefault();editCrewDirectory($('crewDirectoryName').value,false)});
+  $('crewDirectoryList')?.addEventListener('click',e=>{const button=e.target.closest('[data-remove-crew]');if(button)editCrewDirectory(button.dataset.removeCrew,true)});
+  $('crewDirectoryMore')?.addEventListener('click',()=>{directoryLimit+=50;renderCrewDirectory()});
 }
 function setupSmartAutocomplete(inputId,getValues,minLength=0){
   const input=$(inputId);if(!input)return;
@@ -7578,15 +7580,16 @@ document.addEventListener('DOMContentLoaded',async()=>{
   ['out','off','on','in','schedOut','schedIn','onDuty','offDuty','approachType'].forEach(id=>$(id).addEventListener('input',async()=>{if(!formLoading&&(id==='onDuty'||id==='offDuty'))formTimeOverrides[id]=true;if(id==='schedOut')syncOnDutyFromScheduleOut();if(id==='schedIn')syncOffDutyFromScheduleIn();calcEntry();if(['out','off','on','in'].includes(id))await calcNightForForm();silentAutosaveExisting()}));
   $('out').addEventListener('change',()=>{silentAutosaveExisting()});
   $('reg')?.addEventListener('change',applyEquipment);
-  $('equipmentPanel').addEventListener('toggle',()=>{if($('equipmentPanel').open)renderEquipment()});
-  $('equipmentForm').addEventListener('submit',event=>{
+  // Tip-only equipment panel — absent from Congelata/blindo Settings HTML.
+  $('equipmentPanel')?.addEventListener('toggle',()=>{if($('equipmentPanel')?.open)renderEquipment()});
+  $('equipmentForm')?.addEventListener('submit',event=>{
     event.preventDefault();
-    const reg=upper($('equipmentReg').value.trim()),type=upper($('equipmentType').value.trim());
+    const reg=upper(($('equipmentReg')?.value||'').trim()),type=upper(($('equipmentType')?.value||'').trim());
     if(!reg||reg.includes('|'))return alert('Enter a valid aircraft registration or simulator ID.');
-    const key=equipmentKey($('equipmentKind').value,reg),remove=event.submitter?.value==='remove';
+    const key=equipmentKey($('equipmentKind')?.value,reg),remove=event.submitter?.value==='remove';
     if(remove&&!equipmentDirectory().has(key))return;
     if(!remove&&!type)return alert('Enter the type.');
-    setEquipment(key,remove?null:{type,variant:upper($('equipmentVariant').value.trim())});
+    setEquipment(key,remove?null:{type,variant:upper(($('equipmentVariant')?.value||'').trim())});
     renderEquipment();
   });
   ['rolePicCheck','instructionCheck','examinerCheck','simInstructorCheck','simExaminerCheck','rhsCheck'].forEach(id=>$(id)?.addEventListener('change',()=>{if(id==='rolePicCheck')syncProfileNameWithRole(true);calcEntry();silentAutosaveExisting()}));
@@ -7624,7 +7627,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
       const trip=LayoverEngine.buildRecord({
         existing,id,createdDate:today(),
         base:upper(appSettings().homeBase||''),
-        stations:upper($('tripStations').value),
+        stations:upper($('tripStations')?.value||''),
         start,end,
         remarks:$('tripRemarks').value.trim(),
         cashAmount:flags.cashAmount,
@@ -7752,18 +7755,18 @@ document.addEventListener('DOMContentLoaded',async()=>{
     catch(err){alert(err.message||'PHOTO COULD NOT BE ADDED.')}
     finally{e.target.value=''}
   });
-  $('removeProfilePhoto').addEventListener('click',async()=>{
+  $('removeProfilePhoto')?.addEventListener('click',async()=>{
     if(!confirm('REMOVE THE PERSONAL PHOTO AND RESTORE THE PILOTLOG LOGO?'))return;
     saveAppSettings({profilePhotoData:'',profilePhotoUpdatedAt:new Date().toISOString()});updateAppHeader();updateProfilePhotoSettings();scheduleAutoSync('profile-photo-remove');
   });
   $('setPayrollRegime')?.addEventListener('change',()=>{$('macDependentsSetting')?.classList.toggle('hidden',upper($('setPayrollRegime').value)!=='MAC')});
   $('appSettingsForm').addEventListener('submit',async e=>{e.preventDefault();saveAppSettings({profileName:$('setProfileName').value.trim(),profileRole:$('setProfileRole').value||'Captain',activityMeta:captureActivityLabels(),airportFormat:normalizeAirportFormat($('setAirportFormat')?.value),dutyTiming:normalizeDutyTiming({Flight:{before:$('setDutyBeforeFlight')?.value,checkout:$('setDutyCheckoutFlight')?.value},Simulator:{before:$('setDutyBeforeSimulator')?.value,checkout:$('setDutyCheckoutSimulator')?.value},GroundCourse:{before:$('setDutyBeforeGround')?.value,checkout:$('setDutyCheckoutGround')?.value}}),showLayoversOnCalendar:!!$('setShowLayoversOnCalendar')?.checked});renderSettings();renderTrips();renderPayroll();renderRoster();if(!$('editId').value)applyProfileDefaultsToEntry();refreshEntrySuggestions();scheduleAutoSync('settings');alert('Settings saved.')});
   $('saveTimeGroupSettings')?.addEventListener('click',()=>{saveTimeGroupSettingsFromForm();scheduleAutoSync('time-group-settings');alert('Time Group settings saved. Past activities now use the selected Auto Sync rules.')});
-  $('refreshAirportsBtn').addEventListener('click',()=>ensureAirportDb(true));
+  $('refreshAirportsBtn')?.addEventListener('click',()=>ensureAirportDb(true));
   $('cloudEmail').addEventListener('change',()=>localStorage.setItem(LAST_EMAIL_KEY,$('cloudEmail').value.trim()));
   $('cloudSignUpBtn').addEventListener('click',async()=>{try{await cloudSignUp()}catch(e){alert('Create account failed: '+e.message)}});
   $('cloudSignInBtn').addEventListener('click',async()=>{try{await cloudSignIn()}catch(e){alert('Sign in failed: '+e.message)}});
-  $('cloudSignOutBtn').addEventListener('click',async()=>{try{await cloudSignOut()}catch(e){alert('Sign out failed: '+e.message)}});
+  $('cloudSignOutBtn')?.addEventListener('click',async()=>{try{await cloudSignOut()}catch(e){alert('Sign out failed: '+e.message)}});
   $('cloudRecoverBtn').addEventListener('click',async()=>{try{await cloudRecoverPassword()}catch(e){alert('Password link failed: '+e.message)}});
   await offerPasswordRecovery();
   $('syncCloudBtn').addEventListener('click',()=>syncSupabase({silent:false,reason:'manual'}));
@@ -7776,7 +7779,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('payBreakdown').addEventListener('change',event=>{
     const month=$('payrollMonth').value||monthNow(),ex=monthExtras(month);
     if(ex.validated||!event.target.validity.valid||event.target.id!=='payArrears')return;
-    const arrears=Number($('payArrears').value||0);
+    const arrears=Number($('payArrears')?.value||0);
     if(arrears!==Number(ex.arrears||0))saveMonthExtras(month,{...ex,dayOffCount:0,arrears,regime:'universal'});
     scheduleAutoSync('payroll-month');renderPayroll();
   });
@@ -7913,7 +7916,11 @@ document.addEventListener('DOMContentLoaded',async()=>{
   window.addEventListener('pagehide',()=>{try{flushExpiryAutosave();saveEntryDraft()}catch{};flushFlightStore().catch(()=>{})});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'){try{flushExpiryAutosave();saveEntryDraft()}catch{};flushFlightStore().catch(()=>{})}});
 
-  populateCurrencySelect($('setCurrency'),['MAD','EUR','USD','TRY','AED','GBP']);populateCurrencySelect($('setCurrency2'),['EUR','MAD','USD','GBP']);$('setCurrency2').prepend(new Option('—',''));populateCurrencySelect($('tripCashCurrency'),QUICK_CASH_CURRENCIES);updateAppHeader();resetEntry(false);refreshEntrySuggestions();bindCrewDirectory();[...CREW_NAME_FIELDS,'expiryEndorsedBy'].forEach(id=>setupSmartAutocomplete(id,()=>entrySuggestionDb.crew,4));setupSmartAutocomplete('type',()=>entrySuggestionDb.types);resetTrip();resetDutyEditor();$('payrollMonth').value=monthNow();displayMonthPicker($('payrollMonth'));displayMonthPicker($('payslipDocumentMonth'));$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||'';fillPaySettings();renderDuty();await render();show('rosterView');try{renderSettings()}catch(error){console.error('Settings bootstrap failed',error)}syncDatabaseReady=true;drawSyncState();scheduleAutoSync('startup',startupTime);
+  populateCurrencySelect($('setCurrency'),['MAD','EUR','USD','TRY','AED','GBP']);populateCurrencySelect($('setCurrency2'),['EUR','MAD','USD','GBP']);$('setCurrency2').prepend(new Option('—',''));populateCurrencySelect($('tripCashCurrency'),QUICK_CASH_CURRENCIES);updateAppHeader();resetEntry(false);refreshEntrySuggestions();bindCrewDirectory();[...CREW_NAME_FIELDS,'expiryEndorsedBy'].forEach(id=>setupSmartAutocomplete(id,()=>entrySuggestionDb.crew,4));setupSmartAutocomplete('type',()=>entrySuggestionDb.types);resetTrip();resetDutyEditor();$('payrollMonth').value=monthNow();displayMonthPicker($('payrollMonth'));displayMonthPicker($('payslipDocumentMonth'));$('cloudEmail').value=localStorage.getItem(LAST_EMAIL_KEY)||'';
+  // Congelata order: dismiss #nexaBoot via show(roster) before tip-only payroll fill can throw.
+  renderDuty();applyPayrollEntryFields();updatePrefixUI();updateProfilePhotoSettings();updateCurrencyUI();show('rosterView');
+  try{fillPaySettings();await render();renderSettings()}catch(error){console.error('Post-roster bootstrap failed',error);try{dismissRosterSplash()}catch{}}
+  syncDatabaseReady=true;drawSyncState();scheduleAutoSync('startup',startupTime);
   renderEntriesSafe();renderTrips();renderExpiry();renderPayroll(true);renderTotals();
   for(const id of ['flightsView','tripsView','expiryView','payrollView','dashboardView','totalsView','settingsView'])viewVersions.set(id,viewVersion());
   startPayslips().catch(error=>{
