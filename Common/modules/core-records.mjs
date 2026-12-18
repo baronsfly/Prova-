@@ -1,5 +1,5 @@
 import {contentHash,storedHash} from './record-digest.mjs';
-import {editableRows,editableActivity,isEntryActivityRecord} from './activity-reads.mjs';
+import {editableRows,editableWhere,editableActivity,isEntryActivityRecord} from './activity-reads.mjs';
 import {DUTY_TYPE_ALIASES,inferGroundDutyType,migrateActivityFields} from './activity-types.mjs';
 
 const ACTIVITY_STATUS=Object.freeze({DRAFT:'DRAFT',PLANNED:'PLANNED',OPEN:'OPEN',COMPLETED:'COMPLETED'});
@@ -122,6 +122,7 @@ export function createCoreRecords({makeActivityId,recordRevision,entryManualFiel
     return merged;
   }
   function mergeCoreActivities(a,b){
+    if(a&&b&&contentHash(a)===contentHash(b))return a;
     let primary;
     const ta=String(a?._updatedAt||''),tb=String(b?._updatedAt||'');
     if(ta!==tb)primary=ta>tb?a:b;
@@ -257,7 +258,7 @@ export function createCoreActivityWriter({
   }
   function removeCoreActivities(predicate,options={}){
     if(options.manual!==true)throw new Error('PilotLog safety block: Core records can be removed only by an explicit manual user action.');
-    return commitCoreActivities(editableRows(getDatabase()?.records).filter(row=>!predicate(row)));
+    return commitCoreActivities(editableWhere(getDatabase()?.records,row=>!predicate(row)));
   }
   async function persistCoreActivities(){
     await flushDatabase();

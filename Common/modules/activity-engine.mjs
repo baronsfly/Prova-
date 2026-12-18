@@ -4,9 +4,9 @@
  * Pay rules (Morocco premium, training credit, positioning cash) live in activity-credit-policy.mjs.
  */
 
-import {createActivityCreditPolicy,CREDIT_POLICY_KINDS} from './activity-credit-policy.mjs';
+import {createActivityCreditPolicy} from './activity-credit-policy.mjs';
 
-export {createActivityCreditPolicy,CREDIT_POLICY_KINDS};
+export {createActivityCreditPolicy};
 
 export function createActivityEngine({
   upper,getAirportIndex,zuluDate,tzParts,appSettings,mins,isFlight,dayEntries,scheduleBlockMins,
@@ -51,8 +51,12 @@ export function createActivityEngine({
     if(timeGroupSettings().night.autoSync!==true&&entryHasTimeValue(entry,'night'))return numericTime(entry.night);
     return nightMinsForEntry(entry);
   }
+  function nightValueForPicNight(entry){
+    if(entryHasTimeValue(entry,'night'))return numericTime(entry.night)??0;
+    return resolvedNightMins(entry);
+  }
   function calculatedTimeGroupValue(entry,key,allEntries=null){
-    const block=entryBlockMins(entry),simulatorTime=resolvedSimulatorTimeMins(entry),night=resolvedNightMins(entry);
+    const block=entryBlockMins(entry),simulatorTime=resolvedSimulatorTimeMins(entry);
     switch(key){
       case'totalFlightTime':return isFlight(entry)?block:0;
       case'multiPilot':return isFlight(entry)&&knownMulticrewAircraft(entry)?block:0;
@@ -61,20 +65,21 @@ export function createActivityEngine({
       case'sic':return isFlight(entry)&&entry?.instruction!==true&&String(entry?.role||'').toUpperCase()==='SIC'?block:0;
       case'ifrTime':return isFlight(entry)?block:0;
       case'airTime':return isFlight(entry)&&entry?.off&&entry?.on?timeSpanMins(entry.off,entry.on):0;
-      case'night':return isFlight(entry)?night:0;
-      case'picNight':return isFlight(entry)&&entryRoleIsPic(entry)?night:0;
+      case'night':return isFlight(entry)?resolvedNightMins(entry):0;
+      case'picNight':return isFlight(entry)&&entryRoleIsPic(entry)?nightValueForPicNight(entry):0;
       case'simulatorTime':return simulatorTime;
       case'sfiSfe':return isSim(entry)&&userIsSimTrainer(entry)?simulatorTime:0;
       case'dualGiven':return isFlight(entry)&&entry?.instruction===true?block:0;
       case'dualReceived':return isFlight(entry)?block:0;
       case'groundInstruction':return 0;
       case'stbyTime':return isStby(entry)&&entry?.onDuty&&entry?.offDuty?timeSpanMins(entry.onDuty,entry.offDuty):0;
-      case'credit':return policy.creditMinsForEntry(entry,allEntries);
+      case'credit':return policy.creditMinsForEntry(entry);
       case'totalDuty':return entryDutyMins(entry);
       default:return 0;
     }
   }
   function timeGroupFinalValue(entry,key,allEntries=null){
+    if(key==='credit')return policy.creditMinsForEntry(entry);
     if(key==='totalInstrument'){const value=Object.prototype.hasOwnProperty.call(entry||{},key)?entry[key]:entry?.logtenCustom?.totalInstrument;return numericTime(value)??0}
     if(!timeGroupKeys.has(key))return 0;
     if(key==='totalDuty'&&(controlledDuty(entry)||isManualFlight(entry)))return entryDutyMins(entry);
@@ -94,16 +99,13 @@ export function createActivityEngine({
     const flightMins=flight&&f?.off&&f?.on?timeSpanMins(f.off,f.on):0;
     const simulatorTime=sim?resolvedSimulatorTimeMins(f):0;
     const totalDuty=entryDutyMins(f);
-    const credit=policy.creditMinsForEntry({...f,dutyType,schedBlock,simulatorTime},allEntries);
+    const credit=policy.creditMinsForEntry({...f,dutyType});
     return{dutyType,schedBlock,block,airTime:flightMins,simulatorTime,totalDuty,credit};
   }
 
   return {
     creditPolicy:policy,
     isMoroccoCode:policy.isMoroccoCode,
-    qualifiesMoroccoNightCredit:policy.qualifiesMoroccoNightCredit,
-    flightCreditMins:policy.flightCreditMins,
-    dutyGetsMoroccoNightPremium:policy.dutyGetsMoroccoNightPremium,
     creditMinsForEntry:policy.creditMinsForEntry,
     positioningCashEligible:policy.positioningCashEligible,
     entryScheduleTotalMins,

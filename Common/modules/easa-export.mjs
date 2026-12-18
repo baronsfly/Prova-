@@ -1,4 +1,4 @@
-export function createEasaExport({$,coreActivityRows,isFlight,isSim,activityIncludedInResults,simulatorCompleted,entryHasTimeValue,numericTime,timeGroupFinalValue,upper,fmt,sum,durMins,totalFlightMins,picMins,sicMins,flightInstrMins,today,host=globalThis}){
+export function createEasaExport({$,coreActivityRows,coreActivityWhere,isFlight,isSim,activityIncludedInResults,simulatorCompleted,entryHasTimeValue,numericTime,timeGroupFinalValue,upper,fmt,sum,durMins,totalFlightMins,picMins,sicMins,flightInstrMins,today,host=globalThis}){
 const EASA_ROWS_PER_PAGE=26;
 
 function euDate(v){
@@ -8,10 +8,10 @@ function euDate(v){
 function blankIfZero(v){const n=Number(v)||0;return n>0?fmt(n):''}
 function blankCount(v){const n=Number(v)||0;return n>0?String(n):''}
 function experienceFlights(){
-  return coreActivityRows().filter(f=>isFlight(f)&&activityIncludedInResults(f)).sort((a,b)=>`${a.date||''}${a.off||a.out||a.schedOut||''}`.localeCompare(`${b.date||''}${b.off||b.out||b.schedOut||''}`));
+  return (coreActivityWhere?coreActivityWhere(f=>isFlight(f)&&activityIncludedInResults(f)):coreActivityRows().filter(f=>isFlight(f)&&activityIncludedInResults(f))).sort((a,b)=>`${a.date||''}${a.off||a.out||a.schedOut||''}`.localeCompare(`${b.date||''}${b.off||b.out||b.schedOut||''}`));
 }
 function experienceSims(){
-  return coreActivityRows().filter(f=>isSim(f)&&activityIncludedInResults(f)&&simulatorCompleted(f)).sort((a,b)=>`${a.date||''}${a.onDuty||''}`.localeCompare(`${b.date||''}${b.onDuty||''}`));
+  return (coreActivityWhere?coreActivityWhere(f=>isSim(f)&&activityIncludedInResults(f)&&simulatorCompleted(f)):coreActivityRows().filter(f=>isSim(f)&&activityIncludedInResults(f)&&simulatorCompleted(f))).sort((a,b)=>`${a.date||''}${a.onDuty||''}`.localeCompare(`${b.date||''}${b.onDuty||''}`));
 }
 function experienceRows(){
   const includeSim=($('easaIncludeSim')?.value||'yes')==='yes';

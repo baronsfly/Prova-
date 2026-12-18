@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createActivityEngine,createActivityCreditPolicy,CREDIT_POLICY_KINDS} from '../Common/modules/activity-engine.mjs';
+import {createActivityEngine,createActivityCreditPolicy} from '../Common/modules/activity-engine.mjs';
 
 function mins(t){
   const m=String(t||'').trim().match(/^(\d+):(\d{1,2})$/);
@@ -67,26 +67,12 @@ function baseDeps(extra={}){
 const outbound={id:'out',dutyType:'Flight',date:'2026-11-19',dep:'FEZ',arr:'BRU',flightNo:'3O101',schedOut:'21:00',schedIn:'00:30',aerolineBlockId:'B1'};
 const ret={id:'ret',dutyType:'Flight',date:'2026-11-19',dep:'BRU',arr:'FEZ',flightNo:'3O102',schedOut:'01:30',schedIn:'05:00',aerolineBlockId:'B1'};
 
-test('MAC/IBC policy keeps Morocco night premium and 30-min rounding',()=>{
+test('Credit read returns the stored value and does not calculate one',()=>{
   const engine=createActivityEngine(baseDeps());
-  assert.equal(engine.creditPolicy.kind,CREDIT_POLICY_KINDS.MAC_IBC);
-  assert.equal(engine.flightCreditMins(outbound,[outbound,ret]),315);
-  assert.equal(engine.flightCreditMins(ret,[outbound,ret]),315);
-  assert.equal(engine.dutyGetsMoroccoNightPremium(ret,[outbound,ret]),true);
-});
-
-test('Universal-neutral policy has no mandatory Morocco premium or 30-min ceil',()=>{
-  const engine=createActivityEngine(baseDeps({
-    creditPolicyOptions:{kind:CREDIT_POLICY_KINDS.UNIVERSAL_NEUTRAL}
-  }));
-  assert.equal(engine.creditPolicy.kind,CREDIT_POLICY_KINDS.UNIVERSAL_NEUTRAL);
-  assert.equal(engine.creditPolicy.moroccoNightPremium,false);
-  assert.equal(engine.creditPolicy.roundScheduleTo30,false);
-  // 21:00–00:30 = 210 raw minutes; no ceil, no +50%
-  assert.equal(engine.flightCreditMins(outbound,[outbound,ret]),210);
-  assert.equal(engine.flightCreditMins(ret,[outbound,ret]),210);
-  assert.equal(engine.dutyGetsMoroccoNightPremium(ret,[outbound,ret]),false);
-  assert.equal(engine.qualifiesMoroccoNightCredit(outbound),false);
+  assert.equal(engine.creditMinsForEntry({...outbound,credit:140}),140);
+  assert.equal(engine.creditMinsForEntry({...outbound,credit:0}),0);
+  assert.equal(engine.creditMinsForEntry(outbound),null);
+  assert.equal(engine.creditMinsForEntry({...ret,credit:null}),null);
 });
 
 test('Night Time astronomical is independent of Morocco Night Credit',()=>{
@@ -95,17 +81,15 @@ test('Night Time astronomical is independent of Morocco Night Credit',()=>{
   assert.equal(engine.nightMinsForEntry(flight),87);
   assert.equal(engine.resolvedNightMins(flight),87);
   assert.equal(engine.calculatedTimeGroupValue(flight,'night'),87);
-  // Credit uses schedule rounding / premium path — not nightRouteMinutes
-  assert.equal(engine.creditMinsForEntry(flight,[flight]),315);
-  assert.notEqual(engine.creditMinsForEntry(flight,[flight]),engine.resolvedNightMins(flight));
+  assert.equal(engine.creditMinsForEntry(flight),null);
+  assert.notEqual(engine.creditMinsForEntry(flight),engine.resolvedNightMins(flight));
 });
 
-test('Training credit rules stay in credit policy; manuals/imported preserved',()=>{
+test('Stored Credit is read for every duty, including zero and an import',()=>{
   const engine=createActivityEngine(baseDeps());
-  assert.equal(engine.creditMinsForEntry({dutyType:'Simulator',simInstructor:true}),300);
-  assert.equal(engine.creditMinsForEntry({dutyType:'Simulator',simInstructor:false}),0);
-  assert.equal(engine.creditMinsForEntry({dutyType:'Ground Duty',trainerType:'TNE'}),0);
-  assert.equal(engine.creditMinsForEntry({dutyType:'Ground Duty',trainerType:'GI'}),300);
+  assert.equal(engine.creditMinsForEntry({dutyType:'Simulator',simInstructor:true}),null);
+  assert.equal(engine.creditMinsForEntry({dutyType:'Simulator',credit:0}),0);
+  assert.equal(engine.creditMinsForEntry({dutyType:'Ground Duty',trainerType:'GI'}),null);
   assert.equal(engine.creditMinsForEntry({dutyType:'Simulator',credit:90,creditImported:true}),90);
   assert.equal(engine.creditMinsForEntry({dutyType:'Flight',credit:120,timeOverrides:{credit:true}}),120);
 });
@@ -139,5 +123,20 @@ test('Activity Engine operates without Payroll modules',async()=>{
   assert.equal(metrics.schedBlock,130);
   assert.equal(metrics.block,127);
   assert.equal(metrics.airTime,105);
-  assert.equal(metrics.credit,150); // ceil 130→150, no Morocco premium on BRU dep
+  assert.equal(metrics.credit,null);
+});
+
+test('Copy restore uses the existing duration engines, not Total Block for every field',()=>{
+  const engine=createActivityEngine(baseDeps({entryBlockMins:()=>127,entryRoleIsPic:()=>true}));
+  const flight={
+    dutyType:'Flight',date:'2026-11-19',dep:'BRU',arr:'CMN',role:'PIC',rolePic:true,
+    schedOut:'10:00',schedIn:'12:10',out:'10:05',off:'10:15',on:'12:00',in:'12:12',block:127,
+    onDuty:'09:20',offDuty:'12:42'
+  };
+  assert.equal(engine.calculatedTimeGroupValue(flight,'pic'),127);
+  assert.equal(engine.calculatedTimeGroupValue({...flight,role:'SIC',rolePic:false,instruction:false},'sic'),127);
+  assert.equal(engine.calculatedTimeGroupValue(flight,'airTime'),105);
+  assert.notEqual(engine.calculatedTimeGroupValue(flight,'airTime'),127);
+  assert.equal(engine.calculateActivityMetrics(flight).schedBlock,130);
+  assert.equal(engine.entryDutyMins(flight),202);
 });

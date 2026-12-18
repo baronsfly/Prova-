@@ -1,4 +1,4 @@
-export function createScreenshotGrid({upper,canonicalDutyType,coreActivityRows,normalDate,rosterFlightDigits}){
+export function createScreenshotGrid({upper,canonicalDutyType,coreActivityRows,coreActivityWhere,normalDate,rosterFlightDigits}){
 function normalizeScreenshotDate(v){
   const s=String(v||'').trim();
   let m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
@@ -228,7 +228,7 @@ function gridLineFlightNos(line){
 function inferScreenshotRoute(flightNo){
   const digits=rosterFlightDigits(flightNo||'');
   if(!digits)return{dep:'',arr:''};
-  const candidates=coreActivityRows().filter(isFlight).filter(x=>rosterFlightDigits(x.flightNo||'')===digits&&x.dep&&x.arr)
+  const candidates=(coreActivityWhere?coreActivityWhere(x=>isFlight(x)&&rosterFlightDigits(x.flightNo||'')===digits&&x.dep&&x.arr):coreActivityRows().filter(isFlight).filter(x=>rosterFlightDigits(x.flightNo||'')===digits&&x.dep&&x.arr))
    .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
   return candidates.length?{dep:upper(candidates[0].dep),arr:upper(candidates[0].arr)}:{dep:'',arr:''};
 }

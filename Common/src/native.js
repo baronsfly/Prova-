@@ -11,7 +11,7 @@ const secureFiles=protectedFiles(Filesystem,Encoding.UTF8);
 const keyPlugin=registerPlugin(Capacitor.getPlatform()==='ios'?'NexaNative':'NexaLocalProtection');
 async function migrateProtectedFiles(){
   const directory=Directory.Data,encoding=Encoding.UTF8;
-  for(const name of ['database-0.json','database-1.json','account-vault.json','account-vault.json.previous']){
+  for(const name of ['database-0.json','database-1.json','journal.json','account-vault.json','account-vault.json.previous']){
     for(const ending of ['', '.pending'])await secureFiles.migrate({path:'pilotlog/'+name+ending,directory,encoding});
   }
   let folders;

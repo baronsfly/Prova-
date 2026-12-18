@@ -46,7 +46,7 @@ export function createStatistics({
         const dayGroups=groupsByDate.get(date)||[];
         const flightGroups=dayGroups.filter(g=>g.kind==='flight');
         if(flightGroups.length){
-          const firstG=flightGroups[0],lastG=flightGroups.at(-1),first=firstG.items[0]||{},home=upper(appSettings().homeBase||'CMN');
+          const firstG=flightGroups[0],lastG=flightGroups.at(-1),first=firstG.items[0]||{},home=upper(appSettings().homeBase||'');
           type='Flight Duty';report=firstG.start||shiftTime(first.std,-(Number(reportBeforeMins('Flight'))||0));end=dutyEndTime(lastG.items.at(-1),lastG.end||shiftTime(lastG.items.at(-1)?.sta,Number(checkoutAfterMins('Flight'))||0));
           sectors=flightGroups.reduce((n,g)=>n+Number(g.sectors||0),0);
           const allItems=flightGroups.flatMap(g=>g.items||[]),dest=allItems.find(x=>upper(x.dep)===home&&upper(x.arr)!==home)?.arr||first.arr||'';
@@ -63,7 +63,7 @@ export function createStatistics({
         const source=operationalEntriesForMonth(month),actual=dayEntries(date,source).filter(isLogbookEntry),actualFlights=actual.filter(isFlight),ext=duties.find(x=>x.date===date&&!x.aerolineRosterPlanned);
         if(actual.length){
           if(actualFlights.length){
-            const first=actualFlights[0],last=actualFlights.at(-1),home=upper(appSettings().homeBase||'CMN');
+            const first=actualFlights[0],last=actualFlights.at(-1),home=upper(appSettings().homeBase||'');
             type='Flight Duty';report=first.onDuty||ext?.report||shiftTime(first.schedOut||first.out,-(Number(reportBeforeMins('Flight'))||0));end=dutyEndTime(last,ext?.end||shiftTime(last.schedIn||last.in,Number(checkoutAfterMins('Flight'))||0));sectors=actualFlights.length;
             const dest=actualFlights.find(x=>upper(x.dep)===home&&upper(x.arr)!==home)?.arr||first.arr||'';route=`${first.dep||home}${dest?' → '+dest:''}`;
           }else{

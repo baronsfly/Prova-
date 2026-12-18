@@ -1,6 +1,7 @@
 import {protect,reveal,isEncrypted,migrateStore} from './local-crypto.mjs';
 import {contentHash,sectionDigest} from './record-digest.mjs';
 import {copyJson} from './activity-reads.mjs';
+import {applyDatabaseJournal,captureBase,journalMatches,planDatabaseWrite} from './database-journal.mjs';
 
 export function emptyOperationalDatabase(){
   return {schema:'PilotLog Operational Database',schemaVersion:1,records:[],values:{},updatedAt:new Date().toISOString()};
@@ -138,8 +139,36 @@ export function createOperationalPersist({
   getDatabase,setDatabase,getStoreReady,setStoreReady,normalizeRecords,readFlightStore,openDatabase,
   migrateLegacy,markLocalRevision,reportError=console.error,metaKey,fallbackKey,storeName,recordKey
 }){
-  let dirty=false,timer=null,active=null,installing=false;
+  let dirty=false,timer=null,active=null,installing=false,diskBase=null;
   let importStaging=false;
+  const journalKey=recordKey?recordKey+'.journal':null;
+  async function putStore(entries,deletes=[]){
+    const db=await openDatabase();
+    try{
+      await new Promise((resolve,reject)=>{
+        const tx=db.transaction(storeName,'readwrite'),store=tx.objectStore(storeName);
+        for(const [key,value] of entries)store.put(value,key);
+        for(const key of deletes)store.delete(key);
+        tx.oncomplete=resolve;
+        tx.onerror=tx.onabort=()=>reject(tx.error||Error('Local database transaction aborted.'));
+      });
+    }finally{db.close()}
+  }
+  async function readWebJournal(){
+    if(!journalKey||typeof openDatabase!=='function')return null;
+    const db=await openDatabase();
+    let envelope;
+    try{
+      envelope=await new Promise((resolve,reject)=>{
+        const tx=db.transaction(storeName),req=tx.objectStore(storeName).get(journalKey);
+        req.onsuccess=()=>resolve(req.result??null);req.onerror=()=>reject(req.error);
+      });
+    }finally{db.close()}
+    return envelope==null?null:reveal(envelope,journalKey);
+  }
+  function noteMeta(data){
+    try{localStorage.setItem(metaKey,JSON.stringify({records:data.records.length,updatedAt:data.updatedAt,schemaVersion:data.schemaVersion}))}catch(error){reportError(error)}
+  }
   function commitImport(operation){
     if(importStaging)throw Error('An import is already in progress.');
     const previous=getDatabase();
@@ -178,18 +207,18 @@ export function createOperationalPersist({
   async function writeFlightStore(database,{verifiedSnapshot=false}={}){
     const data=verifiedSnapshot?validate(database):normalizeOperationalDatabase(database);
     if(window.PilotLogNative?.isNative){await window.PilotLogNative.writeDatabase(data);return true}
+    const plan=planDatabaseWrite(diskBase,data);
+    if(plan.kind==='skip')return true;
+    if(plan.kind==='journal'){
+      await putStore([[journalKey,await protect(plan.journal,journalKey)]]);
+      diskBase.hasJournal=true;
+      noteMeta(data);
+      return true;
+    }
     const ciphertext=await protect(data,recordKey);
-    const db=await openDatabase();
-    try{
-      await new Promise((resolve,reject)=>{
-        const tx=db.transaction(storeName,'readwrite');
-        tx.objectStore(storeName).put(ciphertext,recordKey);
-        tx.objectStore(storeName).put(ciphertext,recordKey+'.verified');
-        tx.oncomplete=resolve;
-        tx.onerror=tx.onabort=()=>reject(tx.error||Error('Local database transaction aborted.'));
-      });
-    }finally{db.close()}
-    try{localStorage.setItem(metaKey,JSON.stringify({records:data.records.length,updatedAt:data.updatedAt,schemaVersion:data.schemaVersion}))}catch(error){reportError(error)}
+    await putStore([[recordKey,ciphertext],[recordKey+'.verified',ciphertext]],journalKey?[journalKey]:[]);
+    diskBase=captureBase(data,0);
+    noteMeta(data);
     return true;
   }
   async function initialize(){
@@ -203,10 +232,17 @@ export function createOperationalPersist({
       setDatabase(fallback);setStoreReady(false);return fallback;
     }
     if(stored!=null)validate(stored);
-    if(stored&&fallback&&sectionDigest(stored)!==sectionDigest(fallback)){
+    const comparable=window.PilotLogNative?.isNative&&typeof window.PilotLogNative.snapshotDatabase==='function'?window.PilotLogNative.snapshotDatabase()||stored:stored;
+    if(comparable&&fallback&&sectionDigest(comparable)!==sectionDigest(fallback)){
       throw Error('Primary and emergency databases differ. Both copies have been retained for recovery.');
     }
-    const candidate=stored||fallback||await migrateLegacy();
+    let candidate=stored||fallback||await migrateLegacy();
+    if(stored&&!window.PilotLogNative?.isNative){
+      const journal=await readWebJournal();
+      const matches=journalMatches(journal,0,stored.updatedAt);
+      if(matches)candidate=applyDatabaseJournal(stored,journal);
+      diskBase=captureBase(stored,0,matches);
+    }
     validate(candidate);
     if(stored==null)await writeFlightStore(candidate,{verifiedSnapshot:true});
     setDatabase(candidate);setStoreReady(true);

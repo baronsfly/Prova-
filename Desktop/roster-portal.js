@@ -4,21 +4,14 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {pathToFileURL} = require('node:url');
 
-const contractUrl = pathToFileURL(path.join(__dirname, '../Common/modules/roster-capture-contract.mjs')).href;
-let contractPromise;
-function loadContract() {
-  if (!contractPromise) contractPromise = import(contractUrl);
-  return contractPromise;
+function loadContract(webRoot) {
+  return import(pathToFileURL(path.join(webRoot, 'modules', 'roster-capture-contract.mjs')).href);
 }
 
-async function portalUrl(value) {
-  return (await loadContract()).portalUrl(value);
-}
-
-async function acquireRoster(owner, address, month) {
-  const {portalUrl: checkUrl, rosterSummary, ROSTER_PORTAL_LIMIT_BYTES} = await loadContract();
+async function acquireRoster(owner, address, month, webRoot, trace) {
+  const {portalUrl: checkUrl, rosterSummary, ROSTER_PORTAL_LIMIT_BYTES} = await loadContract(webRoot);
+  if (owner.isDestroyed()) return null;
   const portal = checkUrl(address);
-  const trace = path.join(__dirname, '.roster-load.log');
   let lines = 0;
   function record(event) {
     if (lines >= 80) return;
@@ -36,10 +29,17 @@ async function acquireRoster(owner, address, month) {
   record('Portal window created');
   const contents = window.webContents;
   const session = contents.session;
+  session.setPermissionCheckHandler(() => false);
   session.setPermissionRequestHandler((_wc, _permission, respond) => respond(false));
   session.on('will-download', event => event.preventDefault());
   return new Promise((resolve, reject) => {
     const opened = new Set();
+    const captureReady = new Map();
+    session.webRequest.onBeforeRequest((details, respond) => {
+      const ready = captureReady.get(details.webContentsId);
+      if (!ready) return respond({cancel: finished});
+      void ready.then(enabled => respond({cancel: !enabled || finished}));
+    });
     const limit = ROSTER_PORTAL_LIMIT_BYTES;
     let finished = false;
     function finish(result, error) {
@@ -51,6 +51,7 @@ async function acquireRoster(owner, address, month) {
         if (child !== window && !child.isDestroyed()) child.destroy();
       }
       if (!window.isDestroyed()) window.destroy();
+      session.webRequest.onBeforeRequest(null);
       if (error) reject(error);
       else resolve(result);
     }
@@ -62,10 +63,12 @@ async function acquireRoster(owner, address, month) {
       const contents = view.webContents;
       const network = contents.debugger;
       const pending = new Set();
+      const webContentsId = contents.id;
       let blankTimer;
       view.once('closed', () => {
         clearTimeout(blankTimer);
         opened.delete(view);
+        captureReady.delete(webContentsId);
       });
       contents.on('dom-ready', () => record('Document ready'));
       contents.on('did-finish-load', () => record('Page loaded'));
@@ -74,18 +77,28 @@ async function acquireRoster(owner, address, month) {
         const category = String(message).match(/SyntaxError|TypeError|ReferenceError|Content Security Policy|CORS|ChunkLoadError|ERR_[A-Z_]+/i);
         record('Console error: ' + (category ? category[0] : 'unclassified'));
       });
+      function allowed(url) {
+        return url === 'about:blank' || (URL.canParse(url) && new URL(url).protocol === 'https:');
+      }
       contents.setWindowOpenHandler(({url}) => {
-        if (url !== 'about:blank' && !url.startsWith('https://')) return {action: 'deny'};
-        return {action: 'allow', overrideBrowserWindowOptions: {
-          parent: view, webPreferences: {session, sandbox: true, contextIsolation: true, nodeIntegration: false}
-        }};
+        if (!allowed(url)) return {action: 'deny'};
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            parent: view, webPreferences: {session, sandbox: true, contextIsolation: true, nodeIntegration: false}
+          },
+          createWindow: options => {
+            const child = new BrowserWindow(options);
+            captureReady.set(child.webContents.id, observe(child)());
+            return child.webContents;
+          }
+        };
       });
-      contents.on('did-create-window', child => {
-        observe(child)();
-      });
-      contents.on('will-navigate', (event, url) => {
-        if (!url.startsWith('https://') && url !== 'about:blank') event.preventDefault();
-      });
+      const guard = (event, url) => {
+        if (!allowed(url)) event.preventDefault();
+      };
+      contents.on('will-navigate', guard);
+      contents.on('will-redirect', guard);
       contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
         if (isMainFrame) record('Main frame load code ' + code);
         if (isMainFrame && code !== -3) finish(null, new Error('Portal page failed to load: ' + description));
@@ -106,6 +119,11 @@ async function acquireRoster(owner, address, month) {
           } catch { /* Navigation can replace the page during the check. */ }
         }, 12000);
       });
+      network.once('detach', () => {
+        if (!finished && !view.isDestroyed() && !contents.isDestroyed()) {
+          finish(null, new Error('Roster capture disconnected.'));
+        }
+      });
       network.on('message', async (_event, method, params) => {
         const {requestId, response} = params;
         if (method === 'Network.responseReceived') {
@@ -113,6 +131,7 @@ async function acquireRoster(owner, address, month) {
             record(params.type + ' HTTP ' + response.status);
           }
           if (!['XHR', 'Fetch'].includes(params.type) || response.status !== 200) return;
+          if (!URL.canParse(response.url)) return;
           const url = new URL(response.url);
           if (url.origin === portal.origin && /json/i.test(response.mimeType)) pending.add(requestId);
         } else if (method === 'Network.loadingFailed') {
@@ -130,25 +149,33 @@ async function acquireRoster(owner, address, month) {
         }
       });
       return async function enableCapture() {
-        const timer = setTimeout(() => {
-          if (!finished && !view.isDestroyed()) finish(null, new Error('Roster capture did not start within 30 seconds.'));
-        }, 30000);
+        let timer;
         try {
           network.attach('1.3');
           record('Capture attached');
-          await network.sendCommand('Network.enable', {maxResourceBufferSize: limit});
+          const timeout = new Promise((_resolve, reject) => {
+            timer = setTimeout(() => reject(Error('Roster capture did not start within 30 seconds.')), 30000);
+          });
+          await Promise.race([network.sendCommand('Network.enable', {maxResourceBufferSize: limit}), timeout]);
+          if (finished || view.isDestroyed()) return false;
           record('Capture ready');
-        } catch {
-          if (!finished && !view.isDestroyed()) finish(null, new Error('Could not enable roster capture.'));
-        } finally { clearTimeout(timer); }
+          return true;
+        } catch (error) {
+          if (!finished && !view.isDestroyed()) {
+            finish(null, new Error(error.message.startsWith('Roster capture did not start') ?
+              error.message : 'Could not enable roster capture.'));
+          }
+          return false;
+        } finally {
+          clearTimeout(timer);
+        }
       };
     }
     (async () => {
       const enableCapture = observe(window);
+      if (!await enableCapture()) return;
       record('Starting navigation');
-      const loading = window.loadURL(portal.href);
-      void enableCapture();
-      await loading;
+      await window.loadURL(portal.href);
     })().catch(error => {
       if (!finished && error.code !== 'ERR_ABORTED') finish(null, new Error('Could not open the roster portal.'));
     });

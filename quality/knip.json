@@ -24,7 +24,8 @@
     },
     "Desktop": {
       "entry": [
-        "preload.js"
+        "preload.js",
+        "archive-editor.js"
       ],
       "project": [
         "*.js"

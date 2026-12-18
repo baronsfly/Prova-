@@ -1,13 +1,14 @@
 import UIKit
 import Capacitor
+import MetricKit
 
 @UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate, MXMetricManagerSubscriber {
 
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        MXMetricManager.shared.add(self)
         return true
     }
 
@@ -30,7 +31,26 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
-        // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
+        MXMetricManager.shared.remove(self)
+    }
+
+    func didReceive(_ payloads: [MXMetricPayload]) {
+        store(payloads.map { $0.jsonRepresentation() }, prefix: "metrics")
+    }
+
+    func didReceive(_ payloads: [MXDiagnosticPayload]) {
+        store(payloads.map { $0.jsonRepresentation() }, prefix: "diagnostics")
+    }
+
+    private func store(_ payloads: [Data], prefix: String) {
+        guard let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let folder = root.appendingPathComponent("nexa-diagnostics", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        for (index, payload) in payloads.enumerated() where !payload.isEmpty {
+            let url = folder.appendingPathComponent("\(prefix)-\(stamp)-\(index).json")
+            try? payload.write(to: url, options: .atomic)
+        }
     }
 
     func application(_ application: UIApplication,

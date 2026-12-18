@@ -5,6 +5,8 @@ import Vision
 import SwiftUI
 import AlarmKit
 import WebKit
+import CoreImage
+import UserNotifications
 
 @available(iOS 26.0, *)
 struct NexaAlarmMeta: AlarmMetadata {
@@ -26,6 +28,7 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recognizeFltLog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scheduleRosterAlarms", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "rosterAlarmStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "syncLeaveNotifications", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openRosterPortal", returnType: CAPPluginReturnPromise)
     ]
     private let alarmIdsKey = "nexa.rosterAlarmIds"
@@ -96,7 +99,13 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let state = AlarmManager.shared.authorizationState
-        call.resolve(["alarmKit": true, "authorized": String(describing: state)])
+        do {
+            let alarms = try AlarmManager.shared.alarms.compactMap { alarm -> [String: Any]? in
+                guard case .fixed(let date) = alarm.schedule else { return nil }
+                return ["id": alarm.id.uuidString.lowercased(), "epochMs": date.timeIntervalSince1970 * 1000]
+            }
+            call.resolve(["alarmKit": true, "authorized": String(describing: state), "alarms": alarms])
+        } catch { call.reject(error.localizedDescription) }
     }
 
     @objc func openRosterPortal(_ call: CAPPluginCall) {
@@ -159,10 +168,14 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
                     return
                 }
                 let previous = UserDefaults.standard.stringArray(forKey: self.alarmIdsKey) ?? []
-                for raw in previous {
-                    if let id = UUID(uuidString: raw) { try? AlarmManager.shared.cancel(id: id) }
+                let partial = call.getBool("partial") ?? false
+                let cancel = partial ? (call.getArray("cancelIds", String.self) ?? []) : previous
+                let live = Set(try AlarmManager.shared.alarms.map { $0.id })
+                for raw in cancel {
+                    if let id = UUID(uuidString: raw), live.contains(id) { try AlarmManager.shared.cancel(id: id) }
                 }
-                var kept: [String] = []
+                let cancelled = Set(cancel.map { $0.lowercased() })
+                var kept: [String] = partial ? previous.filter { !cancelled.contains($0.lowercased()) } : []
                 for item in alarms {
                     guard let rawId = item["id"] as? String, let id = UUID(uuidString: rawId) else { continue }
                     let epoch = (item["epochMs"] as? NSNumber)?.doubleValue ?? (item["epochMs"] as? Double) ?? 0
@@ -187,42 +200,152 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private func readFltLog(_ image: UIImage, call: CAPPluginCall) {
-        guard let cgImage = image.cgImage else {
-            call.reject("The photo could not be read.")
-            return
+    @objc func syncLeaveNotifications(_ call: CAPPluginCall) {
+        let notifications = call.getArray("notifications", JSObject.self) ?? []
+        Task {
+            do {
+                let center = UNUserNotificationCenter.current()
+                let previous = await center.pendingNotificationRequests()
+                let prefix = "nexa.leave:"
+                let owned = previous.filter { $0.identifier.hasPrefix(prefix) }
+                // Reserve the OS queue for the nearest reminders; replenish on the next app refresh.
+                let capacity = max(0, 64 - (previous.count - owned.count))
+                let pending = notifications.filter { (($0["epochMs"] as? NSNumber)?.doubleValue ?? 0) > Date().timeIntervalSince1970 * 1000 }
+                    .sorted { (($0["epochMs"] as? NSNumber)?.doubleValue ?? 0) < (($1["epochMs"] as? NSNumber)?.doubleValue ?? 0) }
+                let scheduled = Array(pending.prefix(capacity))
+                let wanted = Set(scheduled.compactMap { $0["id"] as? String }.map { "nexa." + $0 })
+                let obsolete = owned.filter { !wanted.contains($0.identifier) }.map { $0.identifier }
+                center.removePendingNotificationRequests(withIdentifiers: obsolete)
+                center.removeDeliveredNotifications(withIdentifiers: obsolete)
+                if notifications.isEmpty { call.resolve(["count": 0]); return }
+                guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+                    call.reject("Allow NexA notifications in system Settings for Leave Home reminders."); return
+                }
+                guard !scheduled.isEmpty || pending.isEmpty else {
+                    call.reject("The system notification queue is full; Leave Home reminders could not be scheduled."); return
+                }
+                for item in scheduled {
+                    guard let id = item["id"] as? String,
+                          let epoch = (item["epochMs"] as? NSNumber)?.doubleValue else { continue }
+                    let when = Date(timeIntervalSince1970: epoch / 1000)
+                    guard when > Date() else { continue }
+                    let content = UNMutableNotificationContent()
+                    content.title = "NexA"
+                    content.body = item["body"] as? String ?? ""
+                    content.sound = .default
+                    var calendar = Calendar(identifier: .gregorian)
+                    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+                    let parts = calendar.dateComponents([.year,.month,.day,.hour,.minute,.second,.timeZone], from: when)
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+                    try await center.add(UNNotificationRequest(identifier: "nexa." + id, content: content, trigger: trigger))
+                }
+                call.resolve(["count": scheduled.count, "deferred": pending.count - scheduled.count])
+            } catch { call.reject(error.localizedDescription) }
         }
-        let request = VNRecognizeTextRequest { request, error in
-            if let error {
-                call.reject(error.localizedDescription)
+    }
+
+    private func readFltLog(_ image: UIImage, call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let base = Self.upright(image) else {
+                call.reject("The photo could not be read.")
                 return
             }
-            let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
-            let sorted = observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
-            var rows: [[VNRecognizedTextObservation]] = []
-            for observation in sorted {
-                let box = observation.boundingBox
-                if let anchor = rows.last?.first?.boundingBox,
-                   abs(anchor.midY - box.midY) <= min(anchor.height, box.height) * 0.65 {
-                    rows[rows.count - 1].append(observation)
-                } else {
-                    rows.append([observation])
-                }
+            DispatchQueue.global(qos: .userInitiated).async {
+                do { call.resolve(["text": try self.transcribe(base)]) }
+                catch { call.reject(error.localizedDescription) }
             }
-            let lines = rows.map { row in
-                row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
-                    .compactMap { $0.topCandidates(1).first?.string }
-                    .joined(separator: " ")
-            }
-            call.resolve(["text": lines.joined(separator: "\n")])
         }
+    }
+
+    private func transcribe(_ image: CGImage) throws -> String {
+        let first = try Self.recognize(image)
+        let firstText = Self.lines(first)
+        guard let refined = Self.sharpened(image, observations: first) else { return firstText }
+        let secondText = Self.lines(try Self.recognize(refined))
+        return Self.readingScore(secondText) >= Self.readingScore(firstText) ? secondText : firstText
+    }
+
+    private static func recognize(_ image: CGImage) throws -> [VNRecognizedTextObservation] {
+        let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: Self.orientation(image.imageOrientation), options: [:])
-        DispatchQueue.global(qos: .userInitiated).async {
-            do { try handler.perform([request]) }
-            catch { call.reject(error.localizedDescription) }
+        request.minimumTextHeight = 0.008
+        request.customWords = ["AOC","BEGIN","END","FLT","NUM","SCHED","DATE","DEPT","DEST","OUT","OFF","ON","IN","TIME","FOB","FLIGHT","BLOCK","CN"]
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        return (request.results as? [VNRecognizedTextObservation]) ?? []
+    }
+
+    private static func lines(_ observations: [VNRecognizedTextObservation]) -> String {
+        let sorted = observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+        var rows: [[VNRecognizedTextObservation]] = []
+        for observation in sorted {
+            let box = observation.boundingBox
+            if let anchor = rows.last?.first?.boundingBox,
+               abs(anchor.midY - box.midY) <= min(anchor.height, box.height) * 0.5 {
+                rows[rows.count - 1].append(observation)
+            } else {
+                rows.append([observation])
+            }
         }
+        return rows.map { row in
+            row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
+                .compactMap(bestReading)
+                .joined(separator: " ")
+        }.joined(separator: "\n")
+    }
+
+    private static func bestReading(_ observation: VNRecognizedTextObservation) -> String? {
+        let candidates = observation.topCandidates(3)
+        guard let first = candidates.first else { return nil }
+        let useful = #"^(\d{1,2}:\d{2}|\d{4}|\d{3}\.\d|[A-Z]{4}|CN-[A-Z0-9]+)$"#
+        if let better = candidates.dropFirst().first(where: { candidate in
+            candidate.confidence + 0.08 >= first.confidence &&
+            candidate.string.range(of: useful, options: .regularExpression) != nil &&
+            first.string.range(of: useful, options: .regularExpression) == nil
+        }) {
+            return better.string
+        }
+        return first.string
+    }
+
+    private static func sharpened(_ image: CGImage, observations: [VNRecognizedTextObservation]) -> CGImage? {
+        guard !observations.isEmpty else { return nil }
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        var union = CGRect.null
+        for observation in observations {
+            let box = observation.boundingBox
+            union = union.union(CGRect(x: box.minX * width, y: box.minY * height, width: box.width * width, height: box.height * height))
+        }
+        let padded = union.insetBy(dx: -width * 0.04, dy: -height * 0.04)
+            .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard padded.width > 40, padded.height > 40 else { return nil }
+        let contrasted = CIImage(cgImage: image).cropped(to: padded).applyingFilter("CIColorControls", parameters: [
+            kCIInputSaturationKey: 0,
+            kCIInputContrastKey: 1.4,
+            kCIInputBrightnessKey: 0.04
+        ])
+        let factor = max(1, 2000 / contrasted.extent.width)
+        let scaled = contrasted.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
+        return CIContext(options: [.useSoftwareRenderer: false]).createCGImage(scaled, from: scaled.extent)
+    }
+
+    private static func readingScore(_ text: String) -> Int {
+        let upper = text.uppercased()
+        var value = upper.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        if upper.contains("AOC") { value += 12 }
+        if upper.contains("FLT") { value += 8 }
+        if upper.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { value += 6 }
+        return value
+    }
+
+    private static func upright(_ image: UIImage) -> CGImage? {
+        if image.imageOrientation == .up, let cg = image.cgImage { return cg }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }.cgImage
     }
 
     @available(iOS 26.0, *)
@@ -235,19 +358,6 @@ public class NexaNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private static func orientation(_ value: UIImage.Orientation) -> CGImagePropertyOrientation {
-        switch value {
-        case .up: return .up
-        case .down: return .down
-        case .left: return .left
-        case .right: return .right
-        case .upMirrored: return .upMirrored
-        case .downMirrored: return .downMirrored
-        case .leftMirrored: return .leftMirrored
-        case .rightMirrored: return .rightMirrored
-        @unknown default: return .up
-        }
-    }
 }
 
 private final class AcarsCamera: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {

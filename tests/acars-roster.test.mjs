@@ -26,6 +26,9 @@ test('FLT LOG matches the open MAC number by its trailing digits',()=>{
   assert.equal(acarsFlightMatches('457','300458'),false);
   assert.equal(acarsFlightMatches('MAC458A','300458'),true);
   assert.equal(acarsFlightMatches('MAC458','300458A'),true);
+  assert.equal(acarsFlightMatches('3O386','0386'),true);
+  assert.equal(acarsFlightMatches('3O0338','0338'),true);
+  assert.equal(acarsFlightMatches('3O386','0387'),false);
   assert.equal(parseAcarsFltLog(log.replace('300458/25','300458A/25')).flightId,'300458');
   assert.equal(stationsMatch('BGY','LIME',lookup),true);
   assert.equal(stationsMatch('CMN','GMMN',lookup),true);

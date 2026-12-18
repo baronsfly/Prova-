@@ -1,176 +1,232 @@
-const {app, BrowserWindow, dialog, shell} = require('electron');
-const http = require('node:http');
+const {app, BrowserWindow, dialog, ipcMain, safeStorage, shell} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-
-const {ipcMain, safeStorage} = require('electron');
-let localOrigin;
-ipcMain.handle('nexa:local-data-key', (event, create) => {
-  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-      new URL(event.senderFrame.url).origin !== localOrigin) throw Error('Unknown local window.');
-  if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' &&
-      safeStorage.getSelectedStorageBackend() === 'basic_text')) throw Error('Secure key storage unavailable.');
-  const target = path.join(app.getPath('userData'), 'local-data-key-v1');
-  if (!fs.existsSync(target) && create === true) {
-    const secret = require('node:crypto').randomBytes(32).toString('base64');
-    fs.writeFileSync(target + '.pending', safeStorage.encryptString(secret), {mode:0o600});
-    fs.renameSync(target + '.pending', target);
-  }
-  return safeStorage.decryptString(fs.readFileSync(target));
-});
-
-const webRoot = path.resolve(__dirname, '../Web');
-const types = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.wasm': 'application/wasm',
-  '.ttf': 'font/ttf',
-  '.pfb': 'application/octet-stream',
-  '.bcmap': 'application/octet-stream',
-  '.txt': 'text/plain; charset=utf-8',
-  '.map': 'application/json'
-};
+const configureRuntime = require('./runtime-paths');
+const {hasOrigin, requireAppWindow} = require('./ipc-guard');
+const startServer = require('./local-server');
+const registerRoster = require('./roster-ipc');
+const installDesktopTools = require('./desktop-tools');
+const {menuModel, buildGroupMenu} = require('./desktop-menu');
 
 app.setName('NexA');
-const single = app.requestSingleInstanceLock();
-if (!single) app.quit();
-
-let win = null;
-
-function fileInWeb(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0]);
-  const relative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
-  const file = path.resolve(webRoot, relative);
-  if (file !== webRoot && !file.startsWith(webRoot + path.sep)) return null;
-  return file;
+const webRoot = configureRuntime(app);
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+} else {
+  start();
 }
 
-function storagePort(profile) {
-  const marker = path.join(profile, 'storage-port');
-  if (fs.existsSync(marker)) {
-    const port = Number(fs.readFileSync(marker, 'utf8'));
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid local storage port.');
-    return port;
+function start() {
+  let localOrigin;
+  let win = null;
+  let desktopTools;
+  const authorize = event => requireAppWindow(event, win, localOrigin);
+  registerRoster(authorize, webRoot);
+
+  ipcMain.handle('nexa:legacy-logbook-settings', event => {
+    authorize(event);
+    return require('./aircraft-settings')();
+  });
+
+  ipcMain.handle('nexa:local-data-key', (event, create) => {
+    authorize(event);
+    if (typeof create !== 'boolean') throw Error('Invalid local key request.');
+    if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' &&
+        safeStorage.getSelectedStorageBackend() === 'basic_text')) throw Error('Secure key storage unavailable.');
+    const target = path.join(app.getPath('userData'), 'local-data-key-v1');
+    if (!fs.existsSync(target) && create === true) {
+      const secret = require('node:crypto').randomBytes(32).toString('base64');
+      fs.writeFileSync(target + '.pending', safeStorage.encryptString(secret), {mode:0o600});
+      fs.renameSync(target + '.pending', target);
+    }
+    return safeStorage.decryptString(fs.readFileSync(target));
+  });
+
+  function storagePort(profile) {
+    const marker = path.join(profile, 'storage-port');
+    if (fs.existsSync(marker)) {
+      const port = Number(fs.readFileSync(marker, 'utf8'));
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid local storage port.');
+      return port;
+    }
+    const folder = path.join(profile, 'IndexedDB');
+    const ports = fs.existsSync(folder) ? fs.readdirSync(folder)
+      .map(name => /^http_127\.0\.0\.1_(\d+)\.indexeddb\.leveldb$/.exec(name))
+      .filter(Boolean).map(match => Number(match[1])) : [];
+    if (ports.length > 1) {
+      const cancelId = ports.length;
+      const choice = dialog.showMessageBoxSync({
+        type: 'question', title: 'NexA local storage',
+        message: 'Choose the previous local archive to reopen.',
+        detail: 'Each port identifies a separate archive from an earlier launch. All archives are retained.',
+        buttons: [...ports.map(port => 'Port ' + port), 'Cancel'], cancelId, defaultId: cancelId
+      });
+      if (choice === cancelId) throw Error('Archive selection cancelled.');
+      return ports[choice];
+    }
+    return ports[0] || 0;
   }
-  const folder = path.join(profile, 'IndexedDB');
-  const ports = fs.existsSync(folder) ? fs.readdirSync(folder)
-    .map(name => /^http_127\.0\.0\.1_(\d+)\.indexeddb\.leveldb$/.exec(name))
-    .filter(Boolean).map(match => Number(match[1])) : [];
-  if (ports.length > 1) {
-    const cancelId = ports.length;
-    const choice = dialog.showMessageBoxSync({
-      type: 'question', title: 'NexA local storage',
-      message: 'Choose the previous local archive to reopen.',
-      detail: 'Each port identifies a separate archive from an earlier launch. All archives are retained.',
-      buttons: [...ports.map(port => 'Port ' + port), 'Cancel'], cancelId, defaultId: cancelId
+
+  function attachGuards(window, origin) {
+    window.webContents.setWindowOpenHandler(({url}) => {
+      if (process.env.NEXA_DESKTOP_CHECK !== '1' && URL.canParse(url)) {
+        const target = new URL(url);
+        if (['https:', 'http:'].includes(target.protocol) && !target.username && !target.password) {
+          void shell.openExternal(target.href).catch(() => {});
+        }
+      }
+      return {action: 'deny'};
     });
-    if (choice === cancelId) throw Error('Archive selection cancelled.');
-    return ports[choice];
+    const guard = (event, url) => {
+      if (!hasOrigin(url, origin)) event.preventDefault();
+    };
+    window.webContents.on('will-navigate', guard);
+    window.webContents.on('will-redirect', guard);
   }
-  return ports[0] || 0;
-}
 
-function startServer(port) {
-  const server = http.createServer((req, res) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405).end();
-      return;
-    }
-    const file = fileInWeb(req.url || '/');
-    if (!file) {
-      res.writeHead(403).end();
-      return;
-    }
-    fs.stat(file, (error, stat) => {
-      if (error || !stat.isFile()) {
-        res.writeHead(404).end();
+  async function createWindow(origin) {
+    win = new BrowserWindow({
+      width: 1280,
+      height: 840,
+      minWidth: 960,
+      minHeight: 640,
+      title: 'NexA',
+      show: false,
+      backgroundColor: '#ffffff',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false
+      }
+    });
+    attachGuards(win, origin);
+    const owner = win;
+    owner.webContents.ipc.handle('nexa:desktop-menu-model', event => {
+      authorize(event);
+      return menuModel();
+    });
+    owner.webContents.ipc.on('nexa:desktop-menu-popup', (event, id, x, y, available) => {
+      try {
+        authorize(event);
+      } catch {
         return;
       }
-      res.writeHead(200, {'Content-Type': types[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache'});
-      if (req.method === 'HEAD') res.end();
-      else fs.createReadStream(file).pipe(res);
+      if (!Array.isArray(available) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      const menu = buildGroupMenu(id, available, item => {
+        void (async () => {
+          if (item.universal) {
+            await desktopTools.navigate('main');
+            await owner.webContents.executeJavaScript(`document.querySelector('.nav [data-view="${item.universal}"]')?.click()`);
+            return;
+          }
+          const view = await desktopTools.navigate(item.desktop);
+          if (item.focus) await view.webContents.executeJavaScript(`(() => {
+            const element = document.getElementById(${JSON.stringify(item.focus)});
+            if (element) {
+              if (${JSON.stringify(item.activate === true)}) element.click();
+              element.scrollIntoView({block: 'nearest'});
+              element.querySelector('input, select, button')?.focus();
+              if (element.matches('input, select, button')) element.focus();
+            }
+          })()`);
+        })().catch(error => dialog.showErrorBox('Desktop Views', error.message));
+      });
+      if (menu && process.env.NEXA_DESKTOP_CHECK !== '1') {
+        const scale = owner.webContents.getZoomFactor();
+        menu.popup({window: owner, x: Math.max(0, Math.round(x * scale)), y: Math.max(0, Math.round(y * scale))});
+      }
     });
-  });
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server));
-  });
-}
-
-function attachGuards(window, origin) {
-  window.webContents.setWindowOpenHandler(({url}) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) shell.openExternal(url);
-    return {action: 'deny'};
-  });
-  window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(origin)) event.preventDefault();
-  });
-}
-
-async function createWindow(origin) {
-  win = new BrowserWindow({
-    width: 1280,
-    height: 840,
-    minWidth: 960,
-    minHeight: 640,
-    title: 'NexA',
-    backgroundColor: '#ffffff',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true,
-      allowRunningInsecureContent: false
+    owner.webContents.ipc.on('nexa:desktop-shortcut', (event, id) => {
+      try {
+        authorize(event);
+      } catch {
+        return;
+      }
+      if (id !== 'main') return;
+      void desktopTools.navigate(id).catch(error => {
+        if (process.env.NEXA_DESKTOP_CHECK === '1') console.error(error.message);
+        else dialog.showErrorBox('Desktop View', error.message);
+      });
+    });
+    win.webContents.ipc.on('nexa:desktop-menu-height', (event, height) => {
+      try {
+        desktopTools.setMenuHeight(authorize(event), height);
+      } catch {
+        // Ignore layout messages from other frames.
+      }
+    });
+    if (process.env.NEXA_DESKTOP_CHECK === '1') {
+      win.webContents.session.webRequest.onBeforeRequest((details, respond) => {
+        respond({cancel: !hasOrigin(details.url, origin)});
+      });
     }
-  });
-  attachGuards(win, origin);
-  await win.loadURL(origin + '/');
-  if (process.env.NEXA_DESKTOP_CHECK === '1') {
-    const ready = await win.webContents.executeJavaScript(`({
-      title: document.title,
-      desktop: window.NexADesktop?.runtime || '',
-      node: typeof require === 'function' || typeof process !== 'undefined'
-    })`);
-    console.log('NEXA_DESKTOP_READY ' + JSON.stringify(ready));
-    app.quit();
+    await win.loadURL(origin + '/');
+    const menuStyle = fs.readFileSync(path.join(__dirname, 'desktop-navigation.css'), 'utf8');
+    await win.webContents.insertCSS(menuStyle);
+    if (process.env.NEXA_DESKTOP_CHECK !== '1') win.show();
+    if (process.env.NEXA_DESKTOP_CHECK === '1') {
+      if (process.env.NEXA_DESKTOP_RESTORE_CHECK === '1') {
+        await require('./test/restore-archives-smoke.cjs')(win, desktopTools.navigate);
+        app.exit(0);
+        return;
+      }
+      const ready = await win.webContents.executeJavaScript(`(async () => ({
+        title: document.title,
+        desktop: window.NexADesktop?.runtime || '',
+        methods: ['localDataKey', 'openRosterPortal', 'rosterSettings', 'saveRosterAddress']
+          .every(method => typeof window.NexADesktop?.[method] === 'function'),
+        settings: await window.NexADesktop?.rosterSettings(),
+        node: typeof require === 'function' || typeof process !== 'undefined'
+      }))()`);
+      await require('./test/menu-smoke.cjs')(win);
+      await require('./test/empty-roster-days-smoke.cjs')(win, desktopTools.navigate);
+      await require('./test/career-smoke.cjs')(win, desktopTools.navigate);
+      await require('./test/live-archive-smoke.cjs')(win);
+      await require('./test/crew-smoke.cjs')(win, desktopTools.navigate);
+      await require('./test/aircraft-smoke.cjs')(win, desktopTools.navigate);
+      console.log('NEXA_DESKTOP_READY ' + JSON.stringify(ready));
+      app.exit(ready.title && ready.desktop === 'electron' && ready.methods && ready.settings?.url === '' && !ready.node ? 0 : 1);
+    }
   }
+
+  app.on('second-instance', () => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+
+  app.whenReady().then(async () => {
+    const profile = app.getPath('sessionData');
+    const server = await startServer(webRoot, storagePort(profile), require('./live-archive').adaptAppModule);
+    const {port} = server.address();
+    const marker = path.join(profile, 'storage-port');
+    if (!fs.existsSync(marker)) {
+      fs.writeFileSync(marker + '.tmp', String(port), {mode: 0o600});
+      fs.renameSync(marker + '.tmp', marker);
+    }
+    const origin = `http://127.0.0.1:${port}`;
+    app.on('before-quit', () => server.close());
+    localOrigin = origin;
+    desktopTools = installDesktopTools(() => win, process.env.NEXA_DESKTOP_CHECK === '1', webRoot);
+    await createWindow(origin);
+    app.on('activate', () => {
+      if (!win || win.isDestroyed()) {
+        void createWindow(origin).catch(reportStartupError);
+      }
+    });
+  }).catch(reportStartupError);
+
+  function reportStartupError(error) {
+    if (process.env.NEXA_DESKTOP_CHECK === '1') console.error(error.message);
+    else dialog.showErrorBox('NexA local storage', error.message);
+    app.exit(1);
+  }
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
 }
-
-app.on('second-instance', () => {
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-});
-
-app.whenReady().then(async () => {
-  const profile = app.getPath('sessionData');
-  const server = await startServer(storagePort(profile));
-  const {port} = server.address();
-  const marker = path.join(profile, 'storage-port');
-  if (!fs.existsSync(marker)) {
-    fs.writeFileSync(marker + '.tmp', String(port), {mode: 0o600});
-    fs.renameSync(marker + '.tmp', marker);
-  }
-  const origin = `http://127.0.0.1:${port}`;
-  app.on('before-quit', () => server.close());
-  localOrigin = origin;
-  await createWindow(origin);
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(origin);
-  });
-}).catch(error => {
-  dialog.showErrorBox('NexA local storage', error.message);
-  app.quit();
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});

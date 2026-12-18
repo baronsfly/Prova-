@@ -5,8 +5,8 @@
   "private": true,
   "main": "desktop-entry.js",
   "scripts": {
-    "prestart": "node ../scripts/build.mjs web",
-    "start": "electron ."
+    "start": "node scripts/start.mjs",
+    "quality:desktop": "node scripts/quality-desktop.mjs"
   },
   "devDependencies": {
     "electron": "33.4.11"

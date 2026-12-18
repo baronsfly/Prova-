@@ -22,10 +22,17 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import com.getcapacitor.PermissionState;
+import android.Manifest;
+import android.os.Build;
+import android.provider.Settings;
+import android.content.Intent;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-@CapacitorPlugin(name = "NexaNative")
+@CapacitorPlugin(name = "NexaNative", permissions = {@Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS})})
 public class NexaNative extends Plugin {
     private static final int LIMIT = 8 * 1024 * 1024;
     private PluginCall activeCall;
@@ -54,15 +61,55 @@ public class NexaNative extends Plugin {
 
     @PluginMethod
     public void rosterAlarmStatus(PluginCall call) {
-        JSObject result = new JSObject();
-        result.put("alarmKit", false);
-        result.put("authorized", "unavailable");
-        call.resolve(result);
+        try {
+            JSObject result = new JSObject();
+            result.put("alarmKit", false);
+            result.put("authorized", RosterAlarmScheduler.exactAllowed(getContext()) ? "authorized" : "denied");
+            result.put("alarms", RosterAlarmScheduler.exactAllowed(getContext()) ? RosterAlarmScheduler.status(getContext()) : new JSONArray());
+            call.resolve(result);
+        } catch(Exception e) { call.reject(e.getMessage()); }
     }
 
     @PluginMethod
     public void scheduleRosterAlarms(PluginCall call) {
-        call.reject("Roster alarms use AlarmKit on iPhone.");
+        JSONArray alarms=call.getArray("alarms",new com.getcapacitor.JSArray());
+        if(alarms.length()>0&&!RosterAlarmScheduler.exactAllowed(getContext())){
+            if(Build.VERSION.SDK_INT>=31)getActivity().startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getContext().getPackageName())));
+            call.reject("Allow NexA alarms and reminders in system Settings, then enable Wake Up again.");return;
+        }
+        if(alarms.length()>0&&Build.VERSION.SDK_INT>=33&&getPermissionState("notifications")!=PermissionState.GRANTED){
+            requestPermissionForAlias("notifications",call,"alarmNotificationPermission");return;
+        }
+        applyAlarmPlan(call);
+    }
+    @PermissionCallback
+    private void alarmNotificationPermission(PluginCall call){
+        if(getPermissionState("notifications")!=PermissionState.GRANTED){call.reject("Allow notifications to display and stop the Wake Up alarm.");return;}
+        applyAlarmPlan(call);
+    }
+    private void applyAlarmPlan(PluginCall call){
+        try{
+            int count=RosterAlarmScheduler.update(getContext(),RosterAlarmScheduler.WAKE,call.getArray("alarms",new com.getcapacitor.JSArray()),call.getBoolean("partial",false),call.getArray("cancelIds",new com.getcapacitor.JSArray()));
+            JSObject result=new JSObject();result.put("count",count);call.resolve(result);
+        }catch(Exception e){call.reject(e.getMessage());}
+    }
+    @PluginMethod
+    public void syncLeaveNotifications(PluginCall call){
+        if(call.getArray("notifications",new com.getcapacitor.JSArray()).length()>0&&Build.VERSION.SDK_INT>=33&&getPermissionState("notifications")!=PermissionState.GRANTED){
+            requestPermissionForAlias("notifications",call,"leaveNotificationPermission");return;
+        }
+        applyLeavePlan(call);
+    }
+    @PermissionCallback
+    private void leaveNotificationPermission(PluginCall call){
+        if(getPermissionState("notifications")!=PermissionState.GRANTED){call.reject("Allow NexA notifications in system Settings for Leave Home reminders.");return;}
+        applyLeavePlan(call);
+    }
+    private void applyLeavePlan(PluginCall call){
+        try{
+            int count=RosterAlarmScheduler.update(getContext(),RosterAlarmScheduler.LEAVE,call.getArray("notifications",new com.getcapacitor.JSArray()),false,new JSONArray());
+            JSObject result=new JSObject();result.put("count",count);call.resolve(result);
+        }catch(Exception e){call.reject(e.getMessage());}
     }
 
     @SuppressLint("SetJavaScriptEnabled")

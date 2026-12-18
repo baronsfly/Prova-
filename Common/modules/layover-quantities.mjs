@@ -69,13 +69,16 @@ function activityDeductionMinutes(activity, startMs, endMs, deduct, helpers = {}
   if(!overlaps) return out;
 
   if(deduct.flight){
-    const flight = safeHelperCall(helpers.isFlight, activity, out.warnings, 'helperFailed');
-    if(flight){
+    const hasFlightHelper = typeof helpers.isFlight === 'function';
+    const knownFlight = hasFlightHelper ? safeHelperCall(helpers.isFlight, activity, out.warnings, 'helperFailed') : undefined;
+    const countsAsFlight = hasFlightHelper ? knownFlight === true : true;
+    if(countsAsFlight){
       const blockStart = safeHelperCall(helpers.blockStartMs, activity, out.warnings, 'helperFailed') ?? entryStart;
       const blockEnd = safeHelperCall(helpers.blockEndMs, activity, out.warnings, 'helperFailed') ?? entryEnd;
       if(Number.isFinite(blockStart) && Number.isFinite(blockEnd) && blockEnd > blockStart){
         out.flight = Math.round(overlapMinutes(startMs, endMs, blockStart, blockEnd));
       }
+      if(!(out.flight > 0) && Number(activity.airTime) > 0) out.flight = Math.round(Number(activity.airTime));
     }
   }
   if(deduct.duty){
@@ -95,26 +98,6 @@ function activityDeductionMinutes(activity, startMs, endMs, deduct, helpers = {}
   return out;
 }
 
-function mergeDeductionMinutes(rows){
-  // One core activity contributes one max applicable bucket per minute window:
-  // take the strongest single deduction type per activity, then sum activities.
-  let total = 0;
-  const perActivity = [];
-  for(const row of rows){
-    const credit = Number(row.creditMinutes ?? row.credit ?? 0) || 0;
-    const flight = Number(row.flightMinutes ?? row.flight ?? 0) || 0;
-    const duty = Number(row.dutyMinutes ?? row.duty ?? 0) || 0;
-    const best = Math.max(credit, flight, duty);
-    if(best > 0){
-      total += best;
-      perActivity.push({...row, deducted: best});
-    }else{
-      perActivity.push({...row, deducted: 0});
-    }
-  }
-  return {totalMinutes: total, perActivity};
-}
-
 function countCalendarDays(startMs, endMs, utcOffsetHours){
   if(!(endMs > startMs)) return 0;
   const first = localParts(startMs, utcOffsetHours).date;
@@ -129,22 +112,15 @@ function countHours24Blocks(totalMinutes){
   return Math.max(0, Math.floor(Math.max(0, totalMinutes) / 1440));
 }
 
-function countNights(startMs, endMs, nightStart, nightEnd, utcOffsetHours){
-  const from = clockMinutes(nightStart);
-  const to = clockMinutes(nightEnd);
-  if(from == null || to == null || from === to) return {nights: 0, warning: 'invalidNightWindow'};
+function countLocalMidnights(startMs, endMs, utcOffsetHours){
   if(!(endMs > startMs)) return {nights: 0};
-
-  const first = addUtcDays(localParts(startMs, utcOffsetHours).date, -1);
-  const last = localParts(endMs - 1, utcOffsetHours).date;
+  const startDate = localParts(startMs, utcOffsetHours).date;
+  const endDate = localParts(endMs, utcOffsetHours).date;
   let nights = 0;
-  for(let date = first; date <= last; date = addUtcDays(date, 1)){
+  for(let date = addUtcDays(startDate, 1); date <= endDate; date = addUtcDays(date, 1)){
     const [y, m, d] = date.split('-').map(Number);
-    const windowStart = Date.UTC(y, m - 1, d, Math.floor(from / 60), from % 60) - utcOffsetHours * 3600000;
-    const endDate = to > from ? date : addUtcDays(date, 1);
-    const [ey, em, ed] = endDate.split('-').map(Number);
-    const windowEnd = Date.UTC(ey, em - 1, ed, Math.floor(to / 60), to % 60) - utcOffsetHours * 3600000;
-    if(Math.min(endMs, windowEnd) - Math.max(startMs, windowStart) > 0) nights += 1;
+    const midnightMs = Date.UTC(y, m - 1, d, 0, 0) - utcOffsetHours * 3600000;
+    if(midnightMs > startMs && midnightMs <= endMs) nights += 1;
   }
   return {nights};
 }
@@ -186,29 +162,33 @@ export function computeLayoverQuantities({
       arr: activity.arr || '',
       creditMinutes: parts.credit,
       flightMinutes: parts.flight,
-      dutyMinutes: parts.duty
+      dutyMinutes: Math.max(0, Math.round(Number(activity.totalDuty) || 0))
     };
   });
+  const dutySum = deductRows.reduce((sum, row) => sum + (Number(row.dutyMinutes) || 0), 0);
+  const creditSum = deductRows.reduce((sum, row) => sum + (Number(row.creditMinutes) || 0), 0);
+  const flightSum = deductRows.reduce((sum, row) => sum + (Number(row.flightMinutes) || 0), 0);
+  const creditTotal = creditSum;
+  const selectedSum = (cfg.deduct.duty ? dutySum : 0) + (cfg.deduct.credit ? creditTotal : 0) + (cfg.deduct.flight ? flightSum : 0);
   const merged = cfg.paidBy === 'hours' && cfg.enabled
-    ? mergeDeductionMinutes(deductRows)
-    : {totalMinutes: 0, perActivity: deductRows.map(row => ({...row, deducted: 0}))};
+    ? {totalMinutes: selectedSum, dutySum, perActivity: deductRows.map(row => ({...row, deducted: (cfg.deduct.duty ? Number(row.dutyMinutes) || 0 : 0) + (cfg.deduct.credit ? Number(row.creditMinutes) || 0 : 0) + (cfg.deduct.flight ? Number(row.flightMinutes) || 0 : 0)}))}
+    : {totalMinutes: 0, dutySum, perActivity: deductRows.map(row => ({...row, deducted: 0}))};
 
   let payableUnit = 'hours';
   let payableQuantity = 0;
   let totalPayableMinutes = totalDurationMinutes;
   let deductedMinutes = 0;
 
-  if(!cfg.enabled){
-    payableUnit = 'hours';
-    payableQuantity = totalDurationMinutes / 60;
-    totalPayableMinutes = totalDurationMinutes;
-  }else if(cfg.paidBy === 'hours'){
-    const manualCredit=cfg.deduct.credit?Math.max(0,Math.round(Number(flags.creditMins)||0)):0;
-    deductedMinutes = merged.totalMinutes + manualCredit;
+  if(cfg.paidBy === 'hours'){
+    deductedMinutes = selectedSum;
     totalPayableMinutes = Math.max(0, totalDurationMinutes - deductedMinutes);
     if(deductedMinutes > totalDurationMinutes) warnings.push('deductionExceedsTrip');
     payableUnit = 'hours';
     payableQuantity = totalPayableMinutes / 60;
+  }else if(!cfg.enabled){
+    payableUnit = 'hours';
+    payableQuantity = totalDurationMinutes / 60;
+    totalPayableMinutes = totalDurationMinutes;
   }else if(cfg.paidBy === 'days'){
     payableUnit = 'days';
     if(cfg.dayBasis === 'hours24'){
@@ -219,14 +199,13 @@ export function computeLayoverQuantities({
     totalPayableMinutes = Math.round(payableQuantity * 1440);
   }else if(cfg.paidBy === 'nights'){
     payableUnit = 'nights';
-    const night = countNights(startMs, endMs, cfg.nightWindow.start, cfg.nightWindow.end, cfg.utcOffsetHours);
-    if(night.warning) warnings.push(night.warning);
+    const night = countLocalMidnights(startMs, endMs, cfg.utcOffsetHours);
     payableQuantity = night.nights || 0;
     totalPayableMinutes = Math.round(payableQuantity * 1440);
   }
 
-  const notReceived = flags.notReceived === true;
-  const paidInCash = flags.paidInCash === true;
+  const notReceived = cfg.enableNotReceived && flags.notReceived === true;
+  const paidInCash = cfg.enablePaidInCash && flags.paidInCash === true;
   const holiday = flags.holiday === true;
   const off = flags.off === true;
 
@@ -238,6 +217,10 @@ export function computeLayoverQuantities({
     start,
     end,
     totalDurationMinutes,
+    deduct: {credit: cfg.deduct.credit, flight: cfg.deduct.flight, duty: cfg.deduct.duty},
+    dutySumMinutes: dutySum,
+    creditSumMinutes: creditTotal,
+    flightSumMinutes: flightSum,
     deductedMinutes,
     totalPayableMinutes,
     payableUnit,

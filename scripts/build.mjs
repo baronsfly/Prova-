@@ -67,7 +67,14 @@ try{
     inputs.update(await digest(path.join(root, file)));
   }
   const BUILD_ID = inputs.digest('hex').slice(0, 16) + '-' + shortHash;
-  const badge = APP_VERSION + ' · ' + BUILD_ID;
+  const sequenceFile=path.join(root,'build-sequence.json');
+  let previousSequence=null;
+  try{previousSequence=JSON.parse(await readFile(sequenceFile,'utf8'))}catch(error){if(error.code!=='ENOENT')throw error}
+  const previousNumber=Number(previousSequence?.number||0);
+  if(!Number.isInteger(previousNumber)||previousNumber<0||previousNumber>9999)throw new Error('Invalid build sequence');
+  const buildNumber=previousSequence?.buildId===BUILD_ID?previousNumber:previousNumber+1;
+  if(buildNumber<1||buildNumber>9999)throw new Error('Four-digit build sequence exhausted');
+  const badge = APP_VERSION + ' · ' + String(buildNumber).padStart(4,'0');
   const cacheName = 'pilotlog-' + APP_VERSION + '-' + BUILD_ID;
 
   let indexHtml=await readFile(path.join(stage,'index.html'),'utf8');
@@ -86,7 +93,7 @@ try{
   }
   appJs=appJs
     .replace(/const APP_VERSION='[^']*';/,`const APP_VERSION='${APP_VERSION}';`)
-    .replace(/const BUILD_ID='[^']*';/,`const BUILD_ID='${BUILD_ID}';`);
+    .replace(/const BUILD_ID='[^']*';/,`const BUILD_ID='${String(buildNumber).padStart(4,'0')}';`);
   await writeFile(path.join(stage,'pilotlog-16.12.js'),appJs);
 
   let sw=await readFile(path.join(stage,'sw-16.12.js'),'utf8');
@@ -95,8 +102,8 @@ try{
 
   const moduleAssets=(await files(path.join(stage,'modules'))).sort().map(item=>'./'+path.relative(stage,item).split(path.sep).join('/'));
   const vendorAssets=(await files(path.join(stage,'vendor'))).filter(item=>!/license/i.test(path.basename(item))).map(item=>'./'+path.relative(stage,item).split(path.sep).join('/'));
-  const assets=['./','./index.html','./native.js','./pilotlog-16.12.js','./pilotlog-16.12.css','./payslips.mjs?v=16.12','./payslip-cloud.mjs?v=16.12','./payslip-compare.mjs?v=16.12','./document-pdf.mjs',...moduleAssets,'./manifest.webmanifest','./nexa-wordmark.png','./nexa-icon-192.png','./nexa-icon-512.png','./nexa-apple-touch-icon-180.png',...vendorAssets];
-  const essential=['./index.html','./native.js','./pilotlog-16.12.js','./pilotlog-16.12.css','./nexa-wordmark.png','./payslips.mjs?v=16.12','./payslip-cloud.mjs?v=16.12','./payslip-compare.mjs?v=16.12','./document-pdf.mjs',...moduleAssets,'./vendor/pdfjs/pdf.min.js','./vendor/pdfjs/pdf.worker.min.js'];
+  const assets=['./','./index.html','./native.js','./pilotlog-16.12.js','./pilotlog-16.12.css','./payslips.mjs?v=16.12','./payslip-cloud.mjs?v=16.12','./payslip-compare.mjs?v=16.12','./document-pdf.mjs',...moduleAssets,'./manifest.webmanifest','./nexa-wordmark.png','./nexa-splash-phone.svg','./nexa-splash-ipad.svg','./nexa-icon-192.png','./nexa-icon-512.png','./nexa-apple-touch-icon-180.png',...vendorAssets];
+  const essential=['./index.html','./native.js','./pilotlog-16.12.js','./pilotlog-16.12.css','./nexa-wordmark.png','./nexa-splash-phone.svg','./nexa-splash-ipad.svg','./payslips.mjs?v=16.12','./payslip-cloud.mjs?v=16.12','./payslip-compare.mjs?v=16.12','./document-pdf.mjs',...moduleAssets,'./vendor/pdfjs/pdf.min.js','./vendor/pdfjs/pdf.worker.min.js'];
   sw=await readFile(path.join(stage,'sw-16.12.js'),'utf8');
   await writeFile(path.join(stage,'sw-16.12.js'),sw.replace(/^const ESSENTIAL=.*;$/m,`const ESSENTIAL=${JSON.stringify(essential)};`).replace(/^const ASSETS=.*;$/m,`const ASSETS=${JSON.stringify(assets)};`));
 
@@ -143,6 +150,8 @@ try{
     for (const file of approved) await rm(file);
     console.log('Verified generated files removed:', approved.length);
   } else {
+    if(previousSequence?.buildId!==BUILD_ID)
+      await writeFile(sequenceFile,JSON.stringify({number:buildNumber,buildId:BUILD_ID})+'\n');
     if (outputs === destinations) await writeFile(pending, badge);
     for (const destination of outputs) await publish(stage, destination);
     const mismatch=await compareOutputs([stage,...outputs]);

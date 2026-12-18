@@ -1,3 +1,56 @@
+import {normalizeStoredTrip} from './universal-payroll.mjs';
+import {contentHash} from './record-digest.mjs';
+
+export function settingsContentHash(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const {_settingsConfirmed,...settings}=value;
+  return contentHash(settings);
+}
+
+export function settingsAreConfirmed(value){
+  const hash=settingsContentHash(value);
+  return hash!==null&&value._settingsConfirmed===hash;
+}
+
+export function settingsReplicaHash(value){
+  return settingsContentHash(value);
+}
+
+function settingsObject(value){
+  return value&&typeof value==='object'&&!Array.isArray(value)?value:null;
+}
+
+function settingsCore(value){
+  const {_settingsConfirmed,profilePhotoData,profilePhotoUpdatedAt,...rest}=value;
+  return rest;
+}
+
+export function newerSettings(local,remote){
+  const left=settingsObject(local);
+  const right=settingsObject(remote);
+  if(!left)return right||{};
+  if(!right)return left;
+  const leftPhoto=String(left.profilePhotoUpdatedAt||'');
+  const rightPhoto=String(right.profilePhotoUpdatedAt||'');
+  const photoWinner=leftPhoto||rightPhoto
+    ?(leftPhoto>=rightPhoto?left:right)
+    :(right.profilePhotoData&&!left.profilePhotoData?right:left);
+  let winner=left;
+  if(settingsContentHash(settingsCore(left))!==settingsContentHash(settingsCore(right))){
+    const leftTime=String(left._updatedAt||'');
+    const rightTime=String(right._updatedAt||'');
+    if(leftTime!==rightTime)winner=rightTime>leftTime?right:left;
+    else if(settingsAreConfirmed(right)!==settingsAreConfirmed(left))winner=settingsAreConfirmed(right)?right:left;
+    else winner=right;
+  }
+  const photo={};
+  if(Object.hasOwn(photoWinner,'profilePhotoData')||photoWinner.profilePhotoUpdatedAt){
+    photo.profilePhotoData=photoWinner.profilePhotoData||'';
+    photo.profilePhotoUpdatedAt=photoWinner.profilePhotoUpdatedAt||'';
+  }
+  return {...winner,...photo};
+}
+
 export function ledgerTarget(kind,item,includeSource=true,syncSourceKey=()=> ''){
   const obj=item&&typeof item==='object'?item:null;
   const recordId=obj?.id||String(item||'');
@@ -20,26 +73,10 @@ export function effectiveCloudDeletion(kind,item,ledger=[],deps){
   const events=(ledger||[])
     .filter(entry=>ledgerMatches(entry,kind,item,deps))
     .sort((a,b)=>ledgerEventTime(a).localeCompare(ledgerEventTime(b)));
-  if(!events.length)return null;
   let deleted=null;
-  let specific=false;
   for(const entry of events){
-    if(entry.action==='delete'){
-      deleted=entry;
-      specific=true;
-      continue;
-    }
-    if(entry.action==='delete-collection'){
-      deleted=entry;
-      specific=false;
-      continue;
-    }
-    if(deleted&&entry.recordId!=='*'&&ledgerEventTime(entry)>ledgerEventTime(deleted)){
-      deleted=null;
-      specific=false;
-    }
+    if(entry.action==='delete'||entry.action==='delete-collection')deleted=entry;
   }
-  if(deleted&&!specific&&item&&typeof item==='object'&&String(item._updatedAt||'')>ledgerEventTime(deleted))return null;
   return deleted;
 }
 
@@ -68,6 +105,7 @@ export function syncRecordKey(kind,row,syncSourceKey){
 export function newerSyncRecord(a,b,recordRevision){
   if(!a)return b;
   if(!b)return a;
+  if(contentHash(a)===contentHash(b))return a;
   const ta=String(a._updatedAt||'');
   const tb=String(b._updatedAt||'');
   if(ta!==tb)return ta>tb?a:b;
@@ -103,13 +141,24 @@ export function mergeUnifiedDatabases(localDatabase,remoteDatabase,deps){
   const remote=deps.normalizeOperationalDatabase(remoteDatabase);
   const ledger=mergeSyncLedgers(local.values[deps.SYNC_LEDGER_KEY]||[],remote.values[deps.SYNC_LEDGER_KEY]||[]);
   const map=new Map();
+  const today=typeof deps.today==='function'?deps.today():(deps.today||new Date().toISOString().slice(0,10));
   for(const row of [...(remote.records||[]),...(local.records||[])]){
     if(!row)continue;
     const key=syncRecordKey('activities',row,deps.syncSourceKey);
     const prior=map.get(key);
-    const newer=newerSyncRecord(prior,row,deps.recordRevision);
-    const older=newer===row?prior:row;
-    map.set(key,older?deps.mergeCoreActivities(older,newer):deps.normalizeCoreActivity(newer,newer?.activityCategory==='DUTY'?'duties':''));
+    if(!prior){
+      map.set(key,deps.normalizeCoreActivity(row,row?.activityCategory==='DUTY'?'duties':''));
+      continue;
+    }
+    const decision=resolveReplicatedActivity(prior,row,{
+      today,
+      companyRoster:deps.companyRoster||(()=>false),
+      hash:deps.contentHash||((value)=>JSON.stringify(value))
+    });
+    if(decision.conflict)continue;
+    if(decision.deleted||!decision.winner){map.delete(key);continue}
+    const winner=decision.winner;
+    map.set(key,deps.normalizeCoreActivity(winner,winner?.activityCategory==='DUTY'?'duties':''));
   }
   const values={...remote.values,...local.values,[deps.SYNC_LEDGER_KEY]:ledger};
   const localMonths=local.values[deps.PAY_MONTH_KEY]||{};
@@ -131,20 +180,9 @@ export function mergeUnifiedDatabases(localDatabase,remoteDatabase,deps){
     };
   }
   values[deps.PAY_MONTH_KEY]=months;
-  const localSettings=local.values[deps.APP_SETTINGS_KEY]||{};
-  const remoteSettings=remote.values[deps.APP_SETTINGS_KEY]||{};
-  const localPhotoRevision=String(localSettings.profilePhotoUpdatedAt||'');
-  const remotePhotoRevision=String(remoteSettings.profilePhotoUpdatedAt||'');
-  const photoWinner=localPhotoRevision||remotePhotoRevision
-    ?(localPhotoRevision>=remotePhotoRevision?localSettings:remoteSettings)
-    :(remoteSettings.profilePhotoData&&!localSettings.profilePhotoData?remoteSettings:localSettings);
-  values[deps.APP_SETTINGS_KEY]={
-    ...remoteSettings,
-    ...localSettings,
-    profilePhotoData:photoWinner.profilePhotoData||'',
-    profilePhotoUpdatedAt:photoWinner.profilePhotoUpdatedAt||''
-  };
-  values[deps.TRIPS_KEY]=mergeSyncCollection('trips',local.values[deps.TRIPS_KEY]||[],remote.values[deps.TRIPS_KEY]||[],ledger,deps);
+  values[deps.PAY_SETTINGS_KEY]=newerSettings(local.values[deps.PAY_SETTINGS_KEY]||{},remote.values[deps.PAY_SETTINGS_KEY]||{});
+  values[deps.APP_SETTINGS_KEY]=newerSettings(local.values[deps.APP_SETTINGS_KEY]||{},remote.values[deps.APP_SETTINGS_KEY]||{});
+  values[deps.TRIPS_KEY]=mergeSyncCollection('trips',local.values[deps.TRIPS_KEY]||[],remote.values[deps.TRIPS_KEY]||[],ledger,deps).map(row=>normalizeStoredTrip(row));
   values[deps.EXPIRY_KEY]=mergeSyncCollection('expiry',local.values[deps.EXPIRY_KEY]||[],remote.values[deps.EXPIRY_KEY]||[],ledger,deps);
   return deps.normalizeOperationalDatabase({
     ...local,
@@ -171,7 +209,7 @@ export function recordMap(db,deps){
 }
 
 export function baseline(map,storedHash){
-  return Object.fromEntries([...map].map(([key,value])=>[key,{hash:storedHash(value),rev:0}]));
+  return Object.fromEntries([...map].map(([key,value])=>[key,{hash:storedHash(value,key),rev:0}]));
 }
 
 export function changesSince(map,state,storedHash){
@@ -181,11 +219,20 @@ export function changesSince(map,state,storedHash){
 
 export function setReceived(db,key,value,deps){
   const [kind,id]=JSON.parse(key);
+  if(value!=null&&(kind==='activity'||kind===deps.TRIPS_KEY||kind===deps.EXPIRY_KEY)){
+    const ledger=db.values?.[deps.SYNC_LEDGER_KEY]||[];
+    const probe=value&&typeof value==='object'?{...value,id:value.id||id}:{id};
+    const blocked=kind==='activity'
+      ?activityDeletionFromLedger(probe,ledger,deps)
+      :effectiveCloudDeletion(kind===deps.TRIPS_KEY?'trips':'expiry',probe,ledger,deps);
+    if(blocked)value=null;
+  }
   if(['activity',deps.TRIPS_KEY,deps.EXPIRY_KEY,deps.SYNC_LEDGER_KEY].includes(kind)){
     const rows=kind==='activity'?db.records:(db.values[kind]??=[]);
     const field=kind===deps.SYNC_LEDGER_KEY?'eventId':'id';
     if(value&&String(value[field])!==id)throw Error('Remote record identity mismatch: '+key);
     const index=rows.findIndex(row=>String(row[field])===id);
+    if(kind===deps.EXPIRY_KEY&&value&&index>=0&&rows[index]?.photoData&&!value.photoData)value={...value,photoData:rows[index].photoData};
     if(kind==='activity')deps.directory.replaceRow(rows,rows[index],value);
     if(index>=0){
       if(value==null)rows.splice(index,1);
@@ -199,7 +246,13 @@ export function setReceived(db,key,value,deps){
     else obj[id]=value;
   }else if([deps.APP_SETTINGS_KEY,deps.PAY_SETTINGS_KEY].includes(kind)&&id==='settings'){
     if(value==null)delete db.values[kind];
-    else db.values[kind]=value;
+    else{
+      const local=db.values[kind];
+      if(kind===deps.APP_SETTINGS_KEY&&local?.profilePhotoData&&!Object.hasOwn(value,'profilePhotoData')&&
+        (!value.profilePhotoUpdatedAt||value.profilePhotoUpdatedAt===local.profilePhotoUpdatedAt))
+        value={...value,profilePhotoData:local.profilePhotoData};
+      db.values[kind]=value;
+    }
   }else{
     throw Error('Unknown remote record: '+key);
   }
@@ -208,7 +261,7 @@ export function setReceived(db,key,value,deps){
 function summarizeSyncMismatch(key,localValue,knownEntry,deps){
   const [kind,id]=JSON.parse(key);
   if(kind==='activity'&&localValue)return `${localValue.date||'?' } · ${localValue.flightNo||localValue.dutyType||id} · local hash mismatch`;
-  if(kind===deps.TRIPS_KEY&&localValue)return `${localValue.stations||'Trip'} · ${localValue.start||''} · local hash mismatch`;
+  if(kind===deps.TRIPS_KEY&&localValue)return `${normalizeStoredTrip(localValue).name||'Trip'} · ${localValue.start||''} · local hash mismatch`;
   if(kind===deps.EXPIRY_KEY&&localValue)return `${deps.expiryTitle(localValue)||'Expiry'} · ${localValue.expiry||''} · local hash mismatch`;
   if(kind===deps.PAY_SETTINGS_KEY)return 'Payroll settings hash mismatch';
   if(kind===deps.APP_SETTINGS_KEY)return 'Account settings hash mismatch';
@@ -221,18 +274,26 @@ export function buildSyncCrossCheck(db,state,options){
   const known=state?.known||{};
   const mismatches=[];
   for(const key of new Set([...map.keys(),...Object.keys(known)])){
-    const actual=options.storedHash(map.get(key));
+    const value=map.get(key);
+    const actual=options.storedHash(value);
     const expected=known[key]?.hash??null;
-    if(actual!==expected)mismatches.push({key,summary:summarizeSyncMismatch(key,map.get(key),known[key],options)});
+    if(actual===expected)continue;
+    const [kind,id]=JSON.parse(key);
+    if(id==='settings'&&(kind===options.APP_SETTINGS_KEY||kind===options.PAY_SETTINGS_KEY)){
+      const wire=settingsReplicaHash(value);
+      if(wire===expected)continue;
+      if(options.storedHash(value)===expected)continue;
+      if(wire!==null&&options.storedHash({...value,_settingsConfirmed:wire})===expected)continue;
+    }
+    mismatches.push({key,summary:summarizeSyncMismatch(key,value,known[key],options)});
   }
-  const pendingLocal=changesSince(map,state||{known},options.storedHash);
   const sent=Object.keys(state?.sent||{});
   const conflicts=Object.keys(state?.conflicts||{});
-  const ok=!pendingLocal.length&&!sent.length&&!conflicts.length&&!mismatches.length;
+  const ok=!sent.length&&!conflicts.length&&!mismatches.length;
   return {
     ok,
     mismatchCount:mismatches.length,
-    pendingCount:pendingLocal.length,
+    pendingCount:mismatches.length,
     sentCount:sent.length,
     conflictCount:conflicts.length,
     summaries:[...new Set([
@@ -241,4 +302,104 @@ export function buildSyncCrossCheck(db,state,options){
       ...sent.map(key=>`Awaiting acknowledgement for ${key}`)
     ])].slice(0,12)
   };
+}
+
+export function activityPilotModified(row){
+  if(!row||typeof row!=='object')return false;
+  if(row.manualOverride===true)return true;
+  const fields=row.manualFields;
+  if(!fields||typeof fields!=='object')return false;
+  for(const value of Object.values(fields))if(value===true)return true;
+  return false;
+}
+
+function rosterPeriod(date,today){
+  return String(date||'')<String(today||'')?'past':'current';
+}
+
+function rosterCodes(row){
+  return (Array.isArray(row?.codes)?row.codes:[]).map(code=>String(code||'')).filter(Boolean);
+}
+
+function rosterSource(row){
+  return row?.record||row;
+}
+
+export function planRosterReconciliation({existing=[],incoming=[],today,allowDelete=false,tombstoned=()=>false}={}){
+  const byCode=new Map();
+  for(const row of existing){
+    const source=rosterSource(row);
+    if(!source)continue;
+    for(const code of rosterCodes(row))if(!byCode.has(code))byCode.set(code,row);
+  }
+  const recognized=new Set();
+  const updates=[];
+  const inserts=[];
+  const kept=[];
+  for(const item of incoming){
+    const record=item?.record;
+    if(!record)continue;
+    if(tombstoned(record)){kept.push(record);continue}
+    let match=null;
+    for(const code of rosterCodes(item)){
+      const found=byCode.get(code);
+      if(found){match=found;break}
+    }
+    if(!match){inserts.push(record);continue}
+    const source=rosterSource(match);
+    if(source?.id)recognized.add(source.id);
+    if(rosterPeriod(source?.date,today)==='past'&&activityPilotModified(source)){kept.push(source);continue}
+    if(item.signature!=null&&match.signature!=null&&String(item.signature)===String(match.signature)){kept.push(source);continue}
+    updates.push({existing:source,record});
+  }
+  const deletions=[];
+  if(allowDelete){
+    const seen=new Set();
+    for(const row of existing){
+      const source=rosterSource(row);
+      if(!source?.id||recognized.has(source.id)||seen.has(source.id))continue;
+      seen.add(source.id);
+      if(tombstoned(source))continue;
+      if(rosterPeriod(source.date,today)==='past'&&activityPilotModified(source)){kept.push(source);continue}
+      deletions.push(source);
+    }
+  }
+  return {updates,inserts,deletions,kept};
+}
+
+export function rosterOperationalSignature(row,hash=contentHash){
+  return hash({
+    date:row?.date||'',
+    dutyType:row?.dutyType||'',
+    flightNo:row?.flightNo||'',
+    dep:row?.dep||'',
+    arr:row?.arr||'',
+    schedOut:row?.schedOut||row?.std||'',
+    schedIn:row?.schedIn||row?.sta||'',
+    onDuty:row?.onDuty||'',
+    offDuty:row?.offDuty||'',
+    aerolineKey:row?.aerolineKey||'',
+    aerolineFlightLegId:row?.aerolineFlightLegId||''
+  });
+}
+
+export function resolveReplicatedActivity(left,right,{today,tombstoned=false,companyRoster=()=>false,hash}={}){
+  if(tombstoned)return {winner:null,conflict:false,deleted:true};
+  if(!left)return {winner:right||null,conflict:false,deleted:false};
+  if(!right)return {winner:left,conflict:false,deleted:false};
+  const digest=hash||contentHash;
+  if(digest(left)===digest(right))return {winner:left,conflict:false,deleted:false};
+  const pastManual=row=>rosterPeriod(row?.date,today)==='past'&&activityPilotModified(row);
+  const leftPast=pastManual(left),rightPast=pastManual(right);
+  if(leftPast!==rightPast)return {winner:leftPast?left:right,conflict:false,deleted:false};
+  if(!leftPast){
+    const leftRoster=!!companyRoster(left)&&!activityPilotModified(left);
+    const rightRoster=!!companyRoster(right)&&!activityPilotModified(right);
+    if(leftRoster!==rightRoster)return {winner:leftRoster?left:right,conflict:false,deleted:false};
+  }
+  const leftTime=String(left._updatedAt||''),rightTime=String(right._updatedAt||'');
+  if(leftTime!==rightTime)return {winner:leftTime>rightTime?left:right,conflict:false,deleted:false};
+  const leftRev=Number(left._syncRev||0),rightRev=Number(right._syncRev||0);
+  if(leftRev!==rightRev)return {winner:leftRev>rightRev?left:right,conflict:false,deleted:false};
+  return {winner:null,conflict:true,deleted:false};
 }

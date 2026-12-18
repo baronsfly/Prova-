@@ -58,22 +58,18 @@ const engine=createActivityEngine({
   logtenTimeColumns:()=>({})
 });
 
-// Force Morocco dep detection via FEZ code list inside engine (built-in).
-const outbound={id:'out',dutyType:'Flight',date:'2026-11-19',dep:'FEZ',arr:'BRU',flightNo:'3O101',schedOut:'21:00',schedIn:'00:30',onDuty:'20:00',aerolineBlockId:'B1'};
-const ret={id:'ret',dutyType:'Flight',date:'2026-11-19',dep:'BRU',arr:'FEZ',flightNo:'3O102',schedOut:'01:30',schedIn:'05:00',onDuty:'01:00',aerolineBlockId:'B1'};
-const all=[outbound,ret];
-
-const outCredit=engine.flightCreditMins(outbound,all);
-const retCredit=engine.flightCreditMins(ret,all);
+const outbound={id:'out',dutyType:'Flight',date:'2026-11-19',dep:'FEZ',arr:'BRU',flightNo:'3O101',schedOut:'21:00',schedIn:'00:30',onDuty:'20:00',aerolineBlockId:'B1',credit:140};
+const ret={id:'ret',dutyType:'Flight',date:'2026-11-19',dep:'BRU',arr:'FEZ',flightNo:'3O102',schedOut:'01:30',schedIn:'05:00',onDuty:'01:00',aerolineBlockId:'B1',credit:210};
+const outCredit=engine.creditMinsForEntry(outbound);
+const retCredit=engine.creditMinsForEntry(ret);
 const total=outCredit+retCredit;
+if(outCredit!==140)throw new Error(`outbound stored credit expected 2:20 got ${fmt(outCredit)}`);
+if(retCredit!==210)throw new Error(`return stored credit expected 3:30 got ${fmt(retCredit)}`);
+if(total!==350)throw new Error(`pair credit expected 5:50 got ${fmt(total)}`);
+if(engine.creditMinsForEntry({id:'empty',dutyType:'Flight'})!=null)throw new Error('absent credit must stay absent');
 
-if(outCredit!==315)throw new Error(`outbound credit expected 5:15 got ${fmt(outCredit)}`);
-if(retCredit!==315)throw new Error(`return night premium missing: expected 5:15 got ${fmt(retCredit)}`);
-if(total!==630)throw new Error(`pair credit expected 10:30 got ${fmt(total)}`);
-
-// Payroll Credit H must follow Roster TOT CREDIT population (includes rosterHidden triggers).
 const rows=[
-  {...outbound,rosterHidden:true,schedIn:''}, // trigger only
+  {...outbound,rosterHidden:true,credit:null},
   {...ret,rosterHidden:false},
   {id:'off',dutyType:'Day OFF',date:'2026-11-20',rosterHidden:false}
 ];
@@ -97,7 +93,7 @@ const aligned=projectPayroll({
 },{creditMinsForEntry:engine.creditMinsForEntry,instructionSectorForPayroll:()=>false,isSim:()=>false,userIsSimTrainer:()=>false,isFlight});
 
 if(rosterCredit!==retCredit)throw new Error(`roster credit ${fmt(rosterCredit)} != return ${fmt(retCredit)}`);
-if(stalePayroll===rosterCredit)throw new Error('expected planning subset to under-count before alignment');
+if(stalePayroll!==rosterCredit)throw new Error(`operational credit ${fmt(stalePayroll)} != roster ${fmt(rosterCredit)}`);
 if(aligned.creditMins!==rosterCredit)throw new Error(`payroll ${fmt(aligned.creditMins)} != roster ${fmt(rosterCredit)}`);
 if(tierPay(89,st)!==49725)throw new Error('tier pay regression at 89:00');
 

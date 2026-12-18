@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,statSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {attachBrowser,comparePerformance} from './performance-compare.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 process.chdir(root);
@@ -23,14 +24,14 @@ function digest(files){
   return hash.digest('hex');
 }
 const inputs=['Common','scripts','tests','quality','Web','Desktop','IOS','Android'].flatMap(walk).concat(
-  ['package.json','package-lock.json','playwright.config.mjs','capacitor.config.json','THIRD_PARTY.md','AGENTS.md','NexA Quality Control.command'].filter(existsSync));
+  ['package.json','package-lock.json','playwright.config.mjs','capacitor.config.json','THIRD_PARTY.md','AGENTS.md','NEXA_CONTROL.md','NexA Quality Control.command'].filter(existsSync));
 const revision=digest(inputs);
 const git=spawnSync('git',['rev-parse','--short','HEAD'],{encoding:'utf8'}).stdout?.trim();
 const bin=name=>path.resolve('node_modules/.bin',name);
 const codeRoots=['Common','scripts','quality','tests',...readdirSync('Desktop').filter(f=>f.endsWith('.js')).map(f=>'Desktop/'+f),'IOS/App/App/NexaNative.swift','IOS/App/App/AppDelegate.swift','IOS/App/App/SceneDelegate.swift','Android/app/src/main/java'];
-function run(name,exe,args,{json,inspect}={}){
+function run(name,exe,args,{json,inspect,env,timeout=180000}={}){
   console.log(name);
-  const proc=spawnSync(exe,args,{encoding:'utf8',maxBuffer:64*1024*1024,timeout:180000,env:{...process.env,CI:'1',NO_COLOR:'1'}});
+  const proc=spawnSync(exe,args,{encoding:'utf8',maxBuffer:64*1024*1024,timeout,env:{...process.env,CI:'1',NO_COLOR:'1',...env}});
   const log=name+'.log';writeFileSync(path.join(history,log),(proc.stdout||'')+'\n'+(proc.stderr||'')+(proc.error?.message||''));
   let state=proc.status===0?'PASS':'FAIL',detail='exit '+proc.status;
   if(inspect)try{
@@ -47,22 +48,46 @@ run('dependency-cruiser',bin('depcruise'),['--config','quality/dependencies.cjs'
   json:'graph.json',inspect:g=>{if(!g.modules.length)throw Error('empty graph');return {state:g.summary.error?'FAIL':'PASS',detail:g.modules.length+' nodes; '+g.summary.violations.length+' violations'}}});
 run('vitest',bin('vitest'),['run','--config','quality/vitest.config.mjs','--reporter=json','--outputFile='+path.join(history,'vitest.json')],{
   json:'vitest.json',inspect:j=>({state:j.numTotalTests>0&&j.numPassedTests===j.numTotalTests?'PASS':'FAIL',detail:j.numPassedTests+'/'+j.numTotalTests+' passed'})});
+const exceptions=existsSync('quality/exceptions.json')?JSON.parse(read('quality/exceptions.json')):{};
 run('jscpd',bin('jscpd'),['--fail-on-empty','-r','json','-o',history,'-i','**/vendor/**,**/node_modules/**,**/public/**',...codeRoots],{
-  json:'jscpd-report.json',inspect:j=>{const t=j.statistics.total;if(!t.sources)throw Error('empty scan');return {state:t.clones?'WARNING':'PASS',detail:t.clones+' matches, '+t.duplicatedLines+'/'+t.lines+' lines ('+t.percentage.toFixed(2)+'%)'}}});
+  json:'jscpd-report.json',inspect:j=>{
+    const t=j.statistics.total;if(!t.sources)throw Error('empty scan');
+    const detail=t.clones+' matches, '+t.duplicatedLines+'/'+t.lines+' lines ('+t.percentage.toFixed(2)+'%)';
+    const allowed=exceptions.jscpd;
+    if(!t.clones)return {state:'PASS',detail};
+    if(allowed&&t.clones<=allowed.maxClones&&t.duplicatedLines<=allowed.maxDuplicatedLines)
+      return {state:'PASS',detail:detail+' · approved '+allowed.approved};
+    return {state:'WARNING',detail};
+  }});
 run('knip',bin('knip'),['--config','quality/knip.json','--reporter','json','--output-file',path.join(history,'knip.json')],{json:'knip.json',inspect:j=>({state:j.issues.length?'WARNING':'PASS',detail:[j.issues.length+' files with findings', ...j.issues.flatMap(issue =>
     Object.entries(issue).filter(([,items])=>Array.isArray(items)).flatMap(([category,items])=>
       items.map(item=>issue.file+(item.line?':'+item.line:'')+' — '+category+' — '+item.name)))].join('\n')})});
+run('nqg',node,['quality/nqg.mjs'],{inspect:out=>{
+  const parsed=JSON.parse(out.trim().split('\n').at(-1));
+  return {state:parsed.state==='PASS'?'PASS':'FAIL',detail:parsed.detail};
+}});
 const tests=readdirSync('tests').filter(f=>f.endsWith('.test.mjs')).map(f=>'tests/'+f);
 run('node-regressions',node,['--test','--experimental-test-coverage','--test-coverage-include=Common/**/*.mjs',...tests],{inspect:out=>({detail:out.split('\n').filter(l=>/tests |pass |fail |skipped |all files/.test(l)).slice(-9).join('\n')})});
 for(const file of ['credit-hours-night','trip-hourly-rate'])run(file,node,['tests/'+file+'.mjs']);
 // A diagnostic run must never certify a release without browser evidence.
+const browserPerformance=path.join(history,'browser-performance.json');
+const nodePerformance=path.join(history,'performance.json');
 if (process.argv.includes('--diagnostic-no-chrome')) {
   results.push({name:'browser', state:'FAIL', detail:'NOT RUN: Chrome launch prohibited in this environment. Full validation required.'});
 } else {
-  run('browser',bin('playwright'),['test','--output',path.join(history,'browser-results')]);
+  run('browser',bin('playwright'),['test','--output',path.join(history,'browser-results')],{timeout:300000,env:{NEXA_PERFORMANCE_BROWSER:browserPerformance}});
 }
-run('benchmarks',node,['quality/benchmark.mjs'],{inspect:out=>({detail:out.trim()})});
-const modules=['core-records','operational-persist','activity-engine','account-isolation','roster-planning','logbook-search','layover-engine','layover-quantities','layover-settings','layover-contracts','layover-views','universal-payroll','activity-types','statistics','expiry-presentation','aeroline-roster','logten-migration','duty-sessions','ftl-limits','weekly-rest','acars-flt-log','calendar-import','easa-export','night-route','crew-directory','roster-alarm-plan'];
+run('performance',bin('vitest'),['bench','--config','quality/vitest.bench.config.mjs'],{timeout:300000,
+  env:{NEXA_PERFORMANCE_OUT:nodePerformance,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--expose-gc'].filter(Boolean).join(' ')},
+  json:'performance.json',
+  inspect:current=>{
+    let browser=null;
+    if(existsSync(browserPerformance))browser=JSON.parse(read(browserPerformance));
+    const baseline=JSON.parse(read(path.join('quality','performance-baseline.json')));
+    return comparePerformance(baseline,attachBrowser(current,browser));
+  }});
+results.push({name:'instruments',state:'SKIP',detail:'Periodic iPhone check, including WebContent. Run quality/instruments.sh while the phone is connected. This run does not use it.'});
+const modules=['core-records','operational-persist','activity-engine','account-isolation','roster-planning','logbook-search','layover-engine','layover-quantities','layover-settings','layover-contracts','layover-views','universal-payroll','activity-types','statistics','expiry-presentation','aeroline-roster','logten-migration','duty-sessions','ftl-limits','weekly-rest','acars-flt-log','calendar-import','easa-export','night-route','crew-directory','roster-alarm-plan','today-briefing'];
 const graph=JSON.parse(existsSync(path.join(history,'graph.json'))?read(path.join(history,'graph.json')):'{"modules":[]}');
 const moduleScope=modules.map((name,i)=>({id:'M'+String(i+1).padStart(2,'0'),source:name,analyzed:graph.modules.some(m=>m.source==='Common/modules/'+name+'.mjs')}));
 const outputs=['Web','IOS/App/App/public','Android/app/src/main/assets/public'];

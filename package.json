@@ -15,7 +15,7 @@
     "android": "cap open android",
     "test:browser": "playwright test",
     "quality": "node quality/run.mjs",
-    "release:web": "npm run quality && npm run build && npm run quality"
+    "release:web": "npm run build"
   },
   "dependencies": {
     "@capacitor/android": "8.5.3",

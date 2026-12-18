@@ -1,7 +1,11 @@
 // Two independent generations prevent an interrupted write from losing the prior database.
+// A later entry edit is stored in the journal. The full snapshot stays in place.
+import {applyDatabaseJournal,captureBase,journalMatches,planDatabaseWrite} from '../modules/database-journal.mjs';
+
 export function createDatabaseStore(fs, directory, encoding) {
-  let generation=0;
+  let generation=0, base=null, openedSnapshot=null;
   const path=n=>`pilotlog/database-${n}.json`;
+  const journalPath='pilotlog/journal.json';
   const valid=db=>db?.schema==='PilotLog Operational Database'&&Number(db.schemaVersion)===1&&Array.isArray(db.records)&&db.values&&typeof db.values==='object'&&!Array.isArray(db.values)&&db.records.every(row=>row&&typeof row==='object'&&!Array.isArray(row));
   async function readDatabase(){
     const candidates=[];let damaged=false;
@@ -16,15 +20,55 @@ export function createDatabaseStore(fs, directory, encoding) {
       try{const item=JSON.parse(text);if(!Number.isSafeInteger(item.generation)||item.generation<1||!valid(item.database))throw Error('Invalid database');candidates.push(item)}catch{damaged=true}
     }
     candidates.sort((a,b)=>b.generation-a.generation);
-    if(candidates.length){generation=candidates[0].generation;return candidates[0].database}
+    if(candidates.length){
+      generation=candidates[0].generation;
+      const snapshot=candidates[0].database;
+      openedSnapshot=snapshot;
+      const journal=await readJournal();
+      const matches=journalMatches(journal,generation,snapshot.updatedAt);
+      const live=matches?applyDatabaseJournal(snapshot,journal):snapshot;
+      base=captureBase(snapshot,generation,matches);
+      return live;
+    }
     if(damaged)throw Error('Archivio locale non leggibile. Ripristinare un backup prima di continuare.');
     return null;
   }
-  async function writeDatabase(database){
-    if(!valid(database))throw Error('Invalid PilotLog database');
+  async function readText(target){
+    try{return (await fs.readFile({path:target,directory,encoding})).data}
+    catch(error){if(missing(error))return null;throw error}
+  }
+  async function readJournal(){
+    const text=await readText(journalPath);
+    const source=text==null?await readText(journalPath+'.pending'):text;
+    if(source==null)return null;
+    try{return JSON.parse(source)}catch{
+      if(text==null)return null;
+      throw Error('Il giornale locale non è leggibile. Lo snapshot precedente è stato conservato.');
+    }
+  }
+  async function deleteJournal(){
+    for(const target of [journalPath,journalPath+'.pending']){
+      try{await fs.deleteFile({path:target,directory})}catch(error){if(!missing(error))throw error}
+    }
+  }
+  function remember(database,slot){base=captureBase(database,slot)}
+  async function writeSnapshot(database){
     const next=generation+1;
     await writeVerified(path(next%2),JSON.stringify({generation:next,database}));
     generation=next;
+    remember(database,generation);
+    await deleteJournal();
+  }
+  async function writeDatabase(database){
+    if(!valid(database))throw Error('Invalid PilotLog database');
+    const plan=planDatabaseWrite(base,database);
+    if(plan.kind==='skip')return;
+    if(plan.kind==='journal'){
+      await writeVerified(journalPath,JSON.stringify(plan.journal));
+      base.hasJournal=true;
+      return;
+    }
+    await writeSnapshot(database);
   }
   async function writeVerified(target,data){
     const pending=target+'.pending';
@@ -68,10 +112,10 @@ export function createDatabaseStore(fs, directory, encoding) {
     await writeVerified(vaultPath,JSON.stringify(vault));
   }
   async function clearDatabase(){
-    for(const target of [path(0),path(1),vaultPath,previousVault].flatMap(name=>[name,name+'.pending'])){
+    for(const target of [path(0),path(1),journalPath,vaultPath,previousVault].flatMap(name=>[name,name+'.pending'])){
       try{await fs.deleteFile({path:target,directory})}catch(error){if(!missing(error))throw error}
     }
-    generation=0;
+    generation=0;base=null;openedSnapshot=null;
   }
-  return {readDatabase,writeDatabase,clearDatabase,readAccountVault,writeAccountVault};
+  return {readDatabase,writeDatabase,clearDatabase,readAccountVault,writeAccountVault,snapshotDatabase:()=>openedSnapshot};
 }

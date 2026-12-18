@@ -46,20 +46,20 @@ test('rank does not change the fixed total',()=>{
   assert.equal(captain.fixedTotal,officer.fixedTotal);
 });
 
-test('T01 time basis Air / Scheduled / Actual / Credit stay independent',()=>{
+test('T01 payroll Time Based Pay uses stored Credit Hours',()=>{
   const facts={'2026-11':{airTimeHours:2,scheduledBlockHours:2.5,actualBlockHours:2+1/3,creditHours:3}};
-  for(const [basis,expected] of [['airTime',120],['scheduledBlock',150],['actualBlock',140],['creditHours',180]]){
+  for(const basis of ['airTime','scheduledBlock','actualBlock','creditHours']){
     const cfg=config({variable:{time:{enabled:true,basis,period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:60,taxPct:0,unlimited:true}]}}});
     const line=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:facts}).lines.find(l=>l.id==='time');
-    assert.equal(Math.round(line.amount),expected,basis);
+    assert.equal(Math.round(line.amount),180,basis);
   }
   assert.equal(timeQuantityFromFacts({airTimeHours:null},'airTime').missing,true);
 });
 
-test('time line uses the selected basis label and duration formatting',()=>{
+test('time line uses Flight Activity Pay and duration formatting',()=>{
   const cfg=config({variable:{time:{enabled:true,basis:'scheduledBlock',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:60,taxPct:0,unlimited:true}]}}});
-  const line=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{scheduledBlockHours:2.5}}}).lines.find(l=>l.id==='time');
-  assert.equal(line.name,'Scheduled Block');
+  const line=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:2.5}}}).lines.find(l=>l.id==='time');
+  assert.equal(line.name,'Flight Activity Pay');
   assert.equal(line.quantityFormat,'duration');
 });
 
@@ -98,16 +98,16 @@ test('legacy thenRate tiers still compute after normalize',()=>{
   assert.equal(result.lines.find(line=>line.id==='time').amount,110);
 });
 
-test('sectors and layover motor feed payroll without re-rating',()=>{
+test('unique payment tiers apply to stored Credit Hours and layover is not re-rated',()=>{
   const cfg=config({
-    variable:{sector:{enabled:true,tierCount:1,tiers:[{from:0,to:'',rate:50,unlimited:true}]}},
+    variable:{time:{enabled:true,tierCount:1,tiers:[{from:0,to:'',rate:50,unlimited:true}]}},
     layover:{enabled:true,components:{layoverHours:{enabled:true,rate:30,taxPct:0},offDaysAway:{enabled:true,rate:500,taxPct:0}}}
   });
   const layover=projectLayovers({config:cfg,trips:[{id:'t1',start:'2026-11-01T08:00',end:'2026-11-03T18:00',universalLayover:motorLayover({paidHours:50,parts:[['paidLayoverHours','Layover Hours',50,30],['offDays','OFF Days Away from Base',1,500]]})}]});
   assert.equal(layover.totalPaidHours,50);
   assert.equal(layover.totalEconomicAllowance,2000);
-  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{flightCount:40,layoverProjection:layover}}});
-  assert.equal(result.lines.find(l=>l.id==='sector').amount,2000);
+  const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{'2026-11':{creditHours:40,flightCount:40,layoverProjection:layover}}});
+  assert.equal(result.lines.find(l=>l.id==='time').amount,2000);
   assert.equal(result.lines.find(l=>l.id==='layover').amount,2000);
   assert.equal(result.lines.find(l=>l.id==='layover').quantity,50);
 });
@@ -134,7 +134,7 @@ test('training multi-mode amount and credit; percentage without base stays disab
   assert.equal(result.lines.find(l=>l.id==='training-simulatorTraining-amount').amount,2000);
   assert.equal(result.lines.find(l=>l.id==='training-groundCourse-amount').amount,2000);
   assert.equal(result.lines.find(l=>l.id==='training-flightTraining-percentage').disabledReason,'percentage_base_undecided');
-  assert.equal(result.lines.find(l=>l.id==='time').quantity,10); // 2 sessions × 5 CH
+  assert.equal(result.lines.find(l=>l.id==='time').quantity,0);
 });
 
 test('SIM quantities never leak into Ground Training or Office Duty',()=>{
@@ -158,7 +158,7 @@ test('SIM quantities never leak into Ground Training or Office Duty',()=>{
   assert.equal(result.lines.find(l=>l.id==='additional-office-amount').amount,0);
 });
 
-test('M08 projects layover money from trip quantities without stored economics',()=>{
+test('projectLayovers reads stored layover minutes and allowance',()=>{
   const cfg=config({
     layover:{
       enabled:true,
@@ -172,17 +172,21 @@ test('M08 projects layover money from trip quantities without stored economics',
   });
   const trip={
     id:'live',start:'2026-12-01T08:00',end:'2026-12-02T08:00',
-    layoverQuantities:{totalDurationMinutes:1440,totalPayableMinutes:1440,payableUnit:'hours',payableQuantity:24,sendPayableToPayroll:true},
+    name:'TNG',trip:1440,duty:0,layover:1440,allowance:1570,allowanceCurrency:'MAD',
     holiday:true,off:true
   };
   const projected=projectLayovers({config:cfg,trips:[trip]});
   assert.equal(projected.totalPaidHours,24);
   assert.equal(projected.totalEconomicAllowance,1570);
-  assert.equal(projected.tax,72);
-  assert.deepEqual(projected.trips[0].components.map(part=>part.id),['layoverHours','offDaysAway','holidayAllowance','perTrip']);
+  assert.equal(projected.tax,0);
+  assert.equal(projected.trips[0].name,'TNG');
+  assert.deepEqual(projected.trips[0].components,[]);
   const direct=projectPayrollLayoverAmount({config:cfg,input:{payableUnit:'hours',payableQuantity:24,totalPayableMinutes:1440,sendPayableToPayroll:true,holiday:true,off:true}});
   assert.equal(direct.amount,1570);
   assert.equal(direct.tax,72);
+  const bare=projectLayovers({config:cfg,trips:[{id:'bare',layoverQuantities:{totalPayableMinutes:1440}}]});
+  assert.equal(bare.totalPaidHours,0);
+  assert.equal(bare.totalEconomicAllowance,0);
 });
 
 test('layover outside payslip is excluded from payroll monthly sum',()=>{
@@ -339,30 +343,24 @@ test('Credit H Time skips bonus CH already inside roster monthCreditMins',()=>{
   assert.equal(result.guaranteed,null);
 });
 
-test('basis pay amounts retie to cleaned Time/Distance/Sector quantities',()=>{
+test('basis pay amounts retie to cleaned stored Credit Hours',()=>{
   const cfg=config({
     profile:{functions:{training:true}},
     trainingVariable:{
       simulatorTraining:{enabled:true,creditHours:{enabled:true,basis:'perSession',coefficient:5,rate:5},amount:{enabled:false},percentage:{enabled:false}}
     },
     variable:{
-      time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]},
-      distance:{enabled:true,basis:'greatCircle',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:2,unlimited:true}]},
-      sector:{enabled:true,period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:50,unlimited:true}]}
+      time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}
     }
   });
   const result=projectUniversalPayroll({config:cfg,viewMonth:'2026-11',factsByMonth:{
     '2026-11':{creditHours:90.75,rosterEmbeddedCreditHours:10,simCount:2,distance:1000,flightCount:40}
   }});
   const time=result.lines.find(l=>l.id==='time');
-  const distance=result.lines.find(l=>l.id==='distance');
-  const sector=result.lines.find(l=>l.id==='sector');
   assert.equal(time.quantity,90.75);
   assert.equal(time.amount,907.5);
-  assert.equal(distance.quantity,1000);
-  assert.equal(distance.amount,2000);
-  assert.equal(sector.quantity,40);
-  assert.equal(sector.amount,2000);
+  assert.equal(result.lines.find(l=>l.id==='distance'),undefined);
+  assert.equal(result.lines.find(l=>l.id==='sector'),undefined);
 });
 
 test('PDF omits Guaranteed earned when Guaranteed Credit is off',()=>{
@@ -379,64 +377,70 @@ test('PDF omits Guaranteed earned when Guaranteed Credit is off',()=>{
   assert.doesNotMatch(pdf,/Guaranteed/);
 });
 
-test('payroll check PDF chronological layout with SIM credit not wall time',()=>{
+test('payroll PDF aligns activities, training and positioning, and reconciles Extra',()=>{
   const cfg=config({
     profile:{functions:{training:true}},
     variable:{time:{enabled:true,basis:'creditHours',period:'monthly',tierCount:1,tiers:[{from:0,to:'',rate:10,unlimited:true}]}},
-    trainingVariable:{simulatorTraining:{enabled:true,amount:{enabled:true,basis:'perSession',rate:200},creditHours:{enabled:true,basis:'perSession',coefficient:5}},groundCourse:{enabled:true,amount:{enabled:true,basis:'perHour',rate:50}}},
-    layover:{enabled:true,components:{layoverHours:{enabled:true,rate:40},nights:{enabled:true,rate:100}}}
+    layover:{enabled:true,components:{layoverHours:{enabled:true,rate:40}}}
   });
-  const layover=projectLayovers({config:cfg,trips:[{id:'t1',start:'2026-11-01T08:00',end:'2026-11-03T18:00',stations:'CMN-MAD',payslipInclusion:'included',cashAmount:300,cashCurrency:'USD',universalLayover:motorLayover({paidHours:50,parts:[['paidLayoverHours','Layover Hours',50,40],['nights','Nights',2,100]]})}]});
   const pdf=payrollCheckPdf({
-    viewMonth:'2026-11',currency:'MAD',gross:510,tax:0,net:510,frozen:true,bonusCreditHours:1.5,config:cfg,
+    viewMonth:'2026-12',currency:'MAD',gross:1580,config:cfg,
     lines:[
-      {id:'fixed-salary',name:'Fixed Salary',amount:10,tax:0},
-      {id:'time',name:'Credit Hours',quantity:90.75,quantityFormat:'duration',amount:100,tax:0},
-      {id:'training-simulatorTraining-amount',name:'Simulator Training',amount:200,tax:0},
-      {id:'training-groundCourse-amount',name:'Ground Training',amount:150,tax:0},
-      {id:'night-amount',name:'Night Flight',amount:50,tax:0},
-      {id:'layover',name:'Layover Allowance',amount:0,tax:0}
+      {id:'time',basis:'creditHours',quantity:14,amount:140},
+      {id:'training-simulatorTraining-amount',name:'Simulator Training',basis:'perSession',quantity:1,amount:1000},
+      {id:'training-flightTraining-amount',name:'Flight Training',basis:'perSector',quantity:1,amount:30},
+      {id:'training-groundCourse-amount',name:'Ground Course',basis:'perHour',quantity:2,amount:100},
+      {id:'layover',name:'Layover',amount:100},{id:'fixed-salary',name:'Fixed Salary',amount:150},
+      {id:'call-amount',name:'Call from Day Off',basis:'perDay',quantity:1,amount:60}
     ],
-    creditDetails:[{id:'night-credit',name:'Night Flight',hours:1.5,basis:'actualNightHours'}],
-    flightCredits:[
-      {date:'2026-11-02',flightNo:'MAC457',dep:'CMN',arr:'BCN',creditHours:2.25,dutyType:'Flight'},
-      {date:'2026-11-02',flightNo:'MAC458',dep:'BCN',arr:'CMN',creditHours:2+25/60,dutyType:'Flight',dirtyDate:'2026-11-03'}
+    flightCredits:[{date:'2026-12-03',flightNo:'NX224',callFromDayOff:true,dep:'CMN',arr:'ORY',creditHours:4.5},{date:'2026-12-04',flightNo:'LONG1234',dep:'CMN',arr:'ORY',creditHours:0}],
+    reportDuties:[{date:'2026-12-06',symbol:'STBY',detail:'Standby',creditHours:1},
+      {id:'sim-1',date:'2026-12-08',detail:'Duplicate sim',creditHours:5},
+      {id:'pos-1',date:'2026-12-16',detail:'Duplicate positioning',creditHours:1.5}],
+    reportTraining:[
+      {date:'2026-12-07',kind:'flight',role:'Instructor',eligible:true,payHours:2},
+      {id:'sim-1',date:'2026-12-08',kind:'sim',role:'Instructor',eligible:true,payHours:4,creditHours:5},
+      {date:'2026-12-09',kind:'sim',role:'Trainee',eligible:false,payHours:4,creditHours:0},
+      {date:'2026-12-11',kind:'ground',role:'Instructor',eligible:true,payHours:2,creditHours:2},
+      {date:'2026-12-12',kind:'ground',role:'Trainee',eligible:true,payHours:0,creditHours:0}
     ],
-    simCredits:[{date:'2026-11-05',city:'CMN',creditHours:5,hours:5,sessionHours:4}],
-    positioningCredits:[{date:'2026-11-04',dep:'CMN',arr:'ORY',creditHours:1.5,hours:3}],
-    groundCredits:[{date:'2026-11-06',place:'CMN',courseType:'CRM',hours:3,creditHours:3}],
-    officeCredits:[{date:'2026-11-03',place:'CMN',creditHours:4,hours:4}],
-    dayOffRows:[{date:'2026-11-10',label:'Call CMN → ORY',hours:0}],
-    layoverProjection:layover
-  });
-  assert.match(pdf,/Payroll check/);
-  assert.match(pdf,/2026-11/);
-  assert.match(pdf,/MAC457/);
-  assert.match(pdf,/Activities/);
-  assert.match(pdf,/MAC458[^\n]*\*/); // dirty producer asterisk
-  assert.match(pdf,/SIM CMN/);
-  assert.match(pdf,/2026-11-05/);
-  assert.match(pdf,/05:00/); // SIM credit hours (not wall 04:00)
-  assert.doesNotMatch(pdf,/2026-11-05[^\n]*04:00/);
-  assert.match(pdf,/POS CMN→ORY/);
-  assert.match(pdf,/01:30/); // positioning user credit, not wall 03:00
-  assert.doesNotMatch(pdf,/2026-11-04[^\n]*03:00/);
-  assert.match(pdf,/Training/);
-  assert.match(pdf,/Simulator Training/);
-  assert.match(pdf,/Ground Training/);
-  assert.match(pdf,/Layover/);
-  assert.match(pdf,/\\\(300\.00 USD\\\)/); // cash in parentheses (PDF-escaped)
-  assert.match(pdf,/Extra/);
-  assert.match(pdf,/Dirty/);
-  assert.match(pdf,/2026-11-03/); // dirty calendar date
-  assert.match(pdf,/Off \/ Dirty extras/);
-  assert.match(pdf,/Totals/);
-  assert.match(pdf,/TOTAL/);
-  assert.match(pdf,/Subtotal Activities/);
-  assert.match(pdf,/Courier-Bold/); // bold subtotal hours
-  assert.match(pdf,/0\.82 0\.90 0\.98 rg/); // activities row color
-  assert.match(pdf,/Courier/);
-  assert.match(pdf,/^%PDF-1\.4/);
+    positioningCredits:[
+      {id:'pos-1',date:'2026-12-16',dep:'CMN',arr:'ORY',creditHours:1.5,hours:3},
+      {date:'2026-12-18',dep:'ORY',arr:'CMN',creditHours:0}
+    ],
+    dayOffRows:[{date:'2026-12-03',label:'NX224',hours:5,sectors:1}],
+    layoverProjection:{enabled:true,trips:[{start:'2026-12-14',name:'Paris',amount:100,paySlipInclusion:'included',cashAmount:123,cashCurrency:'USD'}]}
+  },{formatDate:value=>value.length===10?value.slice(8)+'/'+value.slice(5,7)+'/'+value.slice(0,4):value});
+  const row=date=>pdf.split('\n').find(line=>line.startsWith('('+date))?.slice(1,-5);
+  const cells=date=>[row(date).slice(55,64).trim(),row(date).slice(66,82).trim()];
+  assert.match(row('03/12/2026'),/^03\/12\/2026\* +FLT +NX224 +CMN +ORY/);
+  assert.match(row('06/12/2026'),/STBY +Standby/);
+  assert.deepEqual(cells('03/12/2026'),['04:30','45.00 MAD']);
+  assert.deepEqual(cells('08/12/2026'),['05:00','1,000.00 MAD']);
+  assert.match(row('09/12/2026'),/Simulator \/ Trainee/);
+  assert.deepEqual(cells('09/12/2026'),['','']);
+  assert.deepEqual(cells('11/12/2026'),['02:00','100.00 MAD']);
+  assert.match(row('12/12/2026'),/Ground course \/ Trainee/);
+  assert.deepEqual(cells('16/12/2026'),['01:30','']);
+  assert.deepEqual(cells('18/12/2026'),['','']);
+  assert.doesNotMatch(pdf,/Duplicate sim|Duplicate positioning/);
+  assert.equal(row('03/12/2026').indexOf('CMN'),row('04/12/2026').indexOf('CMN'));
+  assert.equal(row('03/12/2026').indexOf('ORY'),row('04/12/2026').indexOf('ORY'));
+  assert.match(row('07/12/2026'),/Flight Training \/ Instructor/);
+  assert.deepEqual(cells('07/12/2026'),['','30.00 MAD']);
+  assert.match(pdf,/03\/12\/2026 +Day Off worked \/ NX224 +Open +60\.00 MAD/);
+  const cash=pdf.split('\n').find(line=>line.includes('Paris')&&line.includes('Cash')).slice(1);
+  assert.equal(cash.replaceAll(/\\[0-7]{3}/g,'·').replaceAll('\\(', '(').replaceAll('\\)', ')').slice(66,82).trim(),'(123.00 USD)');
+  const [detail,totals]=pdf.split('(Totals)');
+  assert.doesNotMatch(detail,/Fixed Salary/);
+  assert.match(totals,/Fixed Salary +150\.00 MAD/);
+  assert.match(totals,/Credit Hours +140\.00 MAD/);
+  assert.match(totals,/Flight Training +30\.00 MAD/);
+  assert.match(totals,/Layover +100\.00 MAD/);
+  assert.match(totals,/Fixed Salary[^\n]*[\s\S]*Credit Hours[^\n]*[\s\S]*Layover[^\n]*[\s\S]*Simulator Training/);
+  assert.match(totals,/Total Payroll +1,580\.00 MAD/);
+  assert.doesNotMatch(pdf,/Off \/ Dirty extras|Estimated Net|Currency:|Status:/);
+  assert.match(pdf,/Courier-Bold/);
 });
 
 test('scaleAmountFromTiers progressive bands',()=>{
